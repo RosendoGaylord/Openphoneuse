@@ -21,5 +21,9 @@ jobs:
           test "$tree" = 668c8fa5916920a9b33db121fd27285771a4badc
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git read-tree "$tree"
+          git ls-files -z .github/workflows | git update-index --force-remove -z --stdin
+          git restore --staged --source=HEAD -- .github/workflows/import-source.yml
+          tree=$(git write-tree)
           commit=$(git commit-tree "$tree" -p "$GITHUB_SHA" -m "Import joungminsung/OpenPhoneUse v0.0.10 at $source_sha")
           git push origin "$commit:refs/heads/main"
