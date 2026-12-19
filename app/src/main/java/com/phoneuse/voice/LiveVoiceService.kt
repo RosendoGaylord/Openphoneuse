@@ -1,0 +1,177 @@
+package com.phoneuse.voice
+
+import android.Manifest
+import android.app.*
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.widget.Toast
+import com.phoneuse.R
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.ReadAloud
+import com.phoneuse.app.Source
+import com.phoneuse.app.voiceLanguageNow
+import com.phoneuse.ui.MainActivity
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.util.Locale
+
+/** One explicit session. A turn owns only its own agent job, never a routine or another chat. */
+class VoiceTurn(val onChat: (Long?) -> Unit) {
+    @Volatile var job: Job? = null
+    @Volatile var conversation: Long? = null
+        set(value) {
+            field = value
+            onChat(value)
+        }
+    @Volatile var succeeded = false
+}
+
+class LiveVoiceService : Service() {
+    companion object {
+        const val STOP = "com.phoneuse.END_VOICE"
+        private const val CHANNEL = "live_voice"
+        private const val ID = 7428
+        val phase = MutableStateFlow("")
+        val chat = MutableStateFlow<Long?>(null)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var mic: VoiceRecognizer? = null
+    private var turn: VoiceTurn? = null
+    private var active = false
+    private var tag = ""
+    private var misses = 0
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun notification(label: String): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val stop = PendingIntent.getService(this, ID, Intent(this, LiveVoiceService::class.java).setAction(STOP), flags)
+        val open = PendingIntent.getActivity(this, ID, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_phoneuse)
+            .setContentTitle("OpenPhoneUse · Voice")
+            .setContentText(label).setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "End voice", stop).build()).build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == STOP || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            end()
+            return START_NOT_STICKY
+        }
+        if (active) return START_NOT_STICKY
+        try {
+            val manager = getSystemService(NotificationManager::class.java)!!
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Voice session", NotificationManager.IMPORTANCE_LOW))
+            startForeground(ID, notification("Starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } catch (_: RuntimeException) {
+            end("Open the app and allow microphone access")
+            return START_NOT_STICKY
+        }
+        active = true
+        chat.value = intent.getLongExtra("chat", -1L).takeIf { it > 0 }
+        phase.value = "Starting"
+        scope.launch {
+            tag = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
+            val input = VoiceRecognizer(applicationContext, ::heard, {}, {}, {})
+            mic = input
+            launch {
+                input.state.map { it.error }.distinctUntilChanged().collect { error ->
+                    if (error != null && active) {
+                        if (error == VoiceError.NO_MATCH && ++misses < 3) {
+                            delay(500)
+                            listen()
+                        } else end(error.message)
+                    }
+                }
+            }
+            launch {
+                AppGraph.runner.running.collect { busy ->
+                    if (busy && turn == null && active) end()
+                }
+            }
+            if (!active) return@launch
+            ReadAloud.stop()
+            ReadAloud.speak(applicationContext, when (tag.substringBefore('-')) {
+                "bn" -> "বলো, কী করব?"
+                "hi" -> "बताइए, क्या करूँ?"
+                "ko" -> "무엇을 도와드릴까요?"
+                else -> "How can I help?"
+            }, tag)
+            afterSpeech()
+        }
+        return START_NOT_STICKY
+    }
+
+    @android.annotation.SuppressLint("MissingPermission") // Start requires notification permission on Android 13+.
+    private fun status(value: String) {
+        phase.value = value
+        getSystemService(NotificationManager::class.java)?.notify(ID, notification(value))
+    }
+
+    private suspend fun afterSpeech() {
+        if (!active) return
+        status("Speaking")
+        val done = withTimeoutOrNull(180_000) { ReadAloud.speaking.first { !it } }
+        if (done == null) return end("Voice timed out")
+        delay(450)
+        listen()
+    }
+
+    private fun listen() {
+        if (!active) return
+        if (AppGraph.runner.running.value || ReadAloud.speaking.value) return end()
+        status("Listening")
+        mic?.start(tag, waitSeconds = 10, pauseSeconds = 3)
+    }
+
+    private fun heard(words: String) {
+        if (!active || turn != null) return
+        val text = words.trim()
+        if (isEndVoice(text)) return end()
+        misses = 0
+        val next = VoiceTurn { id -> scope.launch { if (active) chat.value = id } }
+        turn = next
+        status("Working")
+        if (!AppGraph.runner.send(chat.value, text, Source.APP, voiceTurn = next)) return end()
+        scope.launch {
+            next.job?.join()
+            if (!active) return@launch
+            chat.value = next.conversation
+            turn = null
+            if (!next.succeeded || next.conversation == null) {
+                withTimeoutOrNull(30_000) { ReadAloud.speaking.first { !it } }
+                end()
+            } else afterSpeech()
+        }
+    }
+
+    private fun end(message: String? = null) {
+        if (message != null) Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        closeSession()
+        stopSelf()
+    }
+
+    private fun closeSession() {
+        if (!active) return
+        active = false
+        turn?.job?.cancel()
+        turn = null
+        scope.coroutineContext.cancelChildren()
+        mic?.destroy()
+        mic = null
+        ReadAloud.stop()
+        phase.value = ""
+        chat.value = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    override fun onDestroy() {
+        closeSession()
+        scope.cancel()
+        super.onDestroy()
+    }
+}

@@ -149,6 +149,15 @@ fun ChatScreen(
     }
 
     val home = current == null && messages.isEmpty()
+    val voicePhase by com.phoneuse.voice.LiveVoiceService.phase.collectAsState()
+    val voiceChat by com.phoneuse.voice.LiveVoiceService.chat.collectAsState()
+    var showBoard by rememberSaveable(homeSession) { mutableStateOf(false) }
+    LaunchedEffect(voicePhase, active, voiceChat) {
+        val target = voiceChat
+        if (voicePhase.isNotEmpty() && current == null && target != null) {
+            vm.select(target)
+        }
+    }
     var editingToday by rememberSaveable(home, homeSession) { mutableStateOf(false) }
     // A pending question or running task keeps its composer and stop controls.
     val fullEditor = home && editingToday && !running && card == null && !attach.busy()
@@ -192,8 +201,21 @@ fun ChatScreen(
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = onNewChat)
         }
 
+        if (!progress && !fullEditor) {
+            LiveVoiceBar(current, voicePhase, !running && anyCard == null && pending.isEmpty() && input.text.isBlank() && !attach.busy())
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (home) {
+            if (home && !showBoard) {
+                Column(Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("OpenPhoneUse", color = c.text, fontSize = 26.sp)
+                    Text("Start voice or type below", color = c.textSub, fontSize = 15.sp)
+                    Text("Show dashboard", modifier = Modifier.clip(RoundedCornerShape(24.dp))
+                        .background(c.accentSoft).clickable { showBoard = true }
+                        .padding(horizontal = 20.dp, vertical = 14.dp), color = c.accentText)
+                }
+            } else if (home) {
                 val notifications = remember { NotificationStore.get(context) }
                 val notificationVersion by notifications.changes.collectAsState()
                 // Board Main "오늘 챙길 것": read again whenever a notification arrives or the home is shown.
@@ -318,7 +340,7 @@ fun ChatScreen(
                 },
                 // Stop and steering belong to the run shown here; another conversation's run has the banner.
                 running = runningHere,
-                showMic = card !is ChatCard.Confirm,
+                showMic = voicePhase.isEmpty() && card !is ChatCard.Confirm,
                 onSend = { submit() },
                 onStop = { vm.stop() },
                 focusRequester = focus,

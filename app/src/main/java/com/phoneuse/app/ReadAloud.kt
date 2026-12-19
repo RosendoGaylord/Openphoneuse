@@ -38,6 +38,7 @@ object ReadAloud {
         val plain = plain(text)
         if (plain.isBlank()) return
         val locale = language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
+        _speaking.value = true
         val engine = tts
         if (engine == null) {
             pending = plain to locale
@@ -64,6 +65,7 @@ object ReadAloud {
         val engine = tts ?: return
         if (status != TextToSpeech.SUCCESS) {
             Log.w(TAG, "text-to-speech unavailable ($status)")
+            _speaking.value = false
             engine.shutdown()
             tts = null
             pending = null
@@ -72,7 +74,7 @@ object ReadAloud {
         ready = true
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                _speaking.value = true
+                if (utteranceId == lastChunk) _speaking.value = true
             }
 
             override fun onDone(utteranceId: String?) {
@@ -100,7 +102,11 @@ object ReadAloud {
         val id = ++reading
         lastChunk = "$UTTERANCE-$id-${parts.lastIndex}"
         parts.forEachIndexed { i, part ->
-            engine.speak(part, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "$UTTERANCE-$id-$i")
+            val result = engine.speak(part, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "$UTTERANCE-$id-$i")
+            if (result == TextToSpeech.ERROR) {
+                stop()
+                return
+            }
         }
     }
 

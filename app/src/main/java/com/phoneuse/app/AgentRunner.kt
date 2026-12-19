@@ -268,6 +268,7 @@ class AgentRunner(
         suggested: Boolean = false,
         /** No "already running" toast: a routine firing in the background defers its run by itself. */
         quiet: Boolean = source == Source.ROUTINE,
+        voiceTurn: com.phoneuse.voice.VoiceTurn? = null,
     ): Boolean {
         if (source == Source.ASSIST && PhoneUseAccessibilityService.instance?.overlay == null) {
             if (!quiet) toast(if (running.value) tr("Already running", "이미 실행 중이에요") else NO_SERVICE)
@@ -285,7 +286,7 @@ class AgentRunner(
             overlay = o
             session = o
             // Lazy: the job is published before it can run, so stop() can never miss it.
-            scope.launch(start = CoroutineStart.LAZY) { run(conversationId, text, source, o, files, routine, suggested) }
+            scope.launch(start = CoroutineStart.LAZY) { run(conversationId, text, source, o, files, routine, suggested, voiceTurn) }
                 .also { job = it }
         }
         if (launched == null) {
@@ -305,6 +306,7 @@ class AgentRunner(
                 _liveWebSearch.value = ReplyExtras.NONE
             }
         }
+        voiceTurn?.job = launched
         launched.start()
         return true
     }
@@ -336,12 +338,14 @@ class AgentRunner(
         attachments: List<Attachment> = emptyList(),
         routine: RoutineRun? = null,
         suggested: Boolean = false,
+        voiceTurn: com.phoneuse.voice.VoiceTurn? = null,
     ) {
         // The run's state lives in [RunState] and its body in [runBody]: the end below stays in a small method.
         // A Stop used to abort the process here (ART: 'divide by zero' with a pending JobCancellationException)
         // while this cleanup sat at the end of the very large body, so nothing was saved, the chat never came
         // back and the running-task notification stayed.
         val st = RunState(RunSteps { _liveSteps.value = it })
+        st.voiceTurn = voiceTurn
         try {
             runBody(st, conversationId, text, source, overlay, attachments, routine, suggested)
         } finally {
@@ -356,8 +360,10 @@ class AgentRunner(
                         st.runExecutor?.thirdPartySeen == true, st.cancelled, source, st.learned, st.tipsOn, st.modelCalls.get(),
                         st.deviceUsed, st.stayInApp, st.outcome, st.runTitle, routine, st.serviceLost.get(), st.failureCode,
                     ),
-                    runJob,
+                    runJob, voiceTurn != null,
                 )
+                voiceTurn?.conversation = st.conversation
+                voiceTurn?.succeeded = !st.cancelled && st.outcome == RunOutcome.FINISHED
             }
         }
     }
@@ -666,7 +672,12 @@ class AgentRunner(
     /** One run's state, filled in by [runBody] and read by run()'s end; fields, not locals of the very large body. */
     private class RunState(val runSteps: RunSteps) {
         @Volatile var cancelled = false
+        var voiceTurn: com.phoneuse.voice.VoiceTurn? = null
         @Volatile var conversation: Long? = null
+            set(value) {
+                field = value
+                voiceTurn?.conversation = value
+            }
         // The assistant reply stored when the run ends; null stores nothing.
         @Volatile var reply: String? = null
         // Cards shown during this run; they are stored with its reply, in order.
@@ -724,7 +735,7 @@ class AgentRunner(
     )
 
     /** The end of a run: touches back, the reply stored, usage and tips recorded, and the user told. */
-    private suspend fun endRun(e: EndOfRun, runJob: Job) {
+    private suspend fun endRun(e: EndOfRun, runJob: Job, voice: Boolean) {
         steering = null
         steps = null
         // Touches come back first, before any storage work.
@@ -790,7 +801,8 @@ class AgentRunner(
         val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
             guarded("read aloud") {
-                if (settings.readAloud.first()) ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
+                val speak = if (voice) runJob.isActive else settings.readAloud.first()
+                if (speak) ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
             }
         }
         var returned = false
