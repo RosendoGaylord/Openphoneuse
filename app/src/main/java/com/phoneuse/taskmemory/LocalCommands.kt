@@ -1,0 +1,111 @@
+package com.phoneuse.taskmemory
+
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import com.phoneuse.phone.AndroidControlsSource
+import com.phoneuse.phone.ControlsTool
+import com.phoneuse.phone.TorchResult
+import com.phoneuse.phone.VolumeStream
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal class LocalCommands(private val context: Context) {
+    private val memory by lazy { LocalTaskMemory(context) }
+    private val controls = AndroidControlsSource(context)
+
+    suspend fun execute(task: OfflineTaskResolver.Match, remember: Boolean, language: String?): String {
+        fun say(en: String, hi: String, bn: String) = when (language?.substringBefore('-')) {
+            "hi" -> hi
+            "bn" -> bn
+            else -> en
+        }
+        val failure = say("I couldn't verify the change.", "बदलाव की पुष्टि नहीं हुई।", "পরিবর্তন নিশ্চিত করতে পারিনি।")
+        val intent = task.intent
+        val expected = when (intent) {
+            "flashlight_on", "flashlight_off", "flashlight_status" -> "native_flashlight"
+            "volume_set" -> "native_audio"
+            "brightness_read", "brightness_set" -> "native_brightness"
+            else -> return failure
+        }
+        val saved = if (remember) memory.entries().firstOrNull {
+            it.intent == intent && it.executor == expected && it.successes > 0
+        } else null
+        // A template selects only a known control. Values always come from this command.
+        val executor = saved?.executor ?: expected
+        val answer = try {
+            when (executor) {
+                "native_flashlight" -> {
+                    val wanted = when (intent) {
+                        "flashlight_on" -> true
+                        "flashlight_off" -> false
+                        else -> null
+                    }
+                    if (wanted != null && controls.torch(wanted) != TorchResult.DONE) return failure
+                    val on = torchState(wanted) ?: return say("Couldn't check the flashlight.", "टॉर्च की स्थिति नहीं मिली।", "ফ্ল্যাশলাইটের অবস্থা জানতে পারিনি।")
+                    if (on) say("Flashlight is on.", "टॉर्च चालू है।", "ফ্ল্যাশলাইট জ্বলছে।")
+                    else say("Flashlight is off.", "टॉर्च बंद है।", "ফ্ল্যাশলাইট বন্ধ আছে।")
+                }
+                "native_audio" -> {
+                    val stream = VolumeStream.MEDIA
+                    val max = controls.maxVolume(stream)
+                    if (max <= 0 || controls.volumeFixed()) return failure
+                    val wanted = ControlsTool.level(task.argument ?: return failure, max)
+                    controls.setVolume(stream, wanted)
+                    val actual = controls.volume(stream)
+                    if (actual != wanted) return failure
+                    val p = ControlsTool.percentOf(actual, max)
+                    say("Media volume is $p%.", "मीडिया वॉल्यूम $p% है।", "মিডিয়া ভলিউম $p%।")
+                }
+                "native_brightness" -> {
+                    val resolver = context.contentResolver
+                    val key = Settings.System.SCREEN_BRIGHTNESS
+                    if (intent == "brightness_set") {
+                        if (!Settings.System.canWrite(context)) return say(
+                            "Allow Modify system settings for this app first.",
+                            "पहले इस ऐप को सिस्टम सेटिंग बदलने की अनुमति दें।",
+                            "আগে এই অ্যাপের জন্য Modify system settings অনুমতি দাও।")
+                        val value = (((task.argument ?: return failure) * 255 + 50) / 100).coerceAtLeast(1)
+                        if (!Settings.System.putInt(resolver, key, value)) return failure
+                        if (Settings.System.getInt(resolver, key) != value) return failure
+                    }
+                    val p = (Settings.System.getInt(resolver, key) * 100 + 127) / 255
+                    say("Brightness setting is $p%.", "ब्राइटनेस सेटिंग $p% है।", "ব্রাইটনেস সেটিং $p%।")
+                }
+                else -> return failure
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return failure
+        }
+        if (remember) memory.recordVerifiedSuccess(intent, executor)
+        return answer
+    }
+
+    // Register after the request so Android reports the current state even on repeated "on".
+    private suspend fun torchState(wanted: Boolean?): Boolean? {
+        val manager = context.getSystemService(CameraManager::class.java) ?: return null
+        val rear = manager.cameraIdList.firstOrNull {
+            val c = manager.getCameraCharacteristics(it)
+            c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        } ?: return null
+        val result = CompletableDeferred<Boolean>()
+        val callback = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (cameraId == rear && (wanted == null || enabled == wanted)) result.complete(enabled)
+            }
+        }
+        manager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
+        return try {
+            withTimeoutOrNull(1500L) { result.await() }
+        } finally {
+            manager.unregisterTorchCallback(callback)
+        }
+    }
+}

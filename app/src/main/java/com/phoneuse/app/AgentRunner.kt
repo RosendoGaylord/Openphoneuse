@@ -401,6 +401,21 @@ class AgentRunner(
             val firstId = conversationId ?: chats.createConversation(Attachment.title(text, attachments, TITLE_CHARS))
             st.conversation = firstId
             _activeConversation.value = firstId
+            // Only direct commands from the user, never suggestions, card buttons or routines.
+            if (source == Source.APP && !suggested && routine == null && attachments.isEmpty()) {
+                val task = com.phoneuse.taskmemory.OfflineTaskResolver.resolve(text)
+                if (task != null) {
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    val remember = settings.memoryEnabled.first()
+                    val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
+                    st.reply = withContext(Dispatchers.IO) {
+                        com.phoneuse.taskmemory.LocalCommands(context).execute(task, remember, language)
+                    }
+                    finishing = true
+                    st.outcome = RunOutcome.FINISHED
+                    return
+                }
+            }
             // One image budget per request: this message's photos first, then the newest earlier ones
             // (re-read from app storage).
             val budget = ImageBudget()
@@ -745,7 +760,7 @@ class AgentRunner(
         val answer = e.reply
         // Not on the "Stopped" reply of a Stop that came just after the failure.
         val usageLimit = !e.cancelled && e.failureCode == ModelException.PLAN_USAGE_LIMIT
-        if (e.outcome == RunOutcome.FINISHED) liftPlanPause()
+        if (e.outcome == RunOutcome.FINISHED && e.modelCalls > 0) liftPlanPause()
         if (id != null && answer != null) {
             try {
                 val extras = e.webSearch.copy(

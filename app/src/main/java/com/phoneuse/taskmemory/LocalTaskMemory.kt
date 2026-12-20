@@ -61,26 +61,36 @@ class LocalTaskMemory(context: Context) {
  */
 object OfflineTaskResolver {
     data class Match(val intent: String, val argument: Int? = null)
+    private val whitespace = Regex("\\s+")
+    private val prefix = Regex("^(?:i'm fine )?(?:(?:can|could|would|will) you )?(?:please )?")
+    private const val lamp = "(?:(?:the |my )?(?:flash ?light|torch|टॉर्च|टार्च|फ्लैशलाइट|ফ্ল্যাশলাইট|টর্চ)(?:টা)?)"
+    private fun lampCommand(state: String) =
+        Regex("(?:(?:turn|switch) $state $lamp|(?:(?:turn|switch) )?$lamp $state|$state $lamp)")
+    private val turnOn = lampCommand("on")
+    private val turnOff = lampCommand("off")
+    private val localOn = Regex("$lamp (?:ऑन|चालू|जलाओ|जला|চালু|অন|জ্বালাও|জ্বালিয়ে)(?: कर दो| करो| दो| করো| দাও)?")
+    private val localOff = Regex("$lamp (?:ऑफ|ऑफ़|बंद|बुझाओ|बुझा|বন্ধ|অফ|নিভাও|নিভিয়ে)(?: कर दो| करो| दो| করো| দাও)?")
+    private val status = Regex("(?:is $lamp (?:on|off)|$lamp status|check $lamp)")
+    private val readBrightness = Regex("(?:(?:check|show|read|what is|what's) )?(?:(?:the|my|current|screen) )*brightness")
+    private val level = Regex("(?:(?:set|change) )?(?:(?:my|the) )?((?:media )?volume|(?:screen )?brightness|ब्राइटनेस|वॉल्यूम|आवाज़|ব্রাইটনেস|ভলিউম) (?:to |को )?([0-9]{1,3})(?: ?%| percent| प्रतिशत| परसेंट| পার্সেন্ট)?(?: कर दो| करो| করো)?")
+
     fun resolve(raw: String): Match? {
-        val text = raw.trim().lowercase().replace(Regex("\\s+"), " ")
-        val flashlight = listOf("flashlight", "torch", "ফ্ল্যাশলাইট", "টর্চ", "टॉर्च", "फ्लैशलाइट")
-        if (flashlight.any { it in text }) {
-            val on = listOf("on", "চালু", "জ্বালাও", "জ্বালিয়ে", "ऑन", "चालू", "जलाओ")
-            val off = listOf("off", "বন্ধ", "নিভাও", "बंद", "बुझाओ")
-            return when {
-                off.any { it in text } -> Match("flashlight_off")
-                on.any { it in text } -> Match("flashlight_on")
-                else -> null
+        if (raw.length > 180) return null
+        val text = raw.lowercase().replace('’', '\'').replace(',', ' ').trim()
+            .trimEnd('.', '!', '?', '।').trim().replace(whitespace, " ")
+            .replaceFirst(prefix, "").removeSuffix(" please")
+        return when {
+            status.matches(text) -> Match("flashlight_status")
+            turnOn.matches(text) || localOn.matches(text) -> Match("flashlight_on")
+            turnOff.matches(text) || localOff.matches(text) -> Match("flashlight_off")
+            readBrightness.matches(text) -> Match("brightness_read")
+            else -> {
+                val m = level.matchEntire(text) ?: return null
+                val percent = m.groupValues[2].toInt()
+                if (percent !in 0..100) return null
+                val brightness = m.groupValues[1] in setOf("brightness", "screen brightness", "ब्राइटनेस", "ব্রাইটনেস")
+                Match(if (brightness) "brightness_set" else "volume_set", percent)
             }
         }
-        val brightness = listOf("brightness", "ব্রাইটনেস", "উজ্জ্বলতা", "ब्राइटनेस")
-        val volume = listOf("volume", "ভলিউম", "आवाज़", "वॉल्यूम")
-        val number = Regex("(?<!\\d)(\\d{1,3})(?!\\d)").find(text)?.groupValues?.get(1)?.toIntOrNull()
-        if (brightness.any { it in text }) {
-            if (number != null && number in 0..100) return Match("brightness_set", number)
-            return Match("brightness_read")
-        }
-        if (volume.any { it in text } && number != null && number in 0..100) return Match("volume_set", number)
-        return null
     }
 }
