@@ -34,6 +34,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
     private var nextBatteryCheck = 0L
     private var lowBattery = false
     private var level = 0f
+    private var lastFrame = 0L
     private val glow = RadialGradient(0f, 0f, 1.54f,
         intArrayOf(0xad5291ff.toInt(), 0x663375fc, 0x003375fc), null, Shader.TileMode.CLAMP)
     private fun light(a: Int, b: Int, c: Int) = RadialGradient(-.34f, -.52f, 1.67f,
@@ -84,7 +85,11 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
             else -> .15f
         }
         if (!animate) level = 0f
-        level += (target - level) * if (target > level) .55f else .2f
+        val frame = SystemClock.uptimeMillis()
+        val elapsed = (frame - lastFrame).coerceIn(1L, 120L)
+        lastFrame = frame
+        val response = if (target > level) 50f else 180f
+        level += (target - level) * (1f - exp(-elapsed.toFloat() / response))
         if (robot != null) {
             val now = SystemClock.uptimeMillis()
             if (now >= nextBatteryCheck) {
@@ -150,6 +155,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
 }
 
 internal class MiniVoiceOrb {
+    private var position: Pair<Int, Int>? = null
     private var view: VoiceOrb? = null
     private var windows: WindowManager? = null
 
@@ -171,6 +177,12 @@ internal class MiniVoiceOrb {
             PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 y = (6 * density).roundToInt()
+                position?.let { (left, top) ->
+                    val bounds = wm.currentWindowMetrics.bounds
+                    val limit = ((bounds.width() - width) / 2).coerceAtLeast(0)
+                    x = left.coerceIn(-limit, limit)
+                    y = top.coerceIn(0, (bounds.height() - height).coerceAtLeast(0))
+                }
                 setTitle("Luimas voice robot")
             }
         val orb = VoiceOrb(service, island = true).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
@@ -221,6 +233,7 @@ internal class MiniVoiceOrb {
                     startY = params.y
                     moved = false
                 }
+                MotionEvent.ACTION_UP -> if (moved) position = params.x to params.y
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - x
                     val dy = event.rawY - y

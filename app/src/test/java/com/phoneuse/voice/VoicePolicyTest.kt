@@ -37,4 +37,40 @@ class VoicePolicyTest {
         assertEquals("search now",VoicePolicy.action("সার্চ দাও।"))
         assertEquals("scroll down",VoicePolicy.action("नीचे स्क्रॉल करो"))
     }
+    @Test fun choiceRequiresUniqueExactLabelOrValidNumber() {
+        val items = listOf("chrome", "chrome beta", "maps", "maps")
+        fun select(key: String, i: Int? = null) = VoicePolicy.choose(items,i,key) { it }
+        assertNull(select("chrom"))
+        assertNull(select("maps"))
+        assertNull(select("chrome",9))
+        assertEquals("chrome",select("chrome"))
+        assertEquals("chrome beta",select("",2))
+    }
+
+    @Test fun contextualPhrasesPreservePayloadAndWaitForMissingText() {
+        for (prefix in listOf("type there","write there","সেখানে লিখো","वहाँ लिखो")) {
+            assertNull(VoicePolicy.typed(prefix))
+            assertTrue(VoicePolicy.contextualTyping(prefix))
+            assertEquals("Weather Tomorrow!",VoicePolicy.typed("$prefix Weather Tomorrow!"))
+            assertEquals(6000L,commandPauseMs(prefix,3000L))
+        }
+        assertEquals("therefore",VoicePolicy.typed("type therefore"))
+    }
+
+    @Test fun repeatOnlyReusesFreshScroll() {
+        assertEquals("scroll down", VoicePolicy.repeatDirection(VoicePolicy.action("do the same"),"scroll down",45000))
+        assertNull(VoicePolicy.repeatDirection("again","scroll down",45001))
+        assertNull(VoicePolicy.repeatDirection("again","send",1))
+        assertEquals("scroll down", VoicePolicy.action("scroll নিচে"))
+        assertEquals("search now", VoicePolicy.action("search करो"))
+    }
+
+    @Test fun cancellationIsAnExactCommand() {
+        for (stop in listOf("cancel task","কাজ বাতিল করো","काम रद्द करो")) {
+            assertTrue(VoicePolicy.stop(stop))
+            assertEquals("cancel",VoicePolicy.action(stop))
+            assertFalse(VoicePolicy.stop("type $stop"))
+            assertEquals(900L,commandPauseMs(stop,3000L))
+        }
+    }
 }

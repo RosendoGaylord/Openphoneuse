@@ -26,7 +26,7 @@ internal class LocalCommands(private val context: Context, private val scope: Co
     private val controls = AndroidControlsSource(context)
 
     private var torchCheck: Job? = null
-    private var backCheck: Job? = null
+
 
     private data class Window(val pkg: String, val id: Int, val ime: Boolean, val layout: Int)
     private fun window(service: AccessibilityService): Window? = try {
@@ -82,34 +82,31 @@ internal class LocalCommands(private val context: Context, private val scope: Co
                 "native_back" -> {
                     val service = PhoneUseAccessibilityService.instance
                         ?: return failed(say("Enable Accessibility first.", "पहले एक्सेसिबिलिटी चालू करें।", "আগে Accessibility চালু করো।"))
-                    backCheck?.cancel()
                     val before = if (remember || verified != null || com.phoneuse.voice.LiveVoiceService.phase.value.isNotEmpty()) window(service) else null
                     if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) return failed(failure)
-                    if (before != null) backCheck = scope.launch(Dispatchers.IO) {
-                        try {
-                            repeat(12) {
-                                delay(90)
-                                val after = window(service)
-                                if (after != null && after != before && after.pkg != "com.android.systemui") {
-                                    delay(100)
-                                    if (window(service) == after) {
-                                        val keyboardOnly = before.ime && !after.ime && before.pkg == after.pkg && before.id == after.id
-                                        val changedWindow = before.pkg != after.pkg || before.id != after.id
-                                        if (!keyboardOnly && changedWindow && remember) memory.recordVerifiedSuccess(intent, executor)
-                                        // A layout change alone is feedback, not proof for a subsequent action.
-                                        verified?.complete(!keyboardOnly && changedWindow)
-                                        com.phoneuse.voice.RobotMotion.show(if (changedWindow || keyboardOnly)
-                                            com.phoneuse.voice.RobotAction.DONE else com.phoneuse.voice.RobotAction.TAP)
-                                        return@launch
-                                    }
-                                }
-                            }
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { /* The accessibility service disconnected. */ }
-                        finally { verified?.complete(false) }
+                    if (before == null) {
+                        verified?.complete(false)
+                        return say("Back requested.", "वापस जाने का अनुरोध किया।", "পিছনে যাওয়ার অনুরোধ করেছি।")
                     }
-                    if (before == null) verified?.complete(false)
-                    return say("Back requested.", "वापस जा रहा हूँ।", "পিছনে যাচ্ছি।")
+                    // Retry observations only. A second Back could leave the intended page.
+                    val after = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        var prior: Window? = null
+                        repeat(12) {
+                            delay(90)
+                            val next = window(service)
+                            if (next != null && next == prior && next.pkg != "com.android.systemui" &&
+                                (before.pkg != next.pkg || before.id != next.id || before.ime && !next.ime))
+                                return@withContext next
+                            prior = next
+                        }
+                        null
+                    } ?: return failed(failure)
+                    val changed = before.pkg != after.pkg || before.id != after.id
+                    verified?.complete(changed)
+                    if (changed && remember) memory.recordVerifiedSuccess(intent, executor)
+                    com.phoneuse.voice.RobotMotion.show(com.phoneuse.voice.RobotAction.DONE)
+                    return if (changed) say("Window changed.", "विंडो बदल गई।", "উইন্ডো বদলেছে।")
+                    else say("Keyboard closed.", "कीबोर्ड बंद हुआ।", "কিবোর্ড বন্ধ হয়েছে।")
                 }
                 "native_flashlight" -> {
                     val wanted = when (intent) {

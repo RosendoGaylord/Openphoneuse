@@ -1,11 +1,11 @@
 # Luimas — Android development handover
 
-Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openphoneuse) · [PR #4](https://github.com/RosendoGaylord/Openphoneuse/pull/4) · [Previous build #29](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50665717054#artifacts)
+Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openphoneuse) · [PR #4](https://github.com/RosendoGaylord/Openphoneuse/pull/4) · [Verified baseline #30](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50683213548#artifacts)
 
 ## Read this first
 
 - Continue **Luimas** on `feature/local-task-memory` → `main`. Pre-roadmap source checkpoint [e3913c3](https://github.com/RosendoGaylord/Openphoneuse/commit/e3913c397e2e6488d2826ec9080717015c0b18c2). PR #4 was open at handover. Check the current head once before editing. Preserve newer user changes. If merged, follow the merged code. Do not reset to this snapshot.
-- **Next step** — wait for the owner's result for the roadmap commit after 51a9097. One PR push only. Do not poll CI. The new code needs Android CI and testing on the owner's phone. Build #29 was a prior checkpoint, not the roadmap build.
+- **Next step** — Build #30 succeeded at 2b4df2431abdec66d2b11cc13c2a2795655499ac. This update follows that build. Wait for owner feedback on the new CI run and handset test. Do not poll or push again.
 - Product name **Luimas**. Repo and Kotlin namespace still use Openphoneuse / `com.phoneuse`. Keep identifiers, saved data and auth integration compatible. This is separate from CineTor, which is a test target only.
 - Goal — a conversational, hands-free Android assistant for people who may be unable to touch the screen. Complete supported actions, speak the result, stay in the target app and listen for the next instruction. Keep typing available. Primary tester uses Android on a OnePlus 12R. Consider slower phones too.
 
@@ -17,6 +17,24 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 4. **Hard stop after triggering CI.** Find the matching run URL once, send the direct link ending in `#artifacts` and stop the turn. If the run is not listed yet, give the [branch Actions link](https://github.com/RosendoGaylord/Openphoneuse/actions?query=branch%3Afeature%2Flocal-task-memory) and stop. No polling, waiting loops, repeated fetches, automatic retries, follow-up commits or starting the next phase. Let the owner check progress, download, install and test manually.
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
+
+## Seven-phase review after #30
+
+Source review and isolated checks only. The seven phases remain partially complete. Test the live robot separately from one-shot ASSIST and typed chat.
+
+| Phase | Working paths and changes in this batch | Still open |
+| --- | --- | --- |
+| Context | Live voice remembers a search target for the next contextual edit, rechecks the app and window, and waits for actual input focus. “That one” requires one candidate. Choice lists require an exact unique label or valid number. “The previous app” offers confirmation using indexed apps observed at command boundaries. “Do the same” repeats only a recent scroll in the same app window. | Session history can miss manual switches. No cross-session screen history. Same-window page changes and custom fields need testing. |
+| Execution | Local Back sends one action and samples for a stable window change or keyboard dismissal. Keyboard dismissal stops a sequence. Layout-only changes stay unverified. Numbered taps check fresh visibility, label, package and bounds. Search requires focused nonempty search metadata and suppresses immediate duplicate requests. | Tap, scroll and IME dispatch cannot prove an app completed the action. Same-window Back may be reported as uncertain. Verify transitions on OxygenOS. |
+| Voice | Existing continuous mic, optional interruption and wake controls remain. Added mixed-language navigation, exact task cancellation variants and longer waits for unfinished typing prefixes. | Provider latency, long pauses, noise, wake accuracy and interruption during audio need device testing. Keep permission and approval checks. |
+| Learning | Confirmed aliases and verified native plans remain local. “Rename routine morning to breakfast” uses existing memory settings and collision checks. “Forget routine breakfast” removes the name. | No arbitrary workflow replay. Editing individual steps by voice and broader failure statistics remain open. |
+| Accessibility | Existing reading, helper confirmation, grid, number overlay and Stop remain. Dictation identity now includes package. Typed content alone cannot identify a search bar. | Check TalkBack, magnification, custom WebViews and grid alignment. Say “show numbers” before “click number three”. |
+| Robot | Live robot retains drag position across overlay replacement within a session. Audio animation smoothing uses elapsed time. Existing compact layout and battery cues remain. | Check rotation, insets, standby, drag and Stop on hardware. |
+| Performance | Build screen signatures only for overlays and reading. Limit control collection to 60 and reuse search metadata per node. | Measure accessibility IPC, network recovery, latency, CPU and battery on lower-end devices. |
+
+Regression route on OnePlus 12R, Android 16 — “Open browser”, choose Chrome if prompted, “Can you see the search bar?”, “Type there weather tomorrow”, “Search now”, “Scroll down”, “again”, “show numbers”, “click number three”, “go back”. Repeat after switching apps between question and edit. Check that Chrome stays visible, mic resumes, no unrelated field changes and keyboard closure never triggers a second Back.
+
+Local verification — 74 Kotlin/JUnit voice policy and dictation tests, 3 HandsFree tests and one return-policy regression check. Compiled changed Android paths against Robolectric Android 15 APIs with stand-ins for surrounding app dependencies. Gradle wrapper download failed locally. Full Android build, lint, device behavior and performance remain unverified for this change.
 
 ## What exists and where
 

@@ -153,9 +153,9 @@ private fun writtenWithoutSpaces(codePoint: Int): Boolean = when (Character.Unic
 }
 
 private val quickCommand = Regex(
-    """(?:(?:turn |switch )?(?:the )?(?:flashlight|torch) (?:on|off)|(?:turn|switch) (?:on|off) (?:the )?(?:flashlight|torch)|stop|cancel|pause voice|end voice|থামো|রুকো|रुको|टॉर्च (?:चालू|बंद) करो|টর্চ (?:জ্বালাও|নেভাও))"""
+    """(?:(?:turn |switch )?(?:the )?(?:flashlight|torch) (?:on|off)|(?:turn|switch) (?:on|off) (?:the )?(?:flashlight|torch)|stop|stop task|cancel task|কাজ বাতিল করো|काम रद्द करो|cancel|pause voice|end voice|থামো|রুকো|रुको|टॉर्च (?:चालू|बंद) करो|টর্চ (?:জ্বালাও|নেভাও))"""
 )
-private val trailingLink = Regex("""(?:^|\s)(?:and|then|and then|after that|তারপর|এবং|আর|তার পরে|और|फिर|उसके बाद)$""")
+private val trailingLink = Regex("""(?:^|\s)(?:type there|write there|type in it|ওখানে লেখো|সেখানে লিখো|वहाँ लिखो|वहां लिखो|and|then|and then|after that|তারপর|এবং|আর|তার পরে|और|फिर|उसके बाद)$""")
 
 private fun normalizedCommand(text: String) = text.trim().trimEnd('.', ',', '!', '?', '।').trimEnd().lowercase()
 internal fun unfinishedCommand(text: String) = trailingLink.containsMatchIn(normalizedCommand(text))

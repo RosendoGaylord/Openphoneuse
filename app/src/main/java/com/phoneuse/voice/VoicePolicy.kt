@@ -21,18 +21,40 @@ internal object VoicePolicy {
         "শেষ শব্দ মুছো","आखिरी शब्द हटाओ" -> "delete last word"
         "মুছে দাও সব লেখা","टेक्स्ट साफ करो" -> "clear field"
         "what app is this","where am i on my phone","কোন অ্যাপ খোলা","कौन सा ऐप खुला है" -> "current app"
+        "do the same","same again","আবার করো","फिर से करो" -> "again"
+        "search now please","search করো","search करो" -> "search now"
+        "scroll নিচে","scroll नीचे" -> "scroll down"
+        "scroll উপরে","scroll ऊपर" -> "scroll up"
+        "সার্চ বার দেখতে পাচ্ছ","सर्च बार दिख रहा है","do you see the search bar" -> "can you see the search bar"
+        "open the previous app","go to the previous app","previous app","আগের অ্যাপ খোলো","पिछला ऐप खोलो" -> "the previous app"
+        "cancel task","stop task","কাজ বাতিল করো","काम रद्द करो" -> "cancel"
         else -> word
     }
 
-    fun stop(text: String) = clean(text) in setOf("stop", "stop task", "cancel task", "থামো", "কাজ বন্ধ করো", "रुको", "काम रोको")
+    fun stop(text: String) = clean(text) in setOf("stop", "stop task", "cancel task", "কাজ বাতিল করো", "काम रद्द करो", "থামো", "কাজ বন্ধ করো", "रुको", "काम रोको")
     fun interrupt(text: String) = stop(text) || clean(text) in setOf("interrupt","stop speaking","চুপ করো","चुप रहो")
     fun yes(s: String) = s in setOf("yes","yes please","হ্যাঁ","হ্যা","हाँ","हां")
     fun no(s: String) = s in setOf("no","না","नहीं","cancel")
     fun fresh(age: Long) = age in 0L..45000L
 
-    private val typing = Regex("^(?:type (?:there |here |in it )?|write there |লেখো |লিখো |लिखो )(.+)$", RegexOption.IGNORE_CASE)
-    fun typed(raw: String) = typing.matchEntire(raw.trim())?.groupValues?.get(1)
-    fun contextualTyping(raw: String) = clean(raw).let { it.startsWith("type there ") || it.startsWith("write there ") || it.startsWith("type in it ") }
+    private val there = Regex("^(?:type (?:there|in it)|write there|ওখানে লেখো|সেখানে লিখো|वहाँ लिखो|वहां लिखो)(?: +(.+))?$", RegexOption.IGNORE_CASE)
+    private val typing = Regex("^(?:type (?:here )?|লেখো |লিখো |लिखो )(.+)$", RegexOption.IGNORE_CASE)
+    fun typed(raw: String): String? {
+        val text = raw.trim()
+        val match = there.matchEntire(text) ?: typing.matchEntire(text)
+        return match?.groups?.get(1)?.value
+    }
+    fun contextualTyping(raw: String) = there.matches(raw.trim())
+
+    fun <T> choose(items: List<T>, number: Int?, key: String, label: (T) -> String): T? {
+        if (number != null) return items.getOrNull(number - 1)
+        if (key.isBlank()) return null
+        return items.singleOrNull { label(it) == key }
+    }
+
+    fun repeatDirection(request: String, direction: String, age: Long): String? =
+        direction.takeIf { request in setOf("again","scroll again","আরও","फिर से") &&
+            fresh(age) && it in setOf("scroll up","scroll down") }
 
     // Score normalized labels only. Dissimilar labels never become a generic fallback.
     fun distance(key: String, candidate: String): Int {
