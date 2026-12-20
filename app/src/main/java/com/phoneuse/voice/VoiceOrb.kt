@@ -23,10 +23,10 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
     private val wave = Path()
     private var level = 0f
     private val glow = RadialGradient(0f, 0f, 1.54f,
-        intArrayOf(0x885291ff.toInt(), 0x443375fc, 0x003375fc), null, Shader.TileMode.CLAMP)
+        intArrayOf(0xad5291ff.toInt(), 0x663375fc, 0x003375fc), null, Shader.TileMode.CLAMP)
     private fun light(a: Int, b: Int, c: Int) = RadialGradient(-.34f, -.52f, 1.67f,
         intArrayOf(0xffefffff.toInt(), a, b, c), floatArrayOf(0f,.26f,.66f,1f), Shader.TileMode.CLAMP)
-    private val listening = light(0xff67f8ed.toInt(), 0xff2376f9.toInt(), 0xff402587.toInt())
+    private val listening = light(0xff67f8ed.toInt(), 0xff239dff.toInt(), 0xff4e39b9.toInt())
     private val working = light(0xffffdbac.toInt(), 0xffec7878.toInt(), 0xff702788.toInt())
     private val speaking = light(0xffbfafff.toInt(), 0xff8451ff.toInt(), 0xff183abb.toInt())
 
@@ -56,11 +56,11 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
             val w = width.toFloat()
             val h = height.toFloat()
             paint.style = Paint.Style.FILL
-            paint.color = 0xf5090d19.toInt()
+            paint.color = 0xff0d1222.toInt()
             canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = resources.displayMetrics.density
-            paint.color = 0x597b9fda
+            paint.color = 0x858f9df5
             canvas.drawRoundRect(1f, 1f, w-1, h-1, h / 2, h / 2, paint)
             paint.color = when {
                 still -> 0xffabbad4.toInt()
@@ -81,6 +81,8 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
         canvas.translate(if (island) height * .59f else width / 2f, height / 2f)
         canvas.scale(radius, radius)
         paint.style = Paint.Style.FILL
+        // Reset alpha left by the previous translucent wave before painting the next frame.
+        paint.alpha = 255
         paint.shader = glow
         canvas.drawCircle(0f, 0f, 1.54f, paint)
         paint.shader = when {
@@ -106,19 +108,23 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
             canvas.drawCircle(0f, 0f, 1.18f + .12f * level, paint)
         }
         paint.style = Paint.Style.FILL
-        paint.color = 0x40ffffff
-        canvas.drawOval(-.63f, -.81f, .16f, -.57f, paint)
         for (i in 0..3) {
-            val h = .09f + .21f * sin(t * 1.8f + i * 1.45f) + level * .22f
-            wave.reset()
-            wave.moveTo(-.97f, .08f)
-            wave.cubicTo(-.49f, -h * 2f, .23f, h * 2f, .97f, -.08f)
-            wave.cubicTo(.29f, h * 2f + .34f, -.42f, -h * 2f + .35f, -.97f, .08f)
-            paint.color = if (i == 0) 0x90ffffff.toInt() else 0x57caffff
+            val angle = t * (1.65f + i * .18f) + i * 1.48f
+            val amplitude = .26f + level * .36f
+            val left = sin(angle) * amplitude
+            val right = cos(angle * .88f) * amplitude
+            val drift = .07f * sin(t * 1.7f + i)
+            val thickness = .14f + .05f * cos(angle) + level * .08f
+            wave.rewind()
+            wave.moveTo(-.98f, drift)
+            wave.cubicTo(-.48f, left, .31f, right, .98f, -drift)
+            wave.cubicTo(.31f, right + thickness, -.48f, left + thickness, -.98f, drift)
+            wave.close()
+            paint.color = if (i == 0) 0xc0ffffff.toInt() else 0x75ceffff
             canvas.drawPath(wave, paint)
         }
         canvas.restore()
-        if (isShown && phase.isNotEmpty()) postInvalidateDelayed(if (!animate) 500L else if (island || width < 220) 60L else 30L)
+        if (isShown && phase.isNotEmpty()) postInvalidateDelayed(if (!animate) 500L else if (island || width < 220) 50L else 24L)
     }
 }
 
@@ -132,9 +138,9 @@ internal class MiniVoiceOrb {
         hide()
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val density = service.resources.displayMetrics.density
-        val size = (36 * density).roundToInt()
+        val size = (32 * density).roundToInt()
         val interactive = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("interactive", false)
-        val params = WindowManager.LayoutParams((104 * density).roundToInt(), size,
+        val params = WindowManager.LayoutParams((92 * density).roundToInt(), size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or (if (interactive) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT).apply {

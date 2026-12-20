@@ -1,6 +1,10 @@
 package com.phoneuse.ui.chat
 
 import com.phoneuse.i18n.tr
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,7 +78,30 @@ fun DrawerContent(
     var confirmDelete by remember { mutableStateOf<Conversation?>(null) }
     val now = remember(conversations) { System.currentTimeMillis() }
     val zone = remember { ZoneId.systemDefault() }
-    val groups = remember(conversations, now) { groupConversations(conversations, now, zone) }
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("drawer_pins", 0) }
+    fun pins() = prefs.getStringSet("ids", emptySet()).orEmpty().toSet()
+    var pinned by remember(prefs) { mutableStateOf(pins()) }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> pinned = pins() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    fun setPin(id: Long, on: Boolean) {
+        val updated = if (on) pins() + id.toString() else pins() - id.toString()
+        prefs.edit().putStringSet("ids", updated).apply()
+    }
+    var query by remember { mutableStateOf("") }
+    val pinLabel = tr("Pinned", "고정됨")
+    val groups = remember(conversations, query, pinned, pinLabel, zone) {
+        val needle = query.trim()
+        val (top, rest) = conversations.filter { it.title.contains(needle, ignoreCase = true) }
+            .partition { it.id.toString() in pinned }
+        buildList<Pair<String, List<Conversation>>> {
+            if (top.isNotEmpty()) add(pinLabel to top)
+            addAll(groupConversations(rest, now, zone))
+        }
+    }
 
     Column(modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.systemBars).imePadding()) {
         Row(
@@ -88,7 +115,7 @@ fun DrawerContent(
                     .height(44.dp)
                     .clip(pill)
                     .background(c.actionFill)
-            .clickable(role = Role.Button, onClick = onNewChat)
+                    .clickable(role = Role.Button, onClick = onNewChat)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -98,7 +125,19 @@ fun DrawerContent(
             }
         }
 
-        if (onRoutines != null) {
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(18.dp),
+            placeholder = { Text(tr("Search chat titles", "대화 제목 검색"), color = c.textSub) },
+            leadingIcon = { Icon(PuIcons.Search, null, Modifier.size(19.dp), tint = c.textSub) },
+            trailingIcon = {
+                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                    Icon(PuIcons.Close, tr("Clear search", "검색 지우기"), tint = c.text)
+                }
+            },
+        )
+        if (onRoutines != null && query.isBlank()) {
             val tool = RoundedCornerShape(14.dp)
             Row(
                 Modifier
@@ -112,6 +151,8 @@ fun DrawerContent(
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Icon(PuIcons.Calendar, null, Modifier.size(18.dp), tint = c.accentText)
+                Spacer(Modifier.width(10.dp))
                 Text(tr("Routines", "루틴"), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
                 Text("$routinesOn", fontSize = 13.sp, color = c.textSub, style = com.phoneuse.ui.theme.MonoStyle)
             }
@@ -119,12 +160,14 @@ fun DrawerContent(
 
         if (groups.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)) {
-                Text(tr("No chats yet", "아직 대화가 없어요"), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = c.text)
+                Text(if (query.isBlank()) tr("No chats yet", "아직 대화가 없어요") else tr("No matching chats", "검색 결과 없음"), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = c.text)
                 Spacer(Modifier.height(4.dp))
-                Text(tr("Chats pile up here once you ask for something.", "할 일을 말하면 여기에 쌓여요."), fontSize = 13.sp, color = c.textSub)
+                if (query.isBlank()) Text(tr("Chats pile up here once you ask for something.", "할 일을 말하면 여기에 쌓여요."), fontSize = 13.sp, color = c.textSub)
             }
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+            val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
+            androidx.compose.runtime.LaunchedEffect(query) { if (query.isNotBlank()) scroll.scrollToItem(0) }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                 for ((label, list) in groups) {
                     item(key = "sec-$label") {
                         Text(
@@ -138,6 +181,8 @@ fun DrawerContent(
                     items(list, key = { it.id }) { conv ->
                         ConversationRow(
                             conv,
+                            pinned = conv.id.toString() in pinned,
+                            togglePin = { setPin(conv.id, conv.id.toString() !in pinned) },
                             selected = conv.id == current,
                             time = conversationTime(conv.updatedAt, now, zone),
                             onClick = { onSelect(conv.id) },
@@ -176,6 +221,7 @@ fun DrawerContent(
             body = tr("“${conv.title}” and all its messages will be deleted. This can't be undone.", "‘${conv.title}’ 대화와 메시지가 모두 지워져요. 되돌릴 수 없어요."),
             confirm = tr("Delete", "삭제"),
             onConfirm = {
+                setPin(conv.id, false)
                 onDelete(conv.id)
                 confirmDelete = null
             },
@@ -186,13 +232,13 @@ fun DrawerContent(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ConversationRow(conv: Conversation, selected: Boolean, time: String, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun ConversationRow(conv: Conversation, pinned: Boolean, togglePin: () -> Unit, selected: Boolean, time: String, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = pu
     val haptics = LocalHapticFeedback.current
     Row(
         Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(54.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) c.accentSoft else Color.Transparent)
             .combinedClickable(
@@ -203,7 +249,7 @@ private fun ConversationRow(conv: Conversation, selected: Boolean, time: String,
                     onLongClick()
                 },
             )
-            .padding(horizontal = 12.dp),
+            .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -216,7 +262,11 @@ private fun ConversationRow(conv: Conversation, selected: Boolean, time: String,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.width(8.dp))
-        Text(time, style = MonoStyle, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.textSub)
+        Text(time, style = MonoStyle, fontSize = 11.sp, color = c.textSub)
+        IconButton(onClick = togglePin) {
+            Icon(PuIcons.PushPin, if (pinned) tr("Unpin chat", "고정 해제") else tr("Pin chat", "대화 고정"),
+                Modifier.size(18.dp), tint = if (pinned) c.accentText else c.textSub.copy(alpha = .72f))
+        }
     }
 }
 

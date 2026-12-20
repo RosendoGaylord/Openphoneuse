@@ -269,12 +269,12 @@ fun SettingsScreen(
                     modelAuto && account.mode != AuthMode.COMPATIBLE -> tr("Auto · ", "자동 · ") + modelDisplayName(model)
                     else -> modelDisplayName(model)
                 }
-                ValueRow(tr("Default model", "기본 모델"), modelValue, onClick = onOpenModelSheet, first = true)
-                if (ModelProviders.supportsFast(account.mode)) SwitchRow(FAST_MODE_LABEL, tr("Faster answers, uses your plan or credits faster", "답이 빨라지고 요금제나 크레딧을 더 빨리 써요"), fast) { v -> scope.launch { settings.setFastMode(v) } }
-                ValueRow(REASONING_EFFORT_LABEL, EFFORT_OPTIONS.first { it.first == effort }.second, onClick = onOpenModelSheet)
-                SwitchRow(tr("Web search", "웹 검색"), tr("Looks things up on the web when needed and shows sources", "필요하면 웹에서 찾아보고 출처를 보여줘요"), webSearch) { v -> scope.launch { settings.setWebSearch(v) } }
-                SubRow(tr("Tone and name", "말투와 호칭"), styleSummary(memory.personalization), onClick = { styleDialog = true })
-                SubRow(
+                ValueRow(PuIcons.Bolt, tr("Default model", "기본 모델"), modelValue, onClick = onOpenModelSheet, first = true)
+                if (ModelProviders.supportsFast(account.mode)) SwitchRow(PuIcons.Plane, FAST_MODE_LABEL, tr("Faster answers, uses your plan or credits faster", "답이 빨라지고 요금제나 크레딧을 더 빨리 써요"), fast) { v -> scope.launch { settings.setFastMode(v) } }
+                ValueRow(PuIcons.Step, REASONING_EFFORT_LABEL, EFFORT_OPTIONS.first { it.first == effort }.second, onClick = onOpenModelSheet)
+                SwitchRow(PuIcons.Search, tr("Web search", "웹 검색"), tr("Looks things up on the web when needed and shows sources", "필요하면 웹에서 찾아보고 출처를 보여줘요"), webSearch) { v -> scope.launch { settings.setWebSearch(v) } }
+                SubRow(PuIcons.Lines, tr("Tone and name", "말투와 호칭"), styleSummary(memory.personalization), onClick = { styleDialog = true })
+                SubRow(PuIcons.Card,
                     tr("Tell me about you", "나에 대해 알려주기"),
                     memory.personalization.about.trim().ifEmpty { tr("Job, where you live, interests", "직업, 사는 곳, 관심사") },
                     onClick = { aboutDialog = true },
@@ -283,35 +283,35 @@ fun SettingsScreen(
 
             Section(tr("Memory and history", "기억과 기록"), PuIcons.Folder)
             Group {
-                SubRow(
+                SubRow(PuIcons.Folder,
                     tr("Manage memory", "메모리 관리"),
                     if (memory.enabled) tr("${memory.count} things remembered", "기억하고 있는 것 ${memory.count}개") else tr("Off · ${memory.count} things remembered", "꺼짐 · 기억하고 있는 것 ${memory.count}개"),
                     onClick = onOpenMemory,
                     first = true,
                 )
-                SubRow(
+                SubRow(PuIcons.Copy,
                     tr("Local task memory", "기기 작업 기억"),
                     tr("${taskRows.size} saved commands", "저장된 명령 ${taskRows.size}개"),
                     onClick = { showTasks = true },
                 )
-                SwitchRow(tr("Use memory", "기억 사용"), tr("Uses what it remembered when answering", "답할 때 기억해 둔 것을 참고해요"), memory.enabled) { v -> scope.launch { settings.setMemoryEnabled(v) } }
-                SwitchRow(
+                SwitchRow(PuIcons.Folder, tr("Use memory", "기억 사용"), tr("Uses what it remembered when answering", "답할 때 기억해 둔 것을 참고해요"), memory.enabled) { v -> scope.launch { settings.setMemoryEnabled(v) } }
+                SwitchRow(PuIcons.Check,
                     tr("Remember from chats automatically", "대화에서 자동으로 기억"),
                     tr("Saves new things you share, like family, places and tastes", "가족, 장소, 취향처럼 새로 알려준 것을 저장해요"),
                     memory.autoRemember,
                     enabled = memory.enabled,
                 ) { v -> scope.launch { settings.setAutoRemember(v) } }
-                ValueRow(tr("Keep chat history", "대화 기록 보관"), label(RETENTION_LABELS, retention), onClick = { choice = Choice.RETENTION })
+                ValueRow(PuIcons.Calendar, tr("Keep chat history", "대화 기록 보관"), label(RETENTION_LABELS, retention), onClick = { choice = Choice.RETENTION })
             }
 
             Section(tr("Connections", "연결"), PuIcons.Route)
             Group {
-                SubRow(tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
-                SubRow("Phone & apps",
+                SubRow(PuIcons.Route, tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
+                SubRow(PuIcons.Phone, "Phone & apps",
                     if (scanFailed) "Tap to retry scan" else phoneCatalog?.let { "${it.packages.size} apps · Voice names and device features" } ?: "Scanning…",
                     onClick = { phoneIndexOpen = true })
                 val missing = permissions.count { !it.granted }
-                ValueRow(
+                ValueRow(PuIcons.Shield,
                     tr("Phone permissions", "폰 권한"),
                     if (missing == 0) tr("All allowed", "모두 허용") else tr("$missing needed", "${missing}개 필요"),
                     onClick = { permissionsOpen = true },
@@ -326,65 +326,65 @@ fun SettingsScreen(
                 LockRow(tr("Confirm before payments and transfers", "결제 · 송금 전 확인"), first = true)
                 LockRow(tr("You enter passwords yourself", "비밀번호 입력은 직접"))
                 LockRow(tr("Confirm before deleting", "삭제 전 확인"))
-                SwitchRow(
+                SwitchRow(PuIcons.Send,
                     tr("Confirm before sending messages", "메시지 보내기 전 확인"),
                     tr("Asks before sending messages or mail, calling, posting, or changing alarms and wallpaper. A call, alarm or timer you asked for yourself, or a text you dictated word for word, goes ahead without asking. Off: still confirms in tasks that read SMS or outside content", "메시지·메일·전화·게시, 알람·배경화면을 바꾸기 전에 물어봐요. 직접 요청한 전화·알람·타이머와 내용까지 그대로 불러 준 문자는 묻지 않고 진행해요. 꺼도 문자(SMS)나 외부 내용을 읽은 작업에서는 확인해요"),
                     confirmSend,
                 ) { v -> scope.launch { settings.setConfirmSend(v) } }
-                SwitchRow(
+                SwitchRow(PuIcons.Lock,
                     tr("AI safety check", "AI 안전 검사"),
                     tr("The AI judges from the screen whether a step pays, sends or deletes, and asks you then. Off: keyword checks only", "AI가 조작하면서 화면을 보고 결제·전송·삭제인지 직접 판단해 그때 확인을 받아요. 끄면 키워드 검사만 해요"),
                     riskJudge,
                 ) { v -> scope.launch { settings.setRiskJudge(v) } }
-                ValueRow(tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
-                ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
+                ValueRow(PuIcons.Phone, tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
+                ValueRow(PuIcons.Bolt, tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
             }
 
             Section(tr("Notifications and routines", "알림과 루틴"), PuIcons.Calendar)
             Group {
-                SubRow(tr("Notification summary", "알림 요약"), tr("Sorts incoming notifications into replies, money and parcels", "받은 알림을 답장 필요 · 돈 · 택배로 묶어 봐요"), onClick = onOpenDigest, first = true)
-                SubRow(tr("Proactive help", "알아서 챙기기"), tr("Tells you before you ask · briefing, leaving, replies, anniversaries", "물어보기 전에 먼저 알려줘요 · 브리핑, 출발, 답장, 기념일"), onClick = onOpenNudges)
-                ValueRow(tr("Daily summary", "오늘 요약 받기"), summaryLabel(summaryMinute), onClick = { choice = Choice.SUMMARY }, mono = summaryMinute >= 0)
-                ValueRow(tr("Quiet hours", "방해하지 않는 시간"), quietLabel(quiet), onClick = { choice = Choice.QUIET }, mono = quiet.on)
+                SubRow(PuIcons.Lines, tr("Notification summary", "알림 요약"), tr("Sorts incoming notifications into replies, money and parcels", "받은 알림을 답장 필요 · 돈 · 택배로 묶어 봐요"), onClick = onOpenDigest, first = true)
+                SubRow(PuIcons.Question, tr("Proactive help", "알아서 챙기기"), tr("Tells you before you ask · briefing, leaving, replies, anniversaries", "물어보기 전에 먼저 알려줘요 · 브리핑, 출발, 답장, 기념일"), onClick = onOpenNudges)
+                ValueRow(PuIcons.Calendar, tr("Daily summary", "오늘 요약 받기"), summaryLabel(summaryMinute), onClick = { choice = Choice.SUMMARY }, mono = summaryMinute >= 0)
+                ValueRow(PuIcons.Alert, tr("Quiet hours", "방해하지 않는 시간"), quietLabel(quiet), onClick = { choice = Choice.QUIET }, mono = quiet.on)
             }
 
             Section(tr("Display and voice", "화면과 음성"), PuIcons.Mic)
             Group {
-                ValueRow(tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
-                ValueRow(tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
-                ValueRow(tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
-                ValueRow(tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
-                ValueRow(tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
-                ValueRow("Speech speed", rate.toString() + "×", onClick = {
+                ValueRow(PuIcons.Screen, tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
+                ValueRow(PuIcons.Lines, tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
+                ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
+                ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
+                ValueRow(PuIcons.Calendar, tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
+                ValueRow(PuIcons.Bolt, "Speech speed", rate.toString() + "×", onClick = {
                     rate = when (rate) { 1f -> 1.15f; 1.15f -> 1.3f; 1.3f -> .85f; else -> 1f }
                     voiceOptions.edit().putFloat("rate", rate).apply()
                 })
-                ValueRow("Voice pitch", pitch.toString() + "×", onClick = {
+                ValueRow(PuIcons.Lines, "Voice pitch", pitch.toString() + "×", onClick = {
                     pitch = when (pitch) { 1f -> 1.1f; 1.1f -> 1.2f; 1.2f -> .9f; else -> 1f }
                     voiceOptions.edit().putFloat("pitch", pitch).apply()
                 })
-                SubRow("Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
-                SwitchRow("Interactive voice island", "Tap to return, drag to move, hold to end voice. Applies when the island next appears.", interactive) { enabled ->
+                SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
+                SwitchRow(PuIcons.Screen, "Interactive voice island", "Tap to return, drag to move, hold to end voice. Applies when the island next appears.", interactive) { enabled ->
                     interactive = enabled
                     voiceOptions.edit().putBoolean("interactive", enabled).apply()
                 }
                 com.phoneuse.voice.AlarmVoiceSetting { enabled, change ->
-                    SwitchRow(tr("Voice approval for alarms", "알람 음성 승인"),
+                    SwitchRow(PuIcons.Check, tr("Voice approval for alarms", "알람 음성 승인"),
                         tr("Reads alarms aloud, then listens for “approve alarm” or “cancel” for 5 seconds. Anyone nearby could answer. Requires offline speech and the phone speaker.",
                             "알람을 읽고 5초간 ‘알람 승인’ 또는 ‘취소’를 들어요. 주변 사람도 답할 수 있어요. 기기 내 음성 인식과 휴대전화 스피커가 필요해요."), enabled, onChange = change)
                 }
-                SwitchRow(tr("Show diagnostic controls", "진단 도구 표시"),
+                SwitchRow(PuIcons.Gear, tr("Show diagnostic controls", "진단 도구 표시"),
                     tr("Record masked tool details for new steps and preview one run before saving.", "새 단계의 도구 정보를 가려서 기록하고 한 작업씩 미리 보고 저장해요."), diagnosticControls) {
                     com.phoneuse.chat.setDiagnostics(context, it)
                     diagnosticControls = it
                 }
-                SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
+                SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
             }
 
             Section(tr("Privacy", "개인정보"), PuIcons.Shield)
             Group {
-                ValueRow(tr("Screen content sent to the model", "모델에 보내는 화면 내용"), label(SCREEN_LABELS, screenContent), onClick = { choice = Choice.SCREEN }, first = true)
-                SwitchRow(UnderstandText.TITLE, UnderstandText.subtitle(account.mode), understand) { v ->
+                ValueRow(PuIcons.Screen, tr("Screen content sent to the model", "모델에 보내는 화면 내용"), label(SCREEN_LABELS, screenContent), onClick = { choice = Choice.SCREEN }, first = true)
+                SwitchRow(PuIcons.Shield, UnderstandText.TITLE, UnderstandText.subtitle(account.mode), understand) { v ->
                     scope.launch { UnderstandScheduler.setEnabled(context, v) }
                 }
                 Row(
@@ -434,7 +434,7 @@ fun SettingsScreen(
                     Text(tr("Version", "버전"), Modifier.weight(1f), fontSize = 15.sp, color = c.text)
                     Text(BuildConfig.VERSION_NAME, style = MonoStyle, fontSize = 13.5.sp, color = c.textSub)
                 }
-                SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
+                SubRow(PuIcons.File, tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }
     }
@@ -636,7 +636,7 @@ fun styleSummary(p: Personalization): String =
     ).joinToString(" · ")
 
 @Composable
-private fun SubRow(title: String, sub: String, onClick: () -> Unit, first: Boolean = false) {
+private fun SubRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, onClick: () -> Unit, first: Boolean = false) {
     val c = pu
     RowDivider(first)
     Row(
@@ -647,12 +647,14 @@ private fun SubRow(title: String, sub: String, onClick: () -> Unit, first: Boole
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = c.accentText)
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text)
             Text(sub, fontSize = 13.sp, lineHeight = 18.sp, color = c.textSub)
         }
         Spacer(Modifier.width(8.dp))
-        Text("›", fontSize = 13.5.sp, color = c.textSub)
+        Icon(PuIcons.ChevronRight, null, Modifier.size(16.dp), tint = c.textSub)
     }
 }
 
@@ -852,18 +854,35 @@ private fun AccountCard(
                 onAccountChanged()
             }
         }
-        // OpenAI on the first row, the other providers (each with its own API key) on the second.
-        Segmented(
-            listOf(AuthMode.CHATGPT to tr("ChatGPT subscription", "ChatGPT 구독"), AuthMode.API_KEY to tr("OpenAI API key", "OpenAI API 키")),
-            account.mode,
-            choose,
-        )
-        Segmented(
-            listOf(AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI).map { it to ModelProviders.label(it) } +
-                (AuthMode.COMPATIBLE to tr("Other", "기타")),
-            account.mode,
-            choose,
-        )
+        val compact = account.mode == AuthMode.CHATGPT && account.chatGptSignedIn
+        var providersOpen by rememberSaveable(compact) { mutableStateOf(false) }
+        if (compact) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(c.sunken)
+                .clickable(role = Role.Button) { providersOpen = !providersOpen }
+                .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(PuIcons.Card, null, Modifier.size(19.dp), tint = c.accentText)
+                Text(tr("ChatGPT subscription", "ChatGPT 구독"), Modifier.weight(1f).padding(horizontal = 10.dp),
+                    fontSize = 14.sp, color = c.text, fontWeight = FontWeight.Medium)
+                Icon(if (providersOpen) PuIcons.ChevronUp else PuIcons.ChevronDown,
+                    tr("Choose provider", "서비스 선택"), Modifier.size(18.dp), tint = c.accentText)
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(visible = !compact || providersOpen) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // OpenAI on the first row, the other providers (each with its own API key) on the second.
+                Segmented(
+                    listOf(AuthMode.CHATGPT to tr("ChatGPT subscription", "ChatGPT 구독"), AuthMode.API_KEY to tr("OpenAI API key", "OpenAI API 키")),
+                    account.mode,
+                    choose,
+                )
+                Segmented(
+                    listOf(AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI).map { it to ModelProviders.label(it) } +
+                        (AuthMode.COMPATIBLE to tr("Other", "기타")),
+                    account.mode,
+                    choose,
+                )
+            }
+        }
         when (account.mode) {
             AuthMode.CHATGPT -> {
                 if (loginJob != null) {
@@ -882,7 +901,7 @@ private fun AccountCard(
                                 Text(
                                     tr("Using ChatGPT plan · Manage usage", "ChatGPT 요금제 사용 중 · 사용량 관리"),
                                     Modifier.clickable { openUsage() },
-                                    fontSize = 12.5.sp, color = c.textSub, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                    fontSize = 12.5.sp, color = c.accentText, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                                 )
                             }
                             Text(
@@ -895,7 +914,7 @@ private fun AccountCard(
                                         startSignIn(null, false)
                                     }
                                     .padding(vertical = 6.dp),
-                                fontSize = 12.5.sp, color = c.textSub, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                                fontSize = 12.5.sp, color = c.accentText, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                             )
                         }
                         PuButton(tr("Sign out", "로그아웃"), {
@@ -1155,7 +1174,7 @@ private fun RowDivider(first: Boolean) {
 
 /** A row with its current value on the right; [sub] goes under the title, [dot] before the value, [mono] for times. */
 @Composable
-private fun ValueRow(
+private fun ValueRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     value: String,
     onClick: () -> Unit,
@@ -1174,6 +1193,8 @@ private fun ValueRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = c.accentText)
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text)
             if (sub != null) Text(sub, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1183,7 +1204,7 @@ private fun ValueRow(
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(dot))
             Spacer(Modifier.width(6.dp))
         }
-        Text(value, modifier = Modifier.widthIn(max = 158.dp), textAlign = TextAlign.End, style = if (mono) MonoStyle else TextStyle.Default, fontSize = 13.5.sp, color = c.accentText)
+        Text(value, modifier = Modifier.widthIn(max = 134.dp), textAlign = TextAlign.End, style = if (mono) MonoStyle else TextStyle.Default, fontSize = 13.5.sp, color = c.accentText)
         Icon(PuIcons.ChevronRight, null, Modifier.padding(start = 5.dp).size(16.dp), tint = c.textSub)
     }
 }
@@ -1270,7 +1291,7 @@ private fun <T> ChoiceDialog(
 }
 
 @Composable
-private fun SwitchRow(
+private fun SwitchRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     sub: String,
     checked: Boolean,
@@ -1284,6 +1305,8 @@ private fun SwitchRow(
         Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = c.accentText)
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text)
             Text(sub, fontSize = 13.sp, lineHeight = 18.sp, color = c.textSub)
@@ -1373,9 +1396,9 @@ private fun HandsFreeDialog(close: () -> Unit) {
                 androidx.compose.material3.OutlinedTextField(value=wake,onValueChange={wake=it.take(28)},label={Text("Wake name")},singleLine=true)
                 Text("Start voice, say Standby, then Hey $wake. The mic stays on until you end voice. Requires on-device speech.",color=c.text,fontSize=14.sp)
                 Group {
-                    SwitchRow("Auto standby","Wait for your name after three missed turns.",standby,first=true) { standby=it }
-                    SwitchRow("Voice interruption","Listen locally for Stop speaking during replies. Experimental.",interrupt) { interrupt=it }
-                    SwitchRow("Extra speaking time","Allow longer pauses.",slow) { slow=it }
+                    SwitchRow(PuIcons.Mic, "Auto standby","Wait for your name after three missed turns.",standby,first=true) { standby=it }
+                    SwitchRow(PuIcons.Close, "Voice interruption","Listen locally for Stop speaking during replies. Experimental.",interrupt) { interrupt=it }
+                    SwitchRow(PuIcons.Calendar, "Extra speaking time","Allow longer pauses.",slow) { slow=it }
                 }
                 androidx.compose.material3.OutlinedTextField(value=helper,onValueChange={helper=it.take(22)},label={Text("Helper phone (optional)")},singleLine=true,isError=!valid)
                 Text("Call my helper or Message my helper, then Confirm helper. Opens a dialer or draft only. Not an emergency service.",color=c.text,fontSize=14.sp)
