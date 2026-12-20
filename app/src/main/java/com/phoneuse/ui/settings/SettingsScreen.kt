@@ -193,6 +193,7 @@ fun SettingsScreen(
     var rate by remember { mutableStateOf(voiceOptions.getFloat("rate", 1f)) }
     var pitch by remember { mutableStateOf(voiceOptions.getFloat("pitch", 1f)) }
     var interactive by remember { mutableStateOf(voiceOptions.getBoolean("interactive", false)) }
+    var handsFree by rememberSaveable { mutableStateOf(false) }
     var themeDialog by remember { mutableStateOf(false) }
     var deleteAllDialog by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
@@ -361,6 +362,7 @@ fun SettingsScreen(
                     pitch = when (pitch) { 1f -> 1.1f; 1.1f -> 1.2f; 1.2f -> .9f; else -> 1f }
                     voiceOptions.edit().putFloat("pitch", pitch).apply()
                 })
+                SubRow("Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
                 SwitchRow("Interactive voice island", "Tap to return, drag to move, hold to end voice. Applies when the island next appears.", interactive) { enabled ->
                     interactive = enabled
                     voiceOptions.edit().putBoolean("interactive", enabled).apply()
@@ -490,6 +492,7 @@ fun SettingsScreen(
             },
         )
     }
+    if (handsFree) HandsFreeDialog { handsFree = false }
     if (themeDialog) {
         AlertDialog(
             onDismissRequest = { themeDialog = false },
@@ -1345,4 +1348,40 @@ private fun PermissionRow(p: PermissionStatus, first: Boolean, onOpen: () -> Uni
             )
         }
     }
+}
+
+@Composable
+private fun HandsFreeDialog(close: () -> Unit) {
+    val c = pu
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("voice_options",0) }
+    var wake by remember { mutableStateOf(prefs.getString("wake","Nova").orEmpty()) }
+    var helper by remember { mutableStateOf(prefs.getString("helper","").orEmpty()) }
+    var standby by remember { mutableStateOf(prefs.getBoolean("standby",false)) }
+    var interrupt by remember { mutableStateOf(prefs.getBoolean("interrupt",false)) }
+    var slow by remember { mutableStateOf(prefs.getBoolean("slow",false)) }
+    val phone = helper.filterNot { it.isWhitespace() || it=='-' }
+    val valid = phone.isEmpty() || Regex("\\+?[0-9]{6,15}").matches(phone)
+    AlertDialog(onDismissRequest = close, containerColor = c.surface,
+        title = { Text("Hands-free",color=c.text) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                androidx.compose.material3.OutlinedTextField(value=wake,onValueChange={wake=it.take(28)},label={Text("Wake name")},singleLine=true)
+                Text("Start voice, say Standby, then Hey $wake. The mic stays on until you end voice. Requires on-device speech.",color=c.text,fontSize=14.sp)
+                Group {
+                    SwitchRow("Auto standby","Wait for your name after three missed turns.",standby,first=true) { standby=it }
+                    SwitchRow("Voice interruption","Listen locally for Stop speaking during replies. Experimental.",interrupt) { interrupt=it }
+                    SwitchRow("Extra speaking time","Allow longer pauses.",slow) { slow=it }
+                }
+                androidx.compose.material3.OutlinedTextField(value=helper,onValueChange={helper=it.take(22)},label={Text("Helper phone (optional)")},singleLine=true,isError=!valid)
+                Text("Call my helper or Message my helper, then Confirm helper. Opens a dialer or draft only. Not an emergency service.",color=c.text,fontSize=14.sp)
+                Text("Try Voice help, Open browser, Show numbers, Tap two, Show grid, Zoom five, Read screen, Focus search, Start dictation, Stop dictation or Low vision mode.",color=c.text,fontSize=14.sp)
+            }
+        },
+        confirmButton = { TextButton(enabled=valid && wake.trim().length>=2,onClick={
+            prefs.edit().putString("wake",wake.trim()).putString("helper",phone).putBoolean("standby",standby)
+                .putBoolean("interrupt",interrupt).putBoolean("slow",slow).apply()
+            close()
+        }) { Text("Save",color=c.accentText) } },
+        dismissButton = { TextButton(onClick=close) { Text("Cancel",color=c.text) } })
 }

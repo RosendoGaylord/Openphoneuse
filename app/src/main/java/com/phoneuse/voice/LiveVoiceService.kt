@@ -47,6 +47,18 @@ class LiveVoiceService : Service() {
     private var tag = ""
     private var misses = 0
     private var paused = false
+    private var sleeping = false
+    private var monitor = false
+    private val desk by lazy { VoiceDesk(this) }
+    private val options by lazy { getSharedPreferences("voice_options", MODE_PRIVATE) }
+    private val wake get() = options.getString("wake","Nova").orEmpty().ifBlank { "Nova" }
+    private fun localAvailable() = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
+        android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+    }.getOrDefault(false)
+    private fun reply(line:String) {
+        ReadAloud.speak(applicationContext,line,tag)
+        scope.launch { afterSpeech() }
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun notification(label: String): Notification {
@@ -76,6 +88,7 @@ class LiveVoiceService : Service() {
             return START_NOT_STICKY
         }
         paused = false
+        sleeping = false
         active = true
         chat.value = intent.getLongExtra("chat", -1L).takeIf { it > 0 }
         phase.value = "Starting"
@@ -90,12 +103,30 @@ class LiveVoiceService : Service() {
             tag = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
             val input = VoiceRecognizer(applicationContext, ::heard, {}, {}, {})
             mic = input
+            launch {
+                ReadAloud.speaking.collect { speaking ->
+                    if (speaking && active && options.getBoolean("interrupt",false) && localAvailable()) {
+                        monitor = true
+                        input.listenLocally(tag)
+                    } else if (!speaking && monitor) {
+                        monitor = false
+                        input.cancel()
+                    }
+                }
+            }
             launch { input.state.collect { micLevel.value = if (it.listening) it.level else 0f } }
             launch {
                 input.state.map { it.error }.distinctUntilChanged().collect { error ->
-                    if (error != null && active) {
-                        if (error == VoiceError.NO_MATCH && ++misses < (if (paused) 12 else 3)) {
+                    if (error != null && active && !monitor) {
+                        if (sleeping && error == VoiceError.NO_MATCH) {
+                            delay(550)
+                            listen()
+                        } else if (error == VoiceError.NO_MATCH && ++misses < (if (paused) 12 else 3)) {
                             delay(500)
+                            listen()
+                        } else if (!paused && error == VoiceError.NO_MATCH && options.getBoolean("standby",false) && localAvailable()) {
+                            sleeping = true
+                            desk.reset()
                             listen()
                         } else end(error.message)
                     }
@@ -137,14 +168,43 @@ class LiveVoiceService : Service() {
     private fun listen() {
         if (!active) return
         if (AppGraph.runner.running.value || ReadAloud.speaking.value) return end()
+        if (sleeping) {
+            status("Standby · $wake")
+            mic?.listenLocally(tag)
+            return
+        }
         status(if (paused) "Paused" else "Listening")
-        mic?.start(tag, waitSeconds = 10, pauseSeconds = VoiceRecognizer.SERVICE_PAUSE)
+        val slow = options.getBoolean("slow",false)
+        mic?.start(tag, waitSeconds = if(slow) 22 else 10, pauseSeconds = if(slow) 2 else VoiceRecognizer.SERVICE_PAUSE)
     }
 
     private fun heard(words: String) {
-        if (!active || turn != null) return
+        if (!active) return
+        if (monitor) {
+            if (words.lowercase().trim().trimEnd('.','!') in setOf("interrupt","stop speaking","চুপ করো","चुप रहो")) ReadAloud.stop()
+            else scope.launch { delay(300); if (monitor && active && ReadAloud.speaking.value) mic?.listenLocally(tag) }
+            return
+        }
+        if (turn != null) return
         val text = words.trim()
         val control = text.lowercase().trimEnd('.', '!', '?', '।')
+        if (sleeping) {
+            if (control == "end voice") return end()
+            if (Spoken.wake(text,wake)) {
+                sleeping = false
+                misses = 0
+                reply(when(tag.substringBefore('-')) { "bn" -> "বলো, কী করব?"; "hi" -> "बताइए, क्या करूँ?"; else -> "How can I help?" })
+            } else scope.launch { delay(200); listen() }
+            return
+        }
+        if (control in setOf("stand by","standby","go to sleep")) {
+            if (!localAvailable()) return reply("On-device speech unavailable.")
+            desk.reset()
+            paused = false
+            sleeping = true
+            scope.launch { delay(200); listen() }
+            return
+        }
         if (isEndVoice(text) || control in setOf("stop", "stop voice", "ভয়েস বন্ধ করো", "आवाज़ बंद करो")) return end()
         if (control in setOf("wait", "pause", "pause voice", "একটু দাঁড়াও", "रुको")) paused = true
         if (paused || control in setOf("continue", "resume voice", "আবার শুরু করো", "जारी रखो")) {
@@ -154,6 +214,16 @@ class LiveVoiceService : Service() {
             return
         }
         misses = 0
+        scope.launch {
+            val answer = try { desk.handle(text) } catch(e:CancellationException) { throw e }
+            catch (_:RuntimeException) { desk.reset(); "Couldn't access that control." }
+            if (active) {
+                if (answer != null) reply(answer) else submit(text)
+            }
+        }
+    }
+
+    private fun submit(text:String) {
         val next = VoiceTurn { id -> scope.launch { if (active) chat.value = id } }
         turn = next
         status("Working")
@@ -180,6 +250,8 @@ class LiveVoiceService : Service() {
         if (!active) return
         active = false
         mini.hide()
+        monitor = false
+        desk.reset()
         micLevel.value = 0f
         turn?.job?.cancel()
         turn = null

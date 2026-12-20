@@ -61,6 +61,11 @@ class VoiceRecognizer(
         begin(VoiceStart(languageTag, waitSeconds, pauseSeconds, deadlineMs))
     }
 
+    internal fun listenLocally(tag: String) {
+        val deadline = SystemClock.uptimeMillis() + DictationFlow.MAX_SESSION_MS
+        begin(VoiceStart(tag,12,SERVICE_PAUSE,deadline),listOf(VoiceEngine.OnDevice))
+    }
+
     private fun begin(start: VoiceStart, choices: List<VoiceEngine> = engines()) {
         val engine = choices.first()
         val id = ++session
