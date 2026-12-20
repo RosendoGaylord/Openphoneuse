@@ -1,0 +1,70 @@
+package com.phoneuse.voice
+
+/** Rules for short, local follow-ups. Never guess a target and execute in one step. */
+internal object VoicePolicy {
+    private val spaces = Regex("\\s+")
+    fun clean(raw: String) = raw.trim().trimEnd('.', '!', '?', '।').lowercase().replace(spaces, " ")
+    fun action(raw: String): String = when (val word = clean(raw)) {
+        "নম্বর দেখাও","नंबर दिखाओ" -> "show numbers"
+        "গ্রিড দেখাও","ग्रिड दिखाओ" -> "show grid"
+        "স্ক্রিন পড়ো","स्क्रीन पढ़ो","read this page" -> "read screen"
+        "সার্চ দাও","सर्च करो","search that","search for it" -> "search now"
+        "ব্রাউজার খোলো","ब्राउज़र खोलो" -> "open browser"
+        "ফিরে যাও","পিছিয়ে যাও","वापस","go back please" -> "back"
+        "নিচে যাও","নিচে স্ক্রল করো","नीचे स्क्रॉल करो","scroll further","page down" -> "scroll down"
+        "উপরে যাও","উপরে স্ক্রল করো","ऊपर स्क्रॉल करो","page up" -> "scroll up"
+        "সার্চ বারে যাও","सर्च बार खोलो","select search","click search bar","focus the search bar" -> "focus search"
+        "সাহায্য করো","मदद करो","sos","help me call my helper" -> "call my helper"
+        "নিশ্চিত করো","हेल्पर कन्फर्म करो" -> "confirm helper"
+        "বাতিল","रद्द करो","never mind" -> "cancel"
+        "আবার পড়ো","फिर से पढ़ो" -> "read it back"
+        "শেষ শব্দ মুছো","आखिरी शब्द हटाओ" -> "delete last word"
+        "মুছে দাও সব লেখা","टेक्स्ट साफ करो" -> "clear field"
+        "what app is this","where am i on my phone","কোন অ্যাপ খোলা","कौन सा ऐप खुला है" -> "current app"
+        else -> word
+    }
+
+    fun stop(text: String) = clean(text) in setOf("stop", "stop task", "cancel task", "থামো", "কাজ বন্ধ করো", "रुको", "काम रोको")
+    fun interrupt(text: String) = stop(text) || clean(text) in setOf("interrupt","stop speaking","চুপ করো","चुप रहो")
+    fun yes(s: String) = s in setOf("yes","yes please","হ্যাঁ","হ্যা","हाँ","हां")
+    fun no(s: String) = s in setOf("no","না","नहीं","cancel")
+    fun fresh(age: Long) = age in 0L..45000L
+
+    private val typing = Regex("^(?:type (?:there |here |in it )?|write there |লেখো |লিখো |लिखो )(.+)$", RegexOption.IGNORE_CASE)
+    fun typed(raw: String) = typing.matchEntire(raw.trim())?.groupValues?.get(1)
+    fun contextualTyping(raw: String) = clean(raw).let { it.startsWith("type there ") || it.startsWith("write there ") || it.startsWith("type in it ") }
+
+    // Score normalized labels only. Dissimilar labels never become a generic fallback.
+    fun distance(key: String, candidate: String): Int {
+        if (key == candidate) return 0
+        if (key.length !in 4..32 || candidate.length !in 3..34 || kotlin.math.abs(key.length-candidate.length)>2) return 99
+        // A voice transcription like Senator and a label like CineTor share this sound pattern.
+        if (key.length >= 6 && candidate.length >= 6 && key.all { it in 'a'..'z' } && candidate.all { it in 'a'..'z' }) {
+            fun sounds(s: String) = (if (s.startsWith("ci") || s.startsWith("ce")) "s"+s.drop(1) else s)
+                .filterNot { it in "aeiou" }
+            val pattern = sounds(key)
+            if (pattern.length >= 4 && pattern == sounds(candidate)) return 2
+        }
+        val row = IntArray(candidate.length+1) { it }
+        for (i in key.indices) {
+            var diagonal = row[0]
+            row[0] = i+1
+            for (j in candidate.indices) {
+                val old = row[j+1]
+                row[j+1] = minOf(row[j]+1, old+1, diagonal + if (key[i]==candidate[j]) 0 else 1)
+                diagonal = old
+            }
+        }
+        return row.last().takeIf { it <= if (key.length >= 6) 2 else 1 } ?: 99
+    }
+    fun speechTag(text: String, default: String): String {
+        val bn = text.count { it in '\u0980'..'\u09ff' }
+        val hi = text.count { it in '\u0900'..'\u097f' }
+        return when {
+            bn >= 2 && bn > hi -> "bn-IN"
+            hi >= 2 && hi > bn -> "hi-IN"
+            text.count { it in 'a'..'z' || it in 'A'..'Z' } >= 3 -> "en-IN"
+            else -> default
+        }
+    }
+}

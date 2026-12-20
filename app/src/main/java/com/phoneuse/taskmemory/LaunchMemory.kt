@@ -88,18 +88,24 @@ internal class LaunchMemory(private val context: Context) {
         val app = target.label
         return try {
             (service ?: context).startActivity(target.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            if (service != null && (save || verified != null)) scope.launch(Dispatchers.IO) verify@{
+            if (service == null) verified?.complete(false)
+            if (service != null && (save || verified != null || com.phoneuse.voice.LiveVoiceService.phase.value.isNotEmpty())) scope.launch(Dispatchers.IO) verify@{
                 try {
-                    repeat(20) {
-                        delay(100)
+                    repeat(12) { attempt ->
+                        delay(if (attempt < 4) 65L else 170L)
                         if (service.rootInActiveWindow?.packageName?.toString() == target.pkg) {
+                            delay(85)
+                            if (service.rootInActiveWindow?.packageName?.toString() != target.pkg) return@repeat
                             if (save) learn(key, target.pkg)
+                            RobotMotion.show(RobotAction.DONE)
                             verified?.complete(true)
                             return@verify
                         }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { /* No confirmation, no entry. */ }
+                verified?.complete(false)
+                RobotMotion.show(RobotAction.ERROR)
             }
             when (language?.substringBefore('-')) {
                 "bn" -> "$app খুলছি।"

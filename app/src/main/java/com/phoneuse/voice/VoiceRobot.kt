@@ -8,7 +8,7 @@ import android.os.SystemClock
 import kotlin.math.*
 
 /** Only the kind of interaction reaches the renderer. No app names, coordinates or typed text. */
-internal enum class RobotAction { FIND, TYPE, UP, DOWN, TAP, REST }
+internal enum class RobotAction { FIND, TYPE, UP, DOWN, TAP, DONE, ERROR, REST }
 
 internal object RobotMotion {
     private data class Cue(val action: RobotAction, val time: Long)
@@ -24,13 +24,13 @@ internal object RobotMotion {
     }
 }
 
-internal class VoiceRobot {
+internal class VoiceRobot(mint: Boolean = false) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val shell = LinearGradient(30f,9f,54f,50f,0xfffcffff.toInt(),0xff9793ff.toInt(), Shader.TileMode.CLAMP)
+    private val shell = LinearGradient(30f,9f,54f,50f,0xfffcffff.toInt(),if (mint) 0xff41ceb2.toInt() else 0xff9793ff.toInt(), Shader.TileMode.CLAMP)
     private val ink = 0xff151839.toInt()
     private val snow = 0xffedf5ff.toInt()
     private val aqua = 0xff62fff4.toInt()
-    private val violet = 0xff9c8cff.toInt()
+    private val violet = if (mint) 0xff23c6ac.toInt() else 0xff9c8cff.toInt()
     private fun Canvas.box(x:Float,y:Float,w:Float,h:Float,r:Float,color:Int) {
         p.color=color
         drawRoundRect(x,y,x+w,y+h,r,r,p)
@@ -58,7 +58,7 @@ internal class VoiceRobot {
         line(x-1.6f,y+1.4f,x+1.6f,y+1.4f,1.4f,violet)
     }
 
-    fun draw(c:Canvas,w:Int,h:Int,t:Float,level:Float,quiet:Boolean,speech:Boolean,working:Boolean,pressed:Boolean) = with(c) {
+    fun draw(c:Canvas,w:Int,h:Int,t:Float,level:Float,quiet:Boolean,speech:Boolean,working:Boolean,pressed:Boolean,lowBattery:Boolean) = with(c) {
         val action = if (quiet) RobotAction.REST else RobotMotion.current()
         val find = action == RobotAction.FIND
         val typing = action == RobotAction.TYPE
@@ -66,6 +66,8 @@ internal class VoiceRobot {
         val tap = action == RobotAction.TAP
         val light = when {
             quiet -> 0xffbdc9e1.toInt()
+            action == RobotAction.DONE -> 0xff83ffac.toInt()
+            action == RobotAction.ERROR -> 0xffff969e.toInt()
             speech -> 0xffd2acff.toInt()
             working -> 0xffffc574.toInt()
             else -> aqua
@@ -78,7 +80,15 @@ internal class VoiceRobot {
         box(30f,39f,28f,22f,10f,ink)
         box(32f,41f,24f,18f,8f,violet)
         box(38f,49f,12f,5f,2.5f,ink)
-        box(40f,50f,8f,3f,1.5f,light)
+        box(40f,50f,if(lowBattery) 3f else 8f,3f,1.5f,if(lowBattery) 0xffff736e.toInt() else light)
+        if (working && action == RobotAction.REST) {
+            for (i in 0..2) dot(65f+i*6f,9f+sin(t*6f+i)*2f,2.2f,light)
+        }
+        if (quiet) {
+            line(68f,7f,75f,7f,2f,snow)
+            line(75f,7f,68f,14f,2f,snow)
+            line(68f,14f,75f,14f,2f,snow)
+        }
         save()
         rotate(if (pressed) -10f else if (find) 5f*sin(t*6f) else if (typing) 3f else 0f,44f,29f)
         line(44f,14f,44f,7f,4f,ink)
@@ -110,7 +120,7 @@ internal class VoiceRobot {
             p.style=Paint.Style.STROKE
             p.strokeWidth=1.8f
             p.color=snow
-            drawArc(40.5f,29f,47.5f,35f,23f,134f,false,p)
+            drawArc(40.5f,29f,47.5f,35f,if(action==RobotAction.ERROR) 203f else 23f,134f,false,p)
             p.style=Paint.Style.FILL
         }
         restore()
@@ -137,6 +147,16 @@ internal class VoiceRobot {
                     line(78f,18f,78f,51f,4f,ink)
                     line(78f,30f+dy,78f,37f+dy,3f,aqua)
                     hand(1f,68f,40f+dy,true)
+                }
+                action == RobotAction.DONE -> {
+                    hand(1f,70f,39f,true)
+                    line(66f,17f,70f,22f,3f,light)
+                    line(70f,22f,79f,11f,3f,light)
+                }
+                action == RobotAction.ERROR -> {
+                    line(77f,14f,77f,23f,3f,light)
+                    dot(77f,29f,1.8f,light)
+                    hand(1f,65f,55f)
                 }
                 tap -> hand(1f,70f,39f+5f*sin(t*11f),true)
                 else -> hand(1f,65f,50f-level*6f)

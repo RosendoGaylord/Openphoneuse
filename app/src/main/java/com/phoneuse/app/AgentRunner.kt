@@ -413,7 +413,7 @@ class AgentRunner(
             var launchKey: String? = null
             val launchMemory = com.phoneuse.taskmemory.LaunchMemory(context)
             // Only direct commands from the user, never suggestions, card buttons or routines.
-            if (source == Source.APP && !suggested && routine == null && attachments.isEmpty()) {
+            if ((source == Source.APP || source == Source.ASSIST) && !suggested && routine == null && attachments.isEmpty()) {
                 val correction = if (priorLaunch != null && priorLaunch.chat == firstId &&
                     SystemClock.elapsedRealtime() - priorLaunch.time in 0L..90_000L
                 ) com.phoneuse.taskmemory.OpenCommand.spelling(text) else null
@@ -721,7 +721,14 @@ class AgentRunner(
             PhoneUseAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
                 ?.takeUnless { it == context.packageName || it == "com.android.systemui" }
         }.getOrNull()
-        return listOfNotNull(memory, AgentPrompt.liveVoiceNote(foreground)).joinToString("\n\n")
+        val style = when (context.getSharedPreferences("voice_options", android.content.Context.MODE_PRIVATE).getString("style", "")) {
+            "friendly" -> "Friendly, conversational and concise."
+            "professional" -> "Professional, precise and concise."
+            "funny" -> "Lightly playful for casual topics. Be direct for errors and sensitive actions."
+            "caring" -> "Warm, patient and encouraging."
+            else -> null
+        }
+        return listOfNotNull(memory, AgentPrompt.liveVoiceNote(foreground), style?.let { "Spoken style: $it" }).joinToString("\n\n")
     }
 
     /** One run's state, filled in by [runBody] and read by run()'s end; fields, not locals of the very large body. */
@@ -857,7 +864,13 @@ class AgentRunner(
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
             guarded("read aloud") {
                 val speak = if (voice) runJob.isActive else settings.readAloud.first()
-                if (speak) ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
+                if (speak) {
+                    val tag = settings.voiceLanguage.first().tag
+                    val match = voice && context.getSharedPreferences("voice_options", android.content.Context.MODE_PRIVATE)
+                        .getBoolean("matchSpeech", true)
+                    ReadAloud.speak(context, answer, if (match) com.phoneuse.voice.VoicePolicy.speechTag(
+                        answer, tag ?: java.util.Locale.getDefault().toLanguageTag()) else tag)
+                }
             }
         }
         var returned = false

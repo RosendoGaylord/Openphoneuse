@@ -27,7 +27,12 @@ import kotlinx.coroutines.launch
 internal class VoiceOrb(context: Context, private val island: Boolean = false, private val task: Boolean = false) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wave = Path()
-    private val robot = if (island) VoiceRobot() else null
+    private val prefs = context.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
+    private val robot = if (island) VoiceRobot(prefs.getBoolean("mintRobot", false)) else null
+    private val saver = prefs.getBoolean("lightweight", false)
+    private val battery = context.getSystemService(android.os.BatteryManager::class.java)
+    private var nextBatteryCheck = 0L
+    private var lowBattery = false
     private var level = 0f
     private val glow = RadialGradient(0f, 0f, 1.54f,
         intArrayOf(0xad5291ff.toInt(), 0x663375fc, 0x003375fc), null, Shader.TileMode.CLAMP)
@@ -81,8 +86,13 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
         if (!animate) level = 0f
         level += (target - level) * if (target > level) .55f else .2f
         if (robot != null) {
-            robot.draw(canvas, width, height, t, level, still, speech, phase == "Working", isPressed)
-            if (animate && isShown && windowVisibility == View.VISIBLE) postInvalidateDelayed(40L)
+            val now = SystemClock.uptimeMillis()
+            if (now >= nextBatteryCheck) {
+                nextBatteryCheck = now + 60000L
+                lowBattery = (battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100) in 1..15
+            }
+            robot.draw(canvas, width, height, t, level, still, speech, phase == "Working", isPressed, lowBattery)
+            if (animate && isShown && windowVisibility == View.VISIBLE) postInvalidateDelayed(if (saver || lowBattery) 100L else if (phase == "Listening" && level < .1f) 66L else 40L)
             return
         }
         val radius = min(width, height) * (.343f + .014f * sin(t * 2.6f) + .056f * level)
@@ -152,9 +162,10 @@ internal class MiniVoiceOrb {
         hide()
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val density = service.resources.displayMetrics.density
-        val size = (60 * density).roundToInt()
+        val large = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("largeRobot", false)
+        val size = ((if (large) 82 else 60) * density).roundToInt()
         val interactive = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("interactive", true)
-        val params = WindowManager.LayoutParams((78 * density).roundToInt(), size,
+        val params = WindowManager.LayoutParams(((if (large) 106 else 78) * density).roundToInt(), size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or (if (interactive) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT).apply {

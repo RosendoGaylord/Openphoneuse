@@ -1387,6 +1387,12 @@ private fun HandsFreeDialog(close: () -> Unit) {
     var standby by remember { mutableStateOf(prefs.getBoolean("standby",false)) }
     var interrupt by remember { mutableStateOf(prefs.getBoolean("interrupt",false)) }
     var slow by remember { mutableStateOf(prefs.getBoolean("slow",false)) }
+    var autoLanguage by remember { mutableStateOf(prefs.getBoolean("autoLanguage",false)) }
+    var powerLive by remember { mutableStateOf(prefs.getBoolean("powerLive",true)) }
+    var lightweight by remember { mutableStateOf(prefs.getBoolean("lightweight",false)) }
+    var mint by remember { mutableStateOf(prefs.getBoolean("mintRobot",false)) }
+    var large by remember { mutableStateOf(prefs.getBoolean("largeRobot",false)) }
+    var matchSpeech by remember { mutableStateOf(prefs.getBoolean("matchSpeech",true)) }
     val phone = helper.filterNot { it.isWhitespace() || it=='-' }
     val valid = phone.isEmpty() || Regex("\\+?[0-9]{6,15}").matches(phone)
     AlertDialog(onDismissRequest = close, containerColor = c.surface,
@@ -1397,17 +1403,27 @@ private fun HandsFreeDialog(close: () -> Unit) {
                 Text("Start voice, say Standby, then Hey $wake. The mic stays on until you end voice. Requires on-device speech.",color=c.text,fontSize=14.sp)
                 Group {
                     SwitchRow(PuIcons.Mic, "Auto standby","Wait for your name after three missed turns.",standby,first=true) { standby=it }
-                    SwitchRow(PuIcons.Close, "Voice interruption","Listen locally for Stop speaking during replies. Experimental.",interrupt) { interrupt=it }
+                    SwitchRow(PuIcons.Close, "Voice interruption","On-device speech listens for Stop speaking during replies or Stop task during work. Nearby voices may trigger it.",interrupt) { interrupt=it }
                     SwitchRow(PuIcons.Calendar, "Extra speaking time","Allow longer pauses.",slow) { slow=it }
+                    SwitchRow(PuIcons.Mic, "Continuous side button","Talk right away starts a live microphone session. Say End voice to finish. Turn off for one command.",powerLive) { powerLive=it }
+                    if (android.os.Build.VERSION.SDK_INT >= 34) {
+                        SwitchRow(PuIcons.Mic, "Automatic speech language","Ask compatible online recognizers to switch between English, Hindi and Bengali. May need downloaded languages.",autoLanguage) { autoLanguage=it }
+                    }
+                    SwitchRow(PuIcons.Mic, "Match spoken replies","Choose the voice language for local replies from Bengali, Hindi or English text.",matchSpeech) { matchSpeech=it }
+                    SwitchRow(PuIcons.Screen, "Larger voice robot","Enlarge the floating robot next time it appears.",large) { large=it }
+                    SwitchRow(PuIcons.Screen, "Mint robot","Use mint instead of violet on the next robot.",mint) { mint=it }
+                    SwitchRow(PuIcons.Bolt, "Lightweight mode","Reduce robot animation to 10 frames per second. Automatic at low battery.",lightweight) { lightweight=it }
                 }
                 androidx.compose.material3.OutlinedTextField(value=helper,onValueChange={helper=it.take(22)},label={Text("Helper phone (optional)")},singleLine=true,isError=!valid)
                 Text("Call my helper or Message my helper, then Confirm helper. Opens a dialer or draft only. Not an emergency service.",color=c.text,fontSize=14.sp)
-                Text("Try Voice help, Open browser, Show numbers, Tap two, Show grid, Zoom five, Read screen, Focus search, Start dictation, Stop dictation or Low vision mode.",color=c.text,fontSize=14.sp)
+                Text("Try Voice help, Open browser, Show numbers, Tap two, Focus search, Type there, Search now, Scroll down or Again. Say Read more for the next part. After a successful local sequence, say Name last routine morning, then Run morning. To set the reply style, say Friendly voice, Professional voice, Funny voice, Caring voice or Default voice.",color=c.text,fontSize=14.sp)
             }
         },
         confirmButton = { TextButton(enabled=valid && wake.trim().length>=2,onClick={
             prefs.edit().putString("wake",wake.trim()).putString("helper",phone).putBoolean("standby",standby)
-                .putBoolean("interrupt",interrupt).putBoolean("slow",slow).apply()
+                .putBoolean("interrupt",interrupt).putBoolean("slow",slow)
+                .putBoolean("autoLanguage",autoLanguage).putBoolean("powerLive",powerLive).putBoolean("lightweight",lightweight)
+                .putBoolean("largeRobot",large).putBoolean("mintRobot",mint).putBoolean("matchSpeech",matchSpeech).apply()
             close()
         }) { Text("Save",color=c.accentText) } },
         dismissButton = { TextButton(onClick=close) { Text("Cancel",color=c.text) } })

@@ -123,6 +123,7 @@ import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.ui.voice.VoiceCaption
 import com.phoneuse.ui.voice.VoiceOrb
+import com.phoneuse.voice.LiveVoiceService
 import com.phoneuse.voice.VoiceEngine
 import com.phoneuse.voice.VoicePhase
 import com.phoneuse.voice.VoiceRecognizer
@@ -294,6 +295,7 @@ private fun AssistSheet(
 ) {
     val c = pu
     val conversations by remember { AppGraph.chats.conversations() }.collectAsState(emptyList())
+    val assistContext = LocalContext.current
     val serviceOn by PhoneUseAccessibilityService.connected.collectAsState()
     val recent = recentConversation(conversations)
     var chipSelected by remember { mutableStateOf(false) }
@@ -347,7 +349,25 @@ private fun AssistSheet(
                 val language = AppGraph.voiceLanguageNow()
                 val wait = savedWait.await()
                 if (!inputChosen && windowInfo.isWindowFocused && mayListen()) {
-                    voice.startCommand(speechLanguageTag(language, Locale.getDefault()), wait, wait)
+                    val continuous = assistContext.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
+                        .getBoolean("powerLive", true)
+                    if (continuous && serviceOn) {
+                        // Keep all system, focus, lock, TalkBack and permission checks above.
+                        val started = LiveVoiceService.phase.value.isNotEmpty() || runCatching {
+                            assistContext.startForegroundService(Intent(assistContext, LiveVoiceService::class.java)
+                                .putExtra("fromAssistant", true)) != null
+                        }.getOrDefault(false)
+                        if (started && withTimeoutOrNull(1800L) {
+                                LiveVoiceService.phase.first { it.isNotEmpty() }
+                            } != null) {
+                            onDismiss()
+                            return@LaunchedEffect
+                        }
+                        if (started) assistContext.stopService(Intent(assistContext, LiveVoiceService::class.java))
+                    }
+                    if (!inputChosen && windowInfo.isWindowFocused && mayListen()) {
+                        voice.startCommand(speechLanguageTag(language, Locale.getDefault()), wait, wait)
+                    }
                 }
             }
             suggestions = AssistSuggestions.NONE

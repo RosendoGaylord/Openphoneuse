@@ -94,6 +94,14 @@ class VoiceRecognizer(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, effectiveStart.languageTag)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
+        if (Build.VERSION.SDK_INT >= 34 && !offline && start.adaptive &&
+            context.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("autoLanguage", false)) {
+            val languages = arrayListOf("en-IN", "hi-IN", "bn-IN")
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                .putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, languages)
+                .putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                .putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, languages)
+        }
         // A draft input asks the service to listen on through pauses. No other request carries a length or a
         // silence extra: without a segmented session they put Google's service into a mode whose final is empty.
         val segmented = asksForSegments(Build.VERSION.SDK_INT, effectiveStart.pauseSeconds, engine)

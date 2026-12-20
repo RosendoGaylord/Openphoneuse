@@ -28,14 +28,36 @@ internal class LocalCommands(private val context: Context, private val scope: Co
     private var torchCheck: Job? = null
     private var backCheck: Job? = null
 
-    private fun window(service: AccessibilityService): Pair<String, Int>? {
+    private data class Window(val pkg: String, val id: Int, val ime: Boolean, val layout: Int)
+    private fun window(service: AccessibilityService): Window? = try {
+        observeWindow(service)
+    } catch (_: RuntimeException) { null }
+
+    private fun observeWindow(service: AccessibilityService): Window? {
         val root = service.rootInActiveWindow ?: return null
         val pkg = root.packageName?.toString() ?: return null
-        return pkg to root.windowId
+        val ime = service.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        // Same-window navigation can change the view hierarchy without changing the package.
+        // Ignore text and positions, which frequently change on a scrolling feed.
+        var shape = 1
+        val queue = java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+        queue.add(root)
+        var budget = 32
+        while (budget-- > 0 && queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            shape = 31*shape + node.className.hashCode()
+            shape = 31*shape + node.viewIdResourceName.hashCode()
+            for (i in 0 until minOf(node.childCount, 6, 32-queue.size)) node.getChild(i)?.let { queue.add(it) }
+        }
+        return Window(pkg,root.windowId,ime,shape)
     }
 
     suspend fun execute(task: OfflineTaskResolver.Match, remember: Boolean, language: String?, verified: CompletableDeferred<Boolean>? = null): String {
-        fun failed(message: String): String { verified?.complete(false); return message }
+        fun failed(message: String): String {
+            verified?.complete(false)
+            com.phoneuse.voice.RobotMotion.show(com.phoneuse.voice.RobotAction.ERROR)
+            return message
+        }
         fun say(en: String, hi: String, bn: String) = when (language?.substringBefore('-')) {
             "hi" -> hi
             "bn" -> bn
@@ -61,25 +83,32 @@ internal class LocalCommands(private val context: Context, private val scope: Co
                     val service = PhoneUseAccessibilityService.instance
                         ?: return failed(say("Enable Accessibility first.", "पहले एक्सेसिबिलिटी चालू करें।", "আগে Accessibility চালু করো।"))
                     backCheck?.cancel()
-                    val before = if (remember || verified != null) window(service) else null
+                    val before = if (remember || verified != null || com.phoneuse.voice.LiveVoiceService.phase.value.isNotEmpty()) window(service) else null
                     if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) return failed(failure)
                     if (before != null) backCheck = scope.launch(Dispatchers.IO) {
                         try {
                             repeat(12) {
                                 delay(90)
                                 val after = window(service)
-                                if (after != null && after != before) {
+                                if (after != null && after != before && after.pkg != "com.android.systemui") {
                                     delay(100)
                                     if (window(service) == after) {
-                                        if (remember) memory.recordVerifiedSuccess(intent, executor)
-                                        verified?.complete(true)
+                                        val keyboardOnly = before.ime && !after.ime && before.pkg == after.pkg && before.id == after.id
+                                        val changedWindow = before.pkg != after.pkg || before.id != after.id
+                                        if (!keyboardOnly && changedWindow && remember) memory.recordVerifiedSuccess(intent, executor)
+                                        // A layout change alone is feedback, not proof for a subsequent action.
+                                        verified?.complete(!keyboardOnly && changedWindow)
+                                        com.phoneuse.voice.RobotMotion.show(if (changedWindow || keyboardOnly)
+                                            com.phoneuse.voice.RobotAction.DONE else com.phoneuse.voice.RobotAction.TAP)
                                         return@launch
                                     }
                                 }
                             }
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { /* The accessibility service disconnected. */ }
+                        finally { verified?.complete(false) }
                     }
+                    if (before == null) verified?.complete(false)
                     return say("Back requested.", "वापस जा रहा हूँ।", "পিছনে যাচ্ছি।")
                 }
                 "native_flashlight" -> {
@@ -91,14 +120,16 @@ internal class LocalCommands(private val context: Context, private val scope: Co
                     if (wanted != null) {
                         torchCheck?.cancel()
                         if (controls.torch(wanted) != TorchResult.DONE) return failed(failure)
-                        if (remember || verified != null) torchCheck = scope.launch(Dispatchers.IO) {
+                        if (remember || verified != null || com.phoneuse.voice.LiveVoiceService.phase.value.isNotEmpty()) torchCheck = scope.launch(Dispatchers.IO) {
                             try {
                                 if (torchState(wanted) == wanted) {
+                                    com.phoneuse.voice.RobotMotion.show(com.phoneuse.voice.RobotAction.DONE)
                                     if (remember) memory.recordVerifiedSuccess(intent, executor)
                                     verified?.complete(true)
                                 }
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { /* Never record an unverified action. */ }
+                            finally { verified?.complete(false) }
                         }
                         return if (wanted) say("Turning on.", "चालू कर रहा हूँ।", "জ্বালাচ্ছি।")
                         else say("Turning off.", "बंद कर रहा हूँ।", "বন্ধ করছি।")
@@ -142,6 +173,7 @@ internal class LocalCommands(private val context: Context, private val scope: Co
         }
         if (remember) memory.recordVerifiedSuccess(intent, executor)
         verified?.complete(true)
+        com.phoneuse.voice.RobotMotion.show(com.phoneuse.voice.RobotAction.DONE)
         return answer
     }
 

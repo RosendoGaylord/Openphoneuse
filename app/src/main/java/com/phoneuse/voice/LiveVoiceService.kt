@@ -88,6 +88,29 @@ class LiveVoiceService : Service() {
     private var paused = false
     private var sleeping = false
     private var monitor = false
+    private var stoppingTask = false
+    private var retryMonitor: Job? = null
+    private fun watchForStop() {
+        if (active && !monitor && options.getBoolean("interrupt", false) && localAvailable()) {
+            monitor = true
+            mic?.listenLocally(tag)
+        }
+    }
+    private fun clearMonitor() {
+        retryMonitor?.cancel()
+        retryMonitor = null
+        if (monitor) {
+            monitor = false
+            mic?.cancel()
+        }
+    }
+    private fun restartMonitor() {
+        retryMonitor?.cancel()
+        retryMonitor = scope.launch {
+            delay(550)
+            if (active && monitor && (ReadAloud.speaking.value || turn != null)) mic?.listenLocally(tag)
+        }
+    }
     private val desk by lazy { VoiceDesk(this) }
     private val options by lazy { getSharedPreferences("voice_options", MODE_PRIVATE) }
     private val wake get() = options.getString("wake","Luimas").orEmpty().ifBlank { "Luimas" }
@@ -95,7 +118,8 @@ class LiveVoiceService : Service() {
         android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
     }.getOrDefault(false)
     private fun reply(line:String) {
-        ReadAloud.speak(applicationContext,line,tag)
+        val language = if (options.getBoolean("matchSpeech", true)) VoicePolicy.speechTag(line, tag) else tag
+        ReadAloud.speak(applicationContext,line,language)
         scope.launch { afterSpeech() }
     }
     override fun onBind(intent: Intent?): IBinder? = null
@@ -118,6 +142,12 @@ class LiveVoiceService : Service() {
             return START_NOT_STICKY
         }
         if (active) return START_NOT_STICKY
+        if (intent.getBooleanExtra("fromAssistant", false) &&
+            (getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false ||
+                getSystemService(android.os.PowerManager::class.java)?.isInteractive != true)) {
+            end()
+            return START_NOT_STICKY
+        }
         try {
             val manager = getSystemService(NotificationManager::class.java)!!
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Voice session", NotificationManager.IMPORTANCE_LOW))
@@ -141,19 +171,15 @@ class LiveVoiceService : Service() {
             mic = input
             launch {
                 ReadAloud.speaking.collect { speaking ->
-                    if (speaking && active && options.getBoolean("interrupt",false) && localAvailable()) {
-                        monitor = true
-                        input.listenLocally(tag)
-                    } else if (!speaking && monitor) {
-                        monitor = false
-                        input.cancel()
-                    }
+                    if (speaking && active) watchForStop()
+                    else if (!speaking && turn == null) clearMonitor()
                 }
             }
             launch { input.state.collect { micLevel.value = if (it.listening) it.level else 0f } }
             launch {
                 input.state.map { it.error }.distinctUntilChanged().collect { error ->
-                    if (error != null && active && !monitor) {
+                    if (error != null && active && monitor && error == VoiceError.NO_MATCH) restartMonitor()
+                    else if (error != null && active && !monitor) {
                         if (sleeping && error == VoiceError.NO_MATCH) {
                             delay(550)
                             listen()
@@ -218,8 +244,17 @@ class LiveVoiceService : Service() {
     private fun heard(words: String) {
         if (!active) return
         if (monitor) {
-            if (words.lowercase().trim().trimEnd('.','!') in setOf("interrupt","stop speaking","চুপ করো","चुप रहो")) ReadAloud.stop()
-            else scope.launch { delay(300); if (monitor && active && ReadAloud.speaking.value) mic?.listenLocally(tag) }
+            when {
+                isEndVoice(words) -> end()
+                VoicePolicy.stop(words) && turn != null -> {
+                    stoppingTask = true
+                    clearMonitor()
+                    ReadAloud.stop()
+                    turn?.job?.cancel()
+                }
+                VoicePolicy.interrupt(words) && ReadAloud.speaking.value -> ReadAloud.stop()
+                else -> restartMonitor()
+            }
             return
         }
         if (turn != null) return
@@ -242,7 +277,7 @@ class LiveVoiceService : Service() {
             scope.launch { delay(200); listen() }
             return
         }
-        if (isEndVoice(text) || control in setOf("stop", "stop voice", "ভয়েস বন্ধ করো", "आवाज़ बंद करो")) return end()
+        if (isEndVoice(text) || control in setOf("থামো","কাজ বন্ধ করো","stop", "stop voice", "ভয়েস বন্ধ করো", "आवाज़ बंद करो")) return end()
         if (control in setOf("wait", "pause", "pause voice", "একটু দাঁড়াও", "रुको")) paused = true
         if (paused || control in setOf("continue", "resume voice", "আবার শুরু করো", "जारी रखो")) {
             if (control in setOf("continue", "resume voice", "আবার শুরু করো", "जारी रखो")) paused = false
@@ -265,7 +300,8 @@ class LiveVoiceService : Service() {
             val answer = try { desk.handle(text) } catch(e:CancellationException) { throw e }
             catch (_:RuntimeException) { desk.reset(); "Couldn't access that control." }
             if (active) {
-                if (answer != null) reply(answer) else submit(text)
+                if (answer != null) reply(answer)
+                else submit(if (VoicePolicy.action(text) == "back") "back" else text)
             }
         }
     }
@@ -273,14 +309,20 @@ class LiveVoiceService : Service() {
     private fun submit(text:String) {
         val next = VoiceTurn { id -> scope.launch { if (active) chat.value = id } }
         turn = next
+        stoppingTask = false
         status("Working")
         if (!AppGraph.runner.send(chat.value, text, Source.APP, voiceTurn = next)) return end()
+        watchForStop()
         scope.launch {
             next.job?.join()
+            if (!ReadAloud.speaking.value) clearMonitor()
             if (!active) return@launch
             chat.value = next.conversation
             turn = null
-            if (!next.keepListening || next.conversation == null) {
+            if (stoppingTask) {
+                stoppingTask = false
+                reply("Stopped.")
+            } else if (!next.keepListening || next.conversation == null) {
                 withTimeoutOrNull(30_000) { ReadAloud.speaking.first { !it } }
                 end()
             } else afterSpeech()
@@ -298,7 +340,7 @@ class LiveVoiceService : Service() {
         active = false
         RobotMotion.reset()
         mini.hide()
-        monitor = false
+        clearMonitor()
         desk.reset()
         micLevel.value = 0f
         turn?.job?.cancel()

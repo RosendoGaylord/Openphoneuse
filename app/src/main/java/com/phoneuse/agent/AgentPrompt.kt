@@ -212,6 +212,10 @@ object AgentPrompt {
         append("If the user says 'search' while using a browser and gives no query, focus its search field and ask what to search for; wait for their spoken query. ")
         append("If the user asks whether a control is visible, inspect and answer without tapping it. ")
         append("When the user asks you to enter text, act on the current focused field; do not ask them to type manually if you can do it. ")
+        append("For multiple steps, verify each prerequisite before proceeding. If a control moved, refresh once and re-identify it by role and label. ")
+        append("If a tap may already have succeeded, inspect the result. Never repeat a send, purchase, deletion or submission to test it. ")
+        append("If several targets fit, speak a short numbered choice and wait. Do not substitute an unrelated installed app. ")
+        append("If the keyboard disappeared after Back, distinguish this from leaving the page. Never press Back again just to verify. ")
         append("Preserve all permission, confirmation and protected-screen rules. Verify relevant results before reporting them.")
         foregroundPackage?.takeIf { it.length <= 255 && it.matches(Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")) }?.let {
             append("\nAndroid reported foreground package: ").append(it)
