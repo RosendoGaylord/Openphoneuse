@@ -193,10 +193,6 @@ fun ChatScreen(
         }
     }
 
-    var expandedVoice by rememberSaveable(voicePhase.isNotEmpty()) { mutableStateOf(true) }
-    if (voicePhase.isNotEmpty() && expandedVoice && anyCard == null && pending.isEmpty()) {
-        VoicePanel(voicePhase) { expandedVoice = false }
-    }
     val progress = layout == ChatPaneLayout.PROGRESS
     Column(modifier.fillMaxSize().background(c.pageWash)) {
         if (progress) {
@@ -205,9 +201,6 @@ fun ChatScreen(
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = onNewChat)
         }
 
-        if (!progress && !fullEditor) {
-            LiveVoiceBar(current, voicePhase, !running && anyCard == null && pending.isEmpty() && input.text.isBlank() && !attach.busy()) { expandedVoice = true }
-        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (home && !showBoard) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
@@ -327,6 +320,14 @@ fun ChatScreen(
                 exit = fadeOut() + slideOutVertically { it / 3 },
             ) {
                 AttachSheet(attach)
+            }
+            if (!progress && (voicePhase.isNotEmpty() ||
+                    (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy()))) {
+                LiveVoiceBar(
+                    current, voicePhase,
+                    available = !running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy(),
+                    large = home && !showBoard && anyCard == null && !attachOpen && pending.isEmpty(),
+                )
             }
             Composer(
                 conversationId = current,
