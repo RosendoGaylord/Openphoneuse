@@ -117,7 +117,7 @@ class LiveVoiceService : Service() {
         status("Speaking")
         val done = withTimeoutOrNull(180_000) { ReadAloud.speaking.first { !it } }
         if (done == null) return end("Voice timed out")
-        delay(450)
+        delay(200)
         listen()
     }
 
@@ -125,7 +125,7 @@ class LiveVoiceService : Service() {
         if (!active) return
         if (AppGraph.runner.running.value || ReadAloud.speaking.value) return end()
         status("Listening")
-        mic?.start(tag, waitSeconds = 10, pauseSeconds = 3)
+        mic?.start(tag, waitSeconds = 10, pauseSeconds = VoiceRecognizer.SERVICE_PAUSE)
     }
 
     private fun heard(words: String) {
