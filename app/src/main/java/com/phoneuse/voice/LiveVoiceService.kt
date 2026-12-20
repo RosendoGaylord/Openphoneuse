@@ -291,6 +291,7 @@ class LiveVoiceService : Service() {
     private fun closeSession() {
         if (!active) return
         active = false
+        RobotMotion.reset()
         mini.hide()
         monitor = false
         desk.reset()

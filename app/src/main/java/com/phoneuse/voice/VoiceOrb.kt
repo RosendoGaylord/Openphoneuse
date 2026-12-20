@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 internal class VoiceOrb(context: Context, private val island: Boolean = false) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wave = Path()
+    private val robot = if (island) VoiceRobot() else null
     private var level = 0f
     private val glow = RadialGradient(0f, 0f, 1.54f,
         intArrayOf(0xad5291ff.toInt(), 0x663375fc, 0x003375fc), null, Shader.TileMode.CLAMP)
@@ -79,33 +80,14 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
         }
         if (!animate) level = 0f
         level += (target - level) * if (target > level) .55f else .2f
-        if (island) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            paint.style = Paint.Style.FILL
-            paint.color = 0xff0d1222.toInt()
-            canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = resources.displayMetrics.density
-            paint.color = 0x858f9df5.toInt()
-            canvas.drawRoundRect(1f, 1f, w-1, h-1, h / 2, h / 2, paint)
-            paint.color = when {
-                still -> 0xffabbad4.toInt()
-                speech -> 0xffcbb4ff.toInt()
-                phase == "Working" -> 0xffffaa87.toInt()
-                else -> 0xff61e8f3.toInt()
-            }
-            paint.strokeWidth = h * .067f
-            paint.strokeCap = Paint.Cap.ROUND
-            for (i in 0..6) {
-                val x = w * (.44f + i * .068f)
-                val dy = h * (.045f + (.09f + level * .19f) * (.5f + .5f * sin(t * 6f + i * 1.2f)))
-                canvas.drawLine(x, h/2 - dy, x, h/2 + dy, paint)
-            }
+        if (robot != null) {
+            robot.draw(canvas, width, height, t, level, still, speech, phase == "Working", isPressed)
+            if (animate && isShown && windowVisibility == View.VISIBLE) postInvalidateDelayed(40L)
+            return
         }
         val radius = min(width, height) * (.343f + .014f * sin(t * 2.6f) + .056f * level)
         canvas.save()
-        canvas.translate(if (island) height * .59f else width / 2f, height / 2f)
+        canvas.translate(width / 2f, height / 2f)
         canvas.scale(radius, radius)
         paint.style = Paint.Style.FILL
         // Reset alpha left by the previous translucent wave before painting the next frame.
@@ -127,7 +109,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
         paint.strokeWidth = max(.009f, 1f / radius)
         paint.color = 0x88ecffff.toInt()
         canvas.drawCircle(0f, 0f, 1f, paint)
-        if (!island && radius > 42f * resources.displayMetrics.density) {
+        if (radius > 42f * resources.displayMetrics.density) {
             paint.color = 0x39c9eaff
             canvas.drawCircle(0f, 0f, 1.09f + .09f * level, paint)
             paint.strokeCap = Paint.Cap.ROUND
@@ -152,7 +134,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
         }
         canvas.restore()
         if (animate && isShown && windowVisibility == View.VISIBLE) {
-            postInvalidateDelayed(if (island || width < 220) 50L else 24L)
+            postInvalidateDelayed(if (width < 220) 50L else 24L)
         }
     }
 }
@@ -170,15 +152,15 @@ internal class MiniVoiceOrb {
         hide()
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val density = service.resources.displayMetrics.density
-        val size = (32 * density).roundToInt()
-        val interactive = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("interactive", false)
-        val params = WindowManager.LayoutParams((92 * density).roundToInt(), size,
+        val size = (60 * density).roundToInt()
+        val interactive = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("interactive", true)
+        val params = WindowManager.LayoutParams((78 * density).roundToInt(), size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or (if (interactive) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 y = (6 * density).roundToInt()
-                setTitle("Voice activity")
+                setTitle("Luimas voice robot")
             }
         val orb = VoiceOrb(service, island = true).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         if (interactive) enableControls(orb, service, wm, params)
@@ -197,14 +179,14 @@ internal class MiniVoiceOrb {
             windows = wm
             view = orb
         } catch (error: RuntimeException) {
-            android.util.Log.w("Luimas", "Voice island attach failed: " + error.javaClass.simpleName)
+            android.util.Log.w("Luimas", "Voice robot attach failed: " + error.javaClass.simpleName)
         }
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun enableControls(orb: View, service: PhoneUseAccessibilityService, wm: WindowManager, params: WindowManager.LayoutParams) {
         orb.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        orb.contentDescription = "Return to voice chat. Hold to end."
+        orb.contentDescription = "Luimas robot. Tap for chat, drag to move, hold to end voice."
         orb.setOnClickListener {
             runCatching { service.startActivity(Intent(service, com.phoneuse.ui.MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }

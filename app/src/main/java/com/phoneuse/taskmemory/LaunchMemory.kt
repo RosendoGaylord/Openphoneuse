@@ -1,5 +1,7 @@
 package com.phoneuse.taskmemory
 
+import com.phoneuse.voice.RobotAction
+import com.phoneuse.voice.RobotMotion
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -56,6 +58,7 @@ internal class LaunchMemory(private val context: Context) {
     }
 
     fun resolve(key: String, memoryOn: Boolean): Target? {
+        RobotMotion.show(RobotAction.FIND)
         if (key == "settings") return settings()
         val index = PhoneIndex.scan(context) ?: return null
         val matches = index.matches(key)
@@ -80,6 +83,7 @@ internal class LaunchMemory(private val context: Context) {
     }
 
     suspend fun launch(target: Target, key: String, save: Boolean, language: String?, scope: CoroutineScope, verified: kotlinx.coroutines.CompletableDeferred<Boolean>? = null): String {
+        RobotMotion.show(RobotAction.FIND)
         val service = PhoneUseAccessibilityService.instance
         val app = target.label
         return try {

@@ -89,6 +89,7 @@ internal class VoiceDesk(private val ctx:Context) {
     }
     private fun launch(app:Pair<String,String>):String {
         choices = emptyList()
+        RobotMotion.show(RobotAction.FIND)
         open(ctx.packageManager.getLaunchIntentForPackage(app.second) ?: return "App unavailable.")
         last = app.second
         until = SystemClock.elapsedRealtime()+60000
@@ -149,6 +150,7 @@ internal class VoiceDesk(private val ctx:Context) {
         }
         if(s in listOf("open browser","open a browser","open the browser","open web browser","launch browser","open my browser")) {
             reset()
+            RobotMotion.show(RobotAction.FIND)
             choices = browsers()
             until=now+60000
             if(choices.isEmpty()) return "No visible browsers. Try the app name."
@@ -207,6 +209,7 @@ internal class VoiceDesk(private val ctx:Context) {
             val mode=pick.groupValues[1]
             if(mode=="zoom") return if(box.width()>30 && box.height()>30) show(service,grid(box),true,hash) else "Zoom limit."
             val long=mode=="long press"
+            RobotMotion.show(RobotAction.TAP)
             val ok=if(overlay.grid) {
                 val path=Path().apply { moveTo(box.exactCenterX(),box.exactCenterY()) }
                 val stroke=GestureDescription.StrokeDescription(path,0L,if(long) 650L else 70L)
@@ -220,6 +223,7 @@ internal class VoiceDesk(private val ctx:Context) {
         if(s=="show numbers") return show(service,controls.map { rect(it) },false,hash)
         if(s=="show grid") return show(service,grid(rect(root)),true,hash)
         if(s=="scroll down" || s=="scroll up") {
+            RobotMotion.show(if(s=="scroll down") RobotAction.DOWN else RobotAction.UP)
             val action=if(s=="scroll down") Node.ACTION_SCROLL_FORWARD else Node.ACTION_SCROLL_BACKWARD
             return if(nodes.any { it.isScrollable && it.performAction(action) }) "Scrolling." else "Can't scroll further."
         }
@@ -254,6 +258,7 @@ internal class VoiceDesk(private val ctx:Context) {
             fieldId!=null -> (old+" "+raw).trimStart()
             else -> raw.substringAfter(' ')
         }
+        RobotMotion.show(RobotAction.TYPE)
         val ok=field.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value) })
         return if(ok) "Updated." else "Couldn't edit."
     }

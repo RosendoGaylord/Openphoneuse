@@ -1,5 +1,7 @@
 package com.phoneuse.service
 
+import com.phoneuse.voice.RobotAction
+import com.phoneuse.voice.RobotMotion
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ActivityNotFoundException
@@ -286,6 +288,7 @@ class AccessibilityDeviceController(
         }
 
     override suspend fun tap(x: Int, y: Int): Boolean {
+        RobotMotion.show(RobotAction.TAP)
         overlay?.showTouch(x, y)
         return passThrough(x, y) { dispatch(point(x, y, TAP_MS), TAP_MS) }
     }
@@ -296,6 +299,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun click(node: UiNode, long: Boolean): Boolean {
+        RobotMotion.show(RobotAction.TAP)
         val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         var cur: AccessibilityNodeInfo? = live
@@ -312,6 +316,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
+        RobotMotion.show(if (y2 < y1) RobotAction.DOWN else RobotAction.UP)
         val g = keepOffEdges(service(), EdgeGuard.Stroke(x1, y1, x2, y2))
         overlay?.showTouch(g.x1, g.y1, g.x2, g.y2)
         return passThrough(g.x1, g.y1) { dispatch(line(g.x1, g.y1, g.x2, g.y2, durationMs), durationMs) }
@@ -435,6 +440,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun setText(node: UiNode, text: String): Boolean {
+        RobotMotion.show(RobotAction.TYPE)
         val s = service()
         val reader = AccessibilityTreeReader(s)
         val args = Bundle().apply {
@@ -464,6 +470,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun scroll(node: UiNode?, direction: String): Boolean {
+        RobotMotion.show(if (direction == "up") RobotAction.UP else RobotAction.DOWN)
         val s = service()
         if (direction !in DIRECTIONS) return false
         if (node != null) {
@@ -535,6 +542,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun launchApp(packageName: String, fresh: Boolean): Boolean {
+        RobotMotion.show(RobotAction.FIND)
         val s = service()
         val intent = s.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -583,6 +591,7 @@ class AccessibilityDeviceController(
         }
 
     override suspend fun installedApps(): List<AppInfo> {
+        RobotMotion.show(RobotAction.FIND)
         val pm = service().packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return withContext(Dispatchers.Default) {

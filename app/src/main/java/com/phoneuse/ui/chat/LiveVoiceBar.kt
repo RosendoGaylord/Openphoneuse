@@ -99,8 +99,8 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, lar
             runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 .onFailure { Toast.makeText(context, "Open Accessibility in phone settings", Toast.LENGTH_SHORT).show() }
         }) {
-            Text(if (!connected) "Enable Luimas Accessibility for Voice Island"
-                else "Voice Island unavailable · Check Accessibility", color = c.accentText, fontSize = 13.sp)
+            Text(if (!connected) "Enable Luimas Accessibility for Voice Robot"
+                else "Voice Robot unavailable · Check Accessibility", color = c.accentText, fontSize = 13.sp)
         }
     }
     }

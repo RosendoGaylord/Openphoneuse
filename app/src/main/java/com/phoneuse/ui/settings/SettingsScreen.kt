@@ -193,7 +193,7 @@ fun SettingsScreen(
     val voiceOptions = remember(context) { context.getSharedPreferences("voice_options", android.content.Context.MODE_PRIVATE) }
     var rate by remember { mutableStateOf(voiceOptions.getFloat("rate", 1f)) }
     var pitch by remember { mutableStateOf(voiceOptions.getFloat("pitch", 1f)) }
-    var interactive by remember { mutableStateOf(voiceOptions.getBoolean("interactive", false)) }
+    var interactive by remember { mutableStateOf(voiceOptions.getBoolean("interactive", true)) }
     var handsFree by rememberSaveable { mutableStateOf(false) }
     var themeDialog by remember { mutableStateOf(false) }
     var deleteAllDialog by remember { mutableStateOf(false) }
@@ -364,7 +364,7 @@ fun SettingsScreen(
                     voiceOptions.edit().putFloat("pitch", pitch).apply()
                 })
                 SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
-                SwitchRow(PuIcons.Screen, "Interactive voice island", "Tap to return, drag to move, hold to end voice. Applies when the island next appears.", interactive) { enabled ->
+                SwitchRow(PuIcons.Screen, "Interactive voice robot", "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.", interactive) { enabled ->
                     interactive = enabled
                     voiceOptions.edit().putBoolean("interactive", enabled).apply()
                 }
