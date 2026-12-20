@@ -1,0 +1,65 @@
+# Luimas — Android development handover
+
+Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openphoneuse) · [PR #4](https://github.com/RosendoGaylord/Openphoneuse/pull/4) · [Build #29](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50665717054#artifacts)
+
+## Read this first
+
+- Continue **Luimas** on `feature/local-task-memory` → `main`. Source checkpoint [e3913c3](https://github.com/RosendoGaylord/Openphoneuse/commit/e3913c397e2e6488d2826ec9080717015c0b18c2). PR #4 was open at handover. Check the current head once before editing. Preserve newer user changes. If merged, follow the merged code. Do not reset to this snapshot.
+- **Next step** — wait for the user's #29 result and phone test unless given another task. The last observed #29 status was pending. No subsequent CI or device success was confirmed in this conversation. This handover is documentation only. The roadmap is a set of proposals.
+- Product name **Luimas**. Repo and Kotlin namespace still use Openphoneuse / `com.phoneuse`. Keep identifiers, saved data and auth integration compatible. This is separate from CineTor, which is a test target only.
+- Goal — a conversational, hands-free Android assistant for people who may be unable to touch the screen. Complete supported actions, speak the result, stay in the target app and listen for the next instruction. Keep typing available. Primary tester uses Android on a OnePlus 12R. Consider slower phones too.
+
+## Working agreement — save the owner's usage
+
+1. Reply briefly in Bengali, keeping exact English UI labels. The owner also uses Banglish and voice. Listen until they finish. If asked to wait, discuss only, or stop, do that. A question, screenshot or build success alone is not a request for a fresh build.
+2. For an approved change, inspect the relevant files and small diffs. Prefer Git/CLI or the GitHub connector. The owner asked to avoid web login sessions. Do not reread the whole repo, dump logs, run unrelated scans or start background monitoring. Reuse the current branch and PR. Never paste credentials, OAuth codes, personal screenshots or transcripts into the repo.
+3. Fix the requested behavior, run focused checks once and batch related changes into one push. Avoid an APK build for docs, discussion or a local experiment. This doc commit uses `[skip ci]` to avoid an unnecessary workflow. A skipped required check may stay pending until the next normal code push. Never skip CI for code changes.
+4. **Hard stop after triggering CI.** Find the matching run URL once, send the direct link ending in `#artifacts` and stop the turn. If the run is not listed yet, give the [branch Actions link](https://github.com/RosendoGaylord/Openphoneuse/actions?query=branch%3Afeature%2Flocal-task-memory) and stop. No polling, waiting loops, repeated fetches, automatic retries, follow-up commits or starting the next phase. Let the owner check progress, download, install and test manually.
+5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
+6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
+
+## What exists and where
+
+Paths below are relative to [app/src/main/java/com/phoneuse](app/src/main/java/com/phoneuse/). Look here first instead of scanning everything.
+
+| Area | Implementation and behavior |
+| --- | --- |
+| Chat and appearance | `ui/chat/LiveVoiceBar.kt`, `Composer.kt`, `ChatScreen.kt`, `HomeContent.kt`, `DrawerContent.kt`, `ui/theme/`, `ui/settings/SettingsScreen.kt`. Luimas branding, icon, updated dark UI, dashboard and inline voice controls. Keep one-tap voice near the composer, visible on/off state, no forced fullscreen and no liquid glass. Check `auth/LoopbackServer.kt` for browser sign-in copy. |
+| Power button | Android default assistant → `assist/PhoneUseVoiceService.kt` → `assist/PhoneUseSession.kt`. Settings → Phone control → **Press and hold side button → Talk right away**. System invocation, focus, unlocked state, recognizer and mic permission matter. A recognized command goes to `Source.ASSIST`. The initial assistant sheet and the task overlay are different windows. This route is still a one-shot input, not a guaranteed persistent voice conversation. |
+| Continuous voice | `voice/LiveVoiceService.kt` owns foreground mic, greeting, speech output, pause/standby and listening. `VoiceDesk.handle` handles supported controls locally. Otherwise a `VoiceTurn` is sent to `AppGraph.runner` as `Source.APP`. After the job and spoken reply, it can resume listening. See `app/ReadAloud.kt`. Standby/wake and interruption features have conditions, not universal always-on wake. |
+| Speech input | `voice/VoiceRecognizer.kt`, `VoiceState.kt`, `DictationSession.kt`, `DictationFlow.kt`, `DictationWindow.kt`. Android recognition provider selection and on-device fallback. User wants Bengali, English and Hindi online. Offline targets **en-IN and hi-IN only**, with compatible installed speech packs. A ChatGPT account for reasoning does not prove audio goes to OpenAI. Recognition and task execution are separate. |
+| Local actions and learning | `taskmemory/OfflineTaskResolver` is in `LocalTaskMemory.kt`. See `LocalCommands.kt`, `LocalPlans.kt`, `LaunchMemory.kt`, `PhoneIndex.kt` and `ui/settings/PhoneIndexDialog.kt`. Device commands, app index, voice aliases, stored launch targets and verified-success counts. **Local task memory** is distinct from **Manage memory** for personal facts. A stored count does not mean every phrase or arbitrary workflow can be replayed offline. |
+| Accessibility | `voice/VoiceDesk.kt` includes browser choice, numbered targets, grid, scrolling, screen reading and editing helpers. `service/PhoneUseAccessibilityService.kt`, `AccessibilityTreeReader.kt` and `AccessibilityDeviceController.kt` provide screen nodes and device actions. Confirm actual support before adding a duplicate feature. |
+| Agent and return behavior | `app/AgentRunner.kt`, `agent/AgentLoop.kt`, `ToolExecutor.kt`, `AgentPrompt.kt`, `app/ReturnPolicy.kt`. Model-driven actions have a separate execution path. Voice and ASSIST should leave the external app visible. Preserve typed-chat policy. Never infer success just because an intent was sent. |
+| Robot and controls | `voice/VoiceOrb.kt` hosts the floating robot. `VoiceRobot.kt` draws it on Canvas. `RobotMotion` carries short-lived action cues, not typed content. `app/OverlaySession.kt` and `overlay/OverlayManager.kt` own the task window, Stop button, input blocking, confirmations and handoff. Accessibility must be enabled. |
+
+## Recent changes and evidence
+
+- Earlier device reports — offline recognition worked, but some recognized requests still reached the model. Flashlight, media volume, Settings and app launches were demonstrated. Back was intermittent. The local task memory screenshot showed saved entries. Chrome previously jumped back to chat, then the owner reported a successful retest. Losing the floating indicator once was traced to Accessibility being off.
+- [#27](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50657560410#artifacts) · `512e96ed` — replaced the floating voice island with a small animated robot. App search, typing, scroll direction and tapping use action-specific gestures. For the interactive live robot, tap returns to chat, drag moves it and long press ends voice. These animations indicate attempted Luimas actions, not successful verification.
+- [#28](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50664914803#artifacts) · `d39569bc` — the owner still saw a large “Thinking / Add instruction” dock after opening Facebook via power. ASSIST and live voice tasks now request a compact top robot with Stop. Tap this task robot for controls. Cards needing user input still show. Suppress the second live robot while the task overlay is visible. Preserve other task modes.
+- [#29](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50665717054#artifacts) · `e3913c39` — power auto-listen and live voice use `startCommand`. Join recognition turns during the saved pause, reset the wait on continued speech, and avoid auto-executing partial text on provider failure. **Dictation wait time** offers 3/6/10 seconds. Exact quick phrases use 900 ms after recognition, some trailing connectors get at least 6 seconds, slow mode has a longer pause. Session limit is 60 seconds. These are heuristics. Speech provider latency is extra. Monitor, standby and manual mic paths can differ. Live robot eyes and ears respond to input level.
+- 65 focused JVM tests passed for the dictation flow/window, including four new cases. Run used an isolated Kotlin/JUnit harness with the project error mapping. It did not exercise the Android microphone, Compose overlay, full Gradle build or physical device. No claim of complete multilingual understanding.
+
+## Verification for the next authorized cycle
+
+CI definition [ci.yml](.github/workflows/ci.yml) uses Java 17 and runs `./gradlew testDebugUnitTest lintDebug lintRelease assembleDebug --console=plain`. Artifact **Luimas-voice-debug** contains the debug APK. Avoid duplicating CI locally by default. For timing changes use `./gradlew testDebugUnitTest --tests '*DictationFlowTest' --tests '*DictationWindowTest'`. Other focused tests include ReturnPolicyTest, AppCatalogTest, OfflineTaskResolverTest, OpenCommandTest, LocalPlansTest and HandsFreeTest.
+
+Ask for only the relevant phone checks. Do not request all of these every turn.
+
+1. Enable Luimas Accessibility and mic access. Set Luimas as digital assistant and choose Talk right away. Test power and inline voice separately. Say “Open Facebook”, pause 1–2 seconds, then “and search for Rahul”. Check for one combined instruction, no early launch and no duplicate submission. Compare a short flashlight command.
+2. Test a mid-sentence interruption, quiet timeout, cancellation, network drop and a longer phrase. No stale or incomplete command should run. Record language, pause setting, trigger and exact failure. Try English India and Hindi India offline, Bengali online.
+3. Open Chrome/Facebook. During work expect one top robot and reachable Stop. Verify that approval cards still work, touch unlocks after cancel, no duplicate robot remains, and the target stays foreground. Try scroll, type, search and Back. Check which route handled the action.
+4. Test an offline repeat after app restart, inspect **Local task memory**, compare actual device state and check no unnecessary model request. If offline recognition succeeded but execution failed, inspect resolver, aliases and routing before changing speech input.
+
+## Backlog — confirm scope before coding
+
+1. **Context and screen awareness** — keep the active app, selected browser and relevant field across turns. Resolve “there”, “type this” and “search now”. Recheck stale nodes. Ask when multiple apps match. Learn owner-confirmed aliases such as CineTor instead of guessing Compass from “Senator”.
+2. **Verification and correction** — reproduce intermittent Back, distinguish keyboard dismissal from navigation, verify actual package/toggle state without long fixed waits. Bound retries. Do not replay ambiguous sends, purchases or deletes. Report uncertainty honestly.
+3. **Continuous voice** — evaluate routing Talk right away into the persistent robot session without an initial sheet. Preserve lock-screen and mic permission checks. Improve interruption, stop by voice, wake name, noisy environments, slow speech and mixed-language input. Test provider differences before changing timing again.
+4. **Later** — editable learned routines, improved voice-only accessibility, readable numbered/grid targets, robot customization, low-power rendering, network fallback and fewer model calls. Measure CPU, battery and latency on low-spec phones. Preserve existing approval controls, especially for payments, messages and deletion.
+5. **Deferred** — local mini AI, ADB/Shizuku and broader sandbox controls were discussed. No authorization to implement them as part of this handover. The owner specifically postponed local AI.
+
+## Copy into the next agent chat
+
+> Continue Luimas from RosendoGaylord/Openphoneuse PR #4, branch feature/local-task-memory. Read HANDOVER.md first and check the latest head once. Follow my current request only. Reply briefly in Bengali. Keep usage low. After pushing a code change, give me the GitHub Actions link and stop. I will check the build, install the APK and test it myself. Do not poll or start another phase until I ask.
