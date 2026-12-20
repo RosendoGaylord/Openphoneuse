@@ -401,8 +401,26 @@ class AgentRunner(
             val firstId = conversationId ?: chats.createConversation(Attachment.title(text, attachments, TITLE_CHARS))
             st.conversation = firstId
             _activeConversation.value = firstId
+            var launchKey: String? = null
+            val launchMemory = com.phoneuse.taskmemory.LaunchMemory(context)
             // Only direct commands from the user, never suggestions, card buttons or routines.
             if (source == Source.APP && !suggested && routine == null && attachments.isEmpty()) {
+                val key = com.phoneuse.taskmemory.OpenCommand.parse(text)
+                launchKey = key
+                if (key != null) {
+                    val enabled = settings.memoryEnabled.first()
+                    val target = withContext(Dispatchers.IO) { launchMemory.resolve(key, enabled) }
+                    if (target != null) {
+                        st.conversation = storeUserMessage(firstId, text, attachments, false)
+                        val save = enabled && settings.autoRemember.first()
+                        val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
+                        st.reply = withContext(Dispatchers.IO) { launchMemory.launch(target, key, save, language) }
+                        st.stayInApp = true
+                        finishing = true
+                        st.outcome = RunOutcome.FINISHED
+                        return
+                    }
+                }
                 val task = com.phoneuse.taskmemory.OfflineTaskResolver.resolve(text)
                 if (task != null) {
                     st.conversation = storeUserMessage(firstId, text, attachments, false)
@@ -624,6 +642,11 @@ class AgentRunner(
                         st.reply = WebSearch.stripMarks(event.summary)
                         st.outcome = RunOutcome.FINISHED
                         st.stayInApp = event.stayInApp
+                        val key = launchKey
+                        val pkg = st.runExecutor?.verifiedLaunch
+                        if (key != null && pkg != null && memoryOn && settings.autoRemember.first()) {
+                            guarded("learn app launch") { launchMemory.learn(key, pkg) }
+                        }
                     }
                     is AgentEvent.Failed -> {
                         finishing = true

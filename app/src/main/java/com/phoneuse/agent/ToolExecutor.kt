@@ -274,6 +274,9 @@ class ToolExecutor(
 
     /** The app the last open_app / open_route opened; its settle is short when that app was already in front. */
     private var launchedPackage: String? = null
+    internal var verifiedLaunch: String? = null
+        private set
+    private var multipleLaunches = false
 
     /** Settle and screen-read time of the calls since the loop last reset it (step timing log). */
     val clock = ToolClock()
@@ -450,8 +453,11 @@ class ToolExecutor(
         if (tool == "wait") return ActionFact.Waited
         val after = result?.screen
         val visible = result != null && canDescribeScreen(result)
-        if (visible && tool == "open_app" && launchedPackage != null && after?.packageName == launchedPackage)
+        if (visible && tool == "open_app" && launchedPackage != null && after?.packageName == launchedPackage) {
+            if (verifiedLaunch != null && verifiedLaunch != launchedPackage) multipleLaunches = true
+            verifiedLaunch = if (multipleLaunches) null else launchedPackage
             return ActionFact.AppVisible
+        }
         val index = tappedIndex
         val before = actedOn
         if (tool !in setOf("tap", "long_press") || index == null || before == null)
