@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.widget.Toast
 import com.phoneuse.R
+import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ReadAloud
 import com.phoneuse.app.Source
@@ -33,11 +34,13 @@ class LiveVoiceService : Service() {
         const val STOP = "com.phoneuse.END_VOICE"
         private const val CHANNEL = "live_voice"
         private const val ID = 7428
+        internal val micLevel = MutableStateFlow(0f)
         val phase = MutableStateFlow("")
         val chat = MutableStateFlow<Long?>(null)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mini = MiniVoiceOrb()
     private var mic: VoiceRecognizer? = null
     private var turn: VoiceTurn? = null
     private var active = false
@@ -75,9 +78,17 @@ class LiveVoiceService : Service() {
         chat.value = intent.getLongExtra("chat", -1L).takeIf { it > 0 }
         phase.value = "Starting"
         scope.launch {
+            combine(AppGraph.uiVisible, PhoneUseAccessibilityService.connected) { visible, connected ->
+                connected && !visible
+            }.distinctUntilChanged().collect { show ->
+                if (active && show) mini.show(PhoneUseAccessibilityService.instance) else mini.hide()
+            }
+        }
+        scope.launch {
             tag = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
             val input = VoiceRecognizer(applicationContext, ::heard, {}, {}, {})
             mic = input
+            launch { input.state.collect { micLevel.value = if (it.listening) it.level else 0f } }
             launch {
                 input.state.map { it.error }.distinctUntilChanged().collect { error ->
                     if (error != null && active) {
@@ -158,6 +169,8 @@ class LiveVoiceService : Service() {
     private fun closeSession() {
         if (!active) return
         active = false
+        mini.hide()
+        micLevel.value = 0f
         turn?.job?.cancel()
         turn = null
         scope.coroutineContext.cancelChildren()

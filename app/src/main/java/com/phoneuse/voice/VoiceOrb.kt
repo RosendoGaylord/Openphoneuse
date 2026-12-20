@@ -1,0 +1,143 @@
+package com.phoneuse.voice
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import com.phoneuse.service.PhoneUseAccessibilityService
+import kotlin.math.*
+
+/** Shared renderer for the chat, expanded voice panel and small non-interactive overlay. */
+internal class VoiceOrb(context: Context, private val island: Boolean = false) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val wave = Path()
+    private var level = 0f
+    private val glow = RadialGradient(0f, 0f, 1.54f,
+        intArrayOf(0x885291ff.toInt(), 0x443375fc, 0x003375fc), null, Shader.TileMode.CLAMP)
+    private fun light(a: Int, b: Int, c: Int) = RadialGradient(-.34f, -.52f, 1.67f,
+        intArrayOf(0xffefffff.toInt(), a, b, c), floatArrayOf(0f,.26f,.66f,1f), Shader.TileMode.CLAMP)
+    private val listening = light(0xff67f8ed.toInt(), 0xff2376f9.toInt(), 0xff402587.toInt())
+    private val working = light(0xffffdbac.toInt(), 0xffec7878.toInt(), 0xff702788.toInt())
+    private val speaking = light(0xffbfafff.toInt(), 0xff8451ff.toInt(), 0xff183abb.toInt())
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width == 0 || height == 0) return
+        val phase = LiveVoiceService.phase.value
+        if (phase.isEmpty()) return
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        val t = if (animate) (SystemClock.uptimeMillis() % 360000L) / 1000f else 0f
+        val speech = phase == "Speaking" || (phase == "Working" && com.phoneuse.app.ReadAloud.speaking.value)
+        val target = when {
+            !animate -> 0f
+            speech -> .37f + .19f * sin(t * 8f) + .14f * sin(t * 12f)
+            phase == "Listening" -> LiveVoiceService.micLevel.value.coerceIn(0f, 1f)
+            else -> .15f
+        }
+        level += (target - level) * if (target > level) .55f else .2f
+        if (island) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            paint.style = Paint.Style.FILL
+            paint.color = 0xf5090d19.toInt()
+            canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = resources.displayMetrics.density
+            paint.color = 0x597b9fda
+            canvas.drawRoundRect(1f, 1f, w-1, h-1, h / 2, h / 2, paint)
+            paint.color = when {
+                speech -> 0xffcbb4ff.toInt()
+                phase == "Working" -> 0xffffaa87.toInt()
+                else -> 0xff61e8f3.toInt()
+            }
+            paint.strokeWidth = h * .067f
+            paint.strokeCap = Paint.Cap.ROUND
+            for (i in 0..6) {
+                val x = w * (.44f + i * .068f)
+                val dy = h * (.045f + (.09f + level * .19f) * (.5f + .5f * sin(t * 6f + i * 1.2f)))
+                canvas.drawLine(x, h/2 - dy, x, h/2 + dy, paint)
+            }
+        }
+        val radius = min(width, height) * (.343f + .014f * sin(t * 2.6f) + .056f * level)
+        canvas.save()
+        canvas.translate(if (island) height * .59f else width / 2f, height / 2f)
+        canvas.scale(radius, radius)
+        paint.style = Paint.Style.FILL
+        paint.shader = glow
+        canvas.drawCircle(0f, 0f, 1.54f, paint)
+        paint.shader = when {
+            speech -> speaking
+            phase == "Working" -> working
+            else -> listening
+        }
+        canvas.drawCircle(0f, 0f, 1f, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = max(.009f, 1f / radius)
+        paint.color = 0x88ecffff.toInt()
+        canvas.drawCircle(0f, 0f, 1f, paint)
+        if (!island && width > 100) {
+            paint.color = 0x456bdfff
+            canvas.drawCircle(0f, 0f, 1.09f + .09f * level, paint)
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.color = 0xb3dcffff.toInt()
+            canvas.drawArc(-1.18f, -1.18f, 1.18f, 1.18f, t * 62f, 53f, false, paint)
+        }
+        paint.style = Paint.Style.FILL
+        for (i in 0..3) {
+            val h = .16f + .14f * sin(t * 1.8f + i) + level * .18f
+            wave.reset()
+            wave.moveTo(-.97f, .08f)
+            wave.cubicTo(-.49f, -h * 2f, .23f, h * 2f, .97f, -.08f)
+            wave.cubicTo(.29f, h * 2f + .34f, -.42f, -h * 2f + .35f, -.97f, .08f)
+            paint.color = if (i == 0) 0x90ffffff.toInt() else 0x57caffff
+            canvas.drawPath(wave, paint)
+        }
+        canvas.restore()
+        if (isShown) postInvalidateDelayed(if (!animate) 500L else if (island || width < 220) 60L else 30L)
+    }
+}
+
+internal class MiniVoiceOrb {
+    private var view: VoiceOrb? = null
+    private var windows: WindowManager? = null
+
+    fun show(service: PhoneUseAccessibilityService?) {
+        if (service == null) return hide()
+        if (view?.context === service && view?.isAttachedToWindow == true) return
+        hide()
+        val wm = service.getSystemService(WindowManager::class.java) ?: return
+        val density = service.resources.displayMetrics.density
+        val size = (36 * density).roundToInt()
+        val params = WindowManager.LayoutParams((104 * density).roundToInt(), size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = (6 * density).roundToInt()
+                setTitle("Voice activity")
+            }
+        val orb = VoiceOrb(service, island = true).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        try {
+            wm.addView(orb, params)
+            windows = wm
+            view = orb
+        } catch (_: RuntimeException) {
+            // The service can disconnect while the window is being attached. Notification stays available.
+        }
+    }
+
+    fun hide() {
+        view?.let { v -> runCatching { windows?.removeViewImmediate(v) } }
+        view = null
+        windows = null
+    }
+}

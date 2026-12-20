@@ -193,6 +193,10 @@ fun ChatScreen(
         }
     }
 
+    var expandedVoice by rememberSaveable(voicePhase.isNotEmpty()) { mutableStateOf(true) }
+    if (voicePhase.isNotEmpty() && expandedVoice && anyCard == null && pending.isEmpty()) {
+        VoicePanel(voicePhase) { expandedVoice = false }
+    }
     val progress = layout == ChatPaneLayout.PROGRESS
     Column(modifier.fillMaxSize().background(c.bg)) {
         if (progress) {
@@ -202,7 +206,7 @@ fun ChatScreen(
         }
 
         if (!progress && !fullEditor) {
-            LiveVoiceBar(current, voicePhase, !running && anyCard == null && pending.isEmpty() && input.text.isBlank() && !attach.busy())
+            LiveVoiceBar(current, voicePhase, !running && anyCard == null && pending.isEmpty() && input.text.isBlank() && !attach.busy()) { expandedVoice = true }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (home && !showBoard) {
