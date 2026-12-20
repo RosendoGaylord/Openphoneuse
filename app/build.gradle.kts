@@ -12,17 +12,17 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.phoneuse"
+        applicationId = "ai.luimas.assistant"
         minSdk = 30
         targetSdk = 36
         versionCode = 11
         versionName = "0.1.0-voice"
     }
 
-    // The release key stays outside the repository: in ~/.openphoneuse/keystore.properties on the maintainer's
+    // The release key stays outside the repository: in ~/.luimas/keystore.properties on the maintainer's
     // machine, or in RELEASE_* environment variables in the release workflow. A build without either stays unsigned.
     val releaseKeys = Properties().apply {
-        val file = File(System.getProperty("user.home"), ".openphoneuse/keystore.properties")
+        val file = File(System.getProperty("user.home"), ".luimas/keystore.properties")
         if (file.isFile) file.inputStream().use { load(it) }
         mapOf(
             "storeFile" to "RELEASE_STORE_FILE",

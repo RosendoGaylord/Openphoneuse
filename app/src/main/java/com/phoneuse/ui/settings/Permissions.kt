@@ -34,7 +34,7 @@ object Permissions {
     fun status(context: Context, key: PermissionKey): PermissionStatus = when (key) {
         PermissionKey.ACCESSIBILITY -> PermissionStatus(
             key, tr("Accessibility service", "접근성 서비스"), tr("Reads the screen and taps for you", "화면을 읽고 대신 눌러요"), accessibilityOn(context),
-            tr("If OpenPhoneUse is greyed out in the list: Settings › Apps › OpenPhoneUse › top-right ⋮ › Allow restricted settings, then turn it on again.", "목록에서 OpenPhoneUse가 회색으로 막혀 있으면: 설정 › 애플리케이션 › OpenPhoneUse › 오른쪽 위 ⋮ › ‘제한된 설정 허용’ 후 다시 켜 주세요."),
+            tr("If Luimas is greyed out in the list: Settings › Apps › Luimas › top-right ⋮ › Allow restricted settings, then turn it on again.", "목록에서 Luimas가 회색으로 막혀 있으면: 설정 › 애플리케이션 › Luimas › 오른쪽 위 ⋮ › ‘제한된 설정 허용’ 후 다시 켜 주세요."),
         )
         PermissionKey.ALL_FILES -> PermissionStatus(
             key, tr("All files access", "모든 파일 접근"), tr("Tidies your Downloads and Photos folders", "다운로드·사진 폴더를 정리해요"), Environment.isExternalStorageManager(), null,

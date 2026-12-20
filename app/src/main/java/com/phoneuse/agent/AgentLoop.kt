@@ -887,7 +887,7 @@ class AgentLoop(
         val SECRET_FIELD = Regex("(?i)(?<![a-z])(otp|pin|passcode|password|passwd|cvc|cvv|code)(?![a-z])|인증|비밀번호|보안|코드")
 
         /** Never tipped: this app and the system UI. */
-        val NO_TIP_PACKAGES = setOf("com.phoneuse", "com.android.systemui")
+        val NO_TIP_PACKAGES = setOf(com.phoneuse.BuildConfig.APPLICATION_ID, "com.phoneuse", "com.android.systemui")
         const val STEERING_PREFIX = "User instruction: "
         const val OMITTED_SCREENSHOT = "[earlier screenshot omitted]"
         const val PHOTO_MARK = HistoryBuilder.PHOTO_MARK

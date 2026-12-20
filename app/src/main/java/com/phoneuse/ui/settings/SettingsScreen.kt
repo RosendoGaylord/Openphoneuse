@@ -554,7 +554,7 @@ fun SettingsScreen(
             ) { v -> scope.launch { settings.setSummaryMinute(v) } }
             Choice.QUIET -> ChoiceDialog(
                 tr("Quiet hours", "방해하지 않는 시간"), QUIET_OPTIONS.map { it to quietLabel(it) }, if (quiet.on) quiet else QUIET_OPTIONS.first(), close,
-                note = tr("During this time, OpenPhoneUse notifications arrive without sound or vibration.", "이 시간에는 OpenPhoneUse 알림이 소리와 진동 없이 와요."),
+                note = tr("During this time, Luimas notifications arrive without sound or vibration.", "이 시간에는 Luimas 알림이 소리와 진동 없이 와요."),
             ) { v -> scope.launch { settings.setQuietHours(v) } }
             Choice.FONT -> ChoiceDialog(tr("Text size", "글자 크기"), FONT_LABELS, fontSize, close) { v -> scope.launch { settings.setFontSize(v) } }
             Choice.UNFOLDED -> ChoiceDialog(tr("On the unfolded screen", "펼친 화면에서"), UNFOLDED_LABELS, unfolded, close) { v -> scope.launch { settings.setUnfoldedLayout(v) } }
@@ -1382,7 +1382,7 @@ private fun HandsFreeDialog(close: () -> Unit) {
     val c = pu
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("voice_options",0) }
-    var wake by remember { mutableStateOf(prefs.getString("wake","Nova").orEmpty()) }
+    var wake by remember { mutableStateOf(prefs.getString("wake","Luimas").orEmpty()) }
     var helper by remember { mutableStateOf(prefs.getString("helper","").orEmpty()) }
     var standby by remember { mutableStateOf(prefs.getBoolean("standby",false)) }
     var interrupt by remember { mutableStateOf(prefs.getBoolean("interrupt",false)) }

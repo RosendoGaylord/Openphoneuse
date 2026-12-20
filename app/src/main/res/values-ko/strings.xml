@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">OpenPhoneUse가 화면을 읽고 대신 조작합니다.</string>
+    <string name="accessibility_service_description">Luimas가 화면을 읽고 대신 조작합니다.</string>
     <!-- 홈 화면 위젯 -->
     <string name="widget_ask_label">물어보기 바</string>
     <string name="widget_ask_description">글이나 말로 할 일을 맡기고, 지금 물어볼 만한 것을 추천받아요</string>
@@ -18,7 +18,7 @@
     <string name="widget_routines_description">루틴과 다음 실행 시각, 실행 버튼</string>
     <string name="widget_routines_preview">아침 브리핑 · 오늘 07:00</string>
     <string name="widget_memory_label">기억해 줘</string>
-    <string name="widget_memory_description">OpenPhoneUse가 기억할 것을 바로 적어요</string>
+    <string name="widget_memory_description">Luimas가 기억할 것을 바로 적어요</string>
     <string name="widget_memory_preview">기억해 줘</string>
     <string name="widget_actions_preview_1">1시간 무음</string>
     <string name="widget_actions_preview_2">집으로 길안내</string>

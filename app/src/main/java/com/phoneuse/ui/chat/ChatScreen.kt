@@ -213,8 +213,8 @@ fun ChatScreen(
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("OpenPhoneUse", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Start voice or type below", color = c.textSub, fontSize = 15.sp)
+                    Text("Luimas", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Your Voice. Your Control.", color = c.textSub, fontSize = 15.sp)
                     Text("Show dashboard", modifier = Modifier.clip(RoundedCornerShape(24.dp))
                         .background(c.accentSoft).clickable { showBoard = true }
                         .padding(horizontal = 20.dp, vertical = 14.dp), color = c.accentText)

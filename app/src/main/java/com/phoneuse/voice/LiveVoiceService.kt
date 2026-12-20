@@ -51,7 +51,7 @@ class LiveVoiceService : Service() {
     private var monitor = false
     private val desk by lazy { VoiceDesk(this) }
     private val options by lazy { getSharedPreferences("voice_options", MODE_PRIVATE) }
-    private val wake get() = options.getString("wake","Nova").orEmpty().ifBlank { "Nova" }
+    private val wake get() = options.getString("wake","Luimas").orEmpty().ifBlank { "Luimas" }
     private fun localAvailable() = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
         android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
     }.getOrDefault(false)
@@ -68,7 +68,7 @@ class LiveVoiceService : Service() {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_phoneuse)
-            .setContentTitle("OpenPhoneUse · Voice")
+            .setContentTitle("Luimas · Voice")
             .setContentText(label).setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "End voice", stop).build()).build()
     }
@@ -140,7 +140,7 @@ class LiveVoiceService : Service() {
             if (!active) return@launch
             ReadAloud.stop()
             ReadAloud.speak(applicationContext, when (tag.substringBefore('-')) {
-                "bn" -> "বলো, কী করব?"
+                "bn" -> "হ্যাঁ, বলো। কী করতে পারি তোমার জন্য?"
                 "hi" -> "बताइए, क्या करूँ?"
                 "ko" -> "무엇을 도와드릴까요?"
                 else -> "How can I help?"
@@ -193,7 +193,7 @@ class LiveVoiceService : Service() {
             if (Spoken.wake(text,wake)) {
                 sleeping = false
                 misses = 0
-                reply(when(tag.substringBefore('-')) { "bn" -> "বলো, কী করব?"; "hi" -> "बताइए, क्या करूँ?"; else -> "How can I help?" })
+                reply(when(tag.substringBefore('-')) { "bn" -> "হ্যাঁ, বলো। কী করতে পারি তোমার জন্য?"; "hi" -> "बताइए, क्या करूँ?"; else -> "How can I help?" })
             } else scope.launch { delay(200); listen() }
             return
         }
@@ -222,7 +222,7 @@ class LiveVoiceService : Service() {
                 if (id != null) MainActivity.open(origin, id)
                 else origin.startActivity(Intent(origin, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }.isSuccess
-            return reply(if (opened) "Opening OpenPhoneUse." else "Couldn't open OpenPhoneUse.")
+            return reply(if (opened) "Opening Luimas." else "Couldn't open Luimas.")
         }
         scope.launch {
             val answer = try { desk.handle(text) } catch(e:CancellationException) { throw e }

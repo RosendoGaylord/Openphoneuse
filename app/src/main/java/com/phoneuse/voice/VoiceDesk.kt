@@ -17,14 +17,18 @@ import kotlinx.coroutines.*
 internal object Spoken {
     fun wake(text:String, name:String):Boolean {
         val key = name.lowercase().trim()
-        return key.isNotBlank() && text.lowercase().trim().trimEnd('!','?','.').replace(",","") in listOf(key,"hey $key","hello $key","hi $key")
+        val phrase = text.lowercase().trim().trimEnd('!', '?', '.', '।').replace(",", "").trim()
+        val names = if (key == "luimas") listOf(key, "lui mas", "লুইমাস", "लुइमास") else listOf(key)
+        return key.isNotBlank() && names.any { name ->
+            phrase == name || phrase in listOf("hey $name", "hello $name", "hi $name", "হেই $name", "हे $name")
+        }
     }
     fun returnToChat(text: String): Boolean =
         text.lowercase().trim().trimEnd('.', '!', '?', '।').replace(Regex("\\s+"), " ") in setOf(
-            "open openphoneuse", "open open phone use", "return to openphoneuse", "return to open phone use",
-            "go back to openphoneuse", "go back to open phone use", "back to openphoneuse", "back to open phone use",
-            "openphoneuse chat", "open phone use chat", "openphoneuse-এ ফিরে যাও", "ওপেন ফোন ইউজে ফিরে যাও",
-            "ओपन फोन यूज पर वापस जाओ",
+            "open luimas", "open lui mas", "return to luimas", "return to lui mas",
+            "go back to luimas", "go back to lui mas", "back to luimas", "back to lui mas",
+            "luimas chat", "lui mas chat", "luimas-এ ফিরে যাও", "লুইমাসে ফিরে যাও",
+            "लुइमास पर वापस जाओ",
         )
 
     fun number(s:String) = s.toIntOrNull() ?: "zero one two three four five six seven eight nine".split(" ").indexOf(s).takeIf { it > 0 }

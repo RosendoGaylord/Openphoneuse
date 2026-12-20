@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">OpenPhoneUse</string>
-    <string name="accessibility_service_description">OpenPhoneUse reads the screen and operates apps for you.</string>
+    <string name="app_name" translatable="false">Luimas</string>
+    <string name="accessibility_service_description">Luimas reads the screen and operates apps for you.</string>
     <!-- Home-screen widgets: picker label, description and preview text. -->
     <string name="widget_ask_label">Ask bar</string>
     <string name="widget_ask_description">Type or say a task; chips suggest what to ask right now</string>
@@ -19,7 +19,7 @@
     <string name="widget_routines_description">Your routines with their next run and a run button</string>
     <string name="widget_routines_preview">Morning brief · Today 07:00</string>
     <string name="widget_memory_label">Remember this</string>
-    <string name="widget_memory_description">Jot something down for OpenPhoneUse to remember</string>
+    <string name="widget_memory_description">Jot something down for Luimas to remember</string>
     <string name="widget_memory_preview">Remember this</string>
     <string name="widget_actions_preview_1">Silent 1h</string>
     <string name="widget_actions_preview_2">Go home</string>

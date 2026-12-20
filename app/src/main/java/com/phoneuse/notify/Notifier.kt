@@ -24,7 +24,7 @@ import com.phoneuse.ui.MainActivity
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Every notification OpenPhoneUse posts goes through here: one set of channels, one look (the app's mark as the
+ * Every notification Luimas posts goes through here: one set of channels, one look (the app's mark as the
  * status-bar icon, the accent colour, a timestamp) and a tap target for each ([Tap]). Inside the quiet hours,
  * channels that may make a sound go to [QuietChannel] instead.
  */
@@ -135,7 +135,7 @@ object Notifier {
         val plain = NotifyText.plain(answer).ifBlank { answer.trim() }
         val tap = open(context, Taps.result(conversationId))
         val builder = builder(context, Channel.RESULTS, quiet)
-            .setContentTitle(NotifyText.title(title, "OpenPhoneUse"))
+            .setContentTitle(NotifyText.title(title, "Luimas"))
             .setContentText(NotifyText.firstLine(plain))
             .setStyle(Notification.BigTextStyle().bigText(NotifyText.clip(plain, NotifyText.BIG_CHARS)))
             .setCategory(Notification.CATEGORY_STATUS)
