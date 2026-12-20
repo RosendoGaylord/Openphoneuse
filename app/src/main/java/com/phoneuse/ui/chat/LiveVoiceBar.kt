@@ -1,6 +1,12 @@
 package com.phoneuse.ui.chat
 
 import android.Manifest
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+
+
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -53,9 +59,18 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, exp
         }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { begin() }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-        .clip(RoundedCornerShape(24.dp)).background(if (active) c.accentSoft else c.surface)
-        .clickable(enabled = active || available, role = Role.Button) {
+    val talking by com.phoneuse.app.ReadAloud.speaking.collectAsState()
+    val state = if (talking && phase == "Working") "Speaking" else phase
+    val dark = c.surface.luminance() < .45f
+    val accent = voiceTint(state)
+    val ink = if (dark) accent else Color(0xFF303E86)
+    val shape = RoundedCornerShape(22.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+        .clip(shape).background(c.surface)
+        .background(Brush.horizontalGradient(listOf(accent.copy(alpha = if (active) .16f else .07f),
+            Color(0xFF9275FF).copy(alpha = .045f))))
+        .border(1.dp, accent.copy(alpha = if (active) .36f else .16f), shape)
+        .clickable(enabled = active || available, role = Role.Button, onClickLabel = if (active) "Expand voice" else "Start voice") {
             if (active) expand()
             else {
                 val missing = mutableListOf<String>()
@@ -65,15 +80,36 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, exp
                 }
                 if (missing.isEmpty()) begin() else permissions.launch(missing.toTypedArray())
             }
-        }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (active) AndroidView(factory = { VoiceOrb(it) }, modifier = Modifier.size(36.dp))
-        else Icon(PuIcons.Mic, null, Modifier.size(20.dp), tint = c.accentText)
-        Text(if (active) "Voice on · $phase" else "Voice chat · Off", Modifier.weight(1f), color = c.text, fontSize = 15.sp)
-        Text(if (active) "End voice" else if (available) "Start" else "Busy",
-            color = if (active) c.danger else c.accentText, fontSize = 14.sp,
-            modifier = if (active) Modifier.clickable(role = Role.Button) { context.stopService(Intent(context, LiveVoiceService::class.java)) }.padding(vertical = 12.dp) else Modifier)
+        }
+        .heightIn(min = 64.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AndroidView(factory = { VoiceOrb(it) }, update = { it.invalidate() }, modifier = Modifier.size(46.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (active) state else "Voice chat", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (active) "Voice on" else "Off", color = if (active) ink else c.text.copy(alpha = .7f), fontSize = 12.sp)
+        }
+        val stop = Modifier.clip(RoundedCornerShape(28.dp))
+        Box(if (active) stop.clickable(role = Role.Button) {
+            context.stopService(Intent(context, LiveVoiceService::class.java))
+        } else stop, contentAlignment = Alignment.Center) {
+            Box(Modifier.heightIn(min = 48.dp).padding(vertical = 4.dp)
+                .background(if (active) c.danger.copy(alpha = .12f) else if (available) Color(0xFF5148C8)
+                    else c.text.copy(alpha = .09f), RoundedCornerShape(24.dp))
+                .padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Text(if (active) "End voice" else if (available) "Start" else "Busy",
+                    color = if (active) c.danger else if (available) Color.White else c.text,
+                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            }
+        }
     }
+}
+
+private fun voiceTint(label: String) = when {
+    label == "Working" -> Color(0xFFFFBA89)
+    label == "Speaking" -> Color(0xFFC8AEFF)
+    label == "Paused" || label.startsWith("Standby") -> Color(0xFFABBAD4)
+    label.isEmpty() -> Color(0xFFA998FF)
+    else -> Color(0xFF61E8F3)
 }
 
 @Composable
@@ -81,15 +117,12 @@ internal fun VoicePanel(phase: String, minimize: () -> Unit) {
     val context = LocalContext.current
     val speaking by com.phoneuse.app.ReadAloud.speaking.collectAsState()
     val label = if (speaking && phase == "Working") "Speaking" else phase
-    val tint = when (label) {
-        "Working" -> Color(0xFFFFAA87)
-        "Speaking" -> Color(0xFFCBB4FF)
-        else -> Color(0xFF61E8F3)
-    }
+    val tint = voiceTint(label)
     Dialog(onDismissRequest = minimize, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnClickOutside = false,
     )) {
-        Column(Modifier.fillMaxSize().background(Color(0xFF070B16)).safeDrawingPadding()
+        Column(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(
+            androidx.compose.ui.graphics.lerp(Color(0xFF090D1B), tint, .14f), Color(0xFF060810)))).safeDrawingPadding()
             .padding(horizontal = 22.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(PuIcons.Mic, null, Modifier.size(20.dp), tint = tint)
@@ -102,13 +135,15 @@ internal fun VoicePanel(phase: String, minimize: () -> Unit) {
                 AndroidView(factory = { VoiceOrb(it) }, modifier = Modifier.sizeIn(maxWidth = 390.dp, maxHeight = 390.dp)
                     .fillMaxSize().aspectRatio(1f))
             }
-            Text(if (label == "Paused") "Paused · listening for Continue" else label, color = tint, fontSize = 18.sp)
+            Text(if (label == "Paused") "Paused · listening for Continue" else label, color = tint, fontSize = 23.sp, fontWeight = FontWeight.Medium)
+            Box(Modifier.heightIn(min = 52.dp), contentAlignment = Alignment.Center) {
             if (speaking) {
                 androidx.compose.material3.TextButton(onClick = { com.phoneuse.app.ReadAloud.stop() }) {
                     Text("Interrupt reply", color = Color.White)
                 }
             }
-            Spacer(Modifier.height(26.dp))
+            }
+            Spacer(Modifier.height(12.dp))
             Text("End voice", Modifier.clip(RoundedCornerShape(32.dp)).background(Color(0xFF50232F))
                 .clickable(role = Role.Button) { context.stopService(Intent(context, LiveVoiceService::class.java)) }
                 .padding(horizontal = 36.dp, vertical = 17.dp), color = Color(0xFFFFC8CF), fontSize = 17.sp)

@@ -30,12 +30,18 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
     private val working = light(0xffffdbac.toInt(), 0xffec7878.toInt(), 0xff702788.toInt())
     private val speaking = light(0xffbfafff.toInt(), 0xff8451ff.toInt(), 0xff183abb.toInt())
 
+    private val idle = light(0xffb4caff.toInt(), 0xff6559db.toInt(), 0xff2b235a.toInt())
+    private val quiet = light(0xffc1cedf.toInt(), 0xff647693.toInt(), 0xff263350.toInt())
+    private val sheen = RadialGradient(.45f, .67f, 1.24f,
+        0x9aeaffff.toInt(), 0x00eaffff, Shader.TileMode.CLAMP)
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width == 0 || height == 0) return
         val phase = LiveVoiceService.phase.value
-        if (phase.isEmpty()) return
-        val animate = ValueAnimator.areAnimatorsEnabled()
+        if (phase.isEmpty() && island) return
+        val still = phase.isEmpty() || phase == "Paused" || phase.startsWith("Standby")
+        val animate = !still && ValueAnimator.areAnimatorsEnabled()
         val t = if (animate) (SystemClock.uptimeMillis() % 360000L) / 1000f else 0f
         val speech = phase == "Speaking" || (phase == "Working" && com.phoneuse.app.ReadAloud.speaking.value)
         val target = when {
@@ -44,6 +50,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
             phase == "Listening" -> LiveVoiceService.micLevel.value.coerceIn(0f, 1f)
             else -> .15f
         }
+        if (!animate) level = 0f
         level += (target - level) * if (target > level) .55f else .2f
         if (island) {
             val w = width.toFloat()
@@ -56,6 +63,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
             paint.color = 0x597b9fda
             canvas.drawRoundRect(1f, 1f, w-1, h-1, h / 2, h / 2, paint)
             paint.color = when {
+                still -> 0xffabbad4.toInt()
                 speech -> 0xffcbb4ff.toInt()
                 phase == "Working" -> 0xffffaa87.toInt()
                 else -> 0xff61e8f3.toInt()
@@ -76,26 +84,32 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
         paint.shader = glow
         canvas.drawCircle(0f, 0f, 1.54f, paint)
         paint.shader = when {
+            phase.isEmpty() -> idle
+            still -> quiet
             speech -> speaking
             phase == "Working" -> working
             else -> listening
         }
+        canvas.drawCircle(0f, 0f, 1f, paint)
+        paint.shader = sheen
         canvas.drawCircle(0f, 0f, 1f, paint)
         paint.shader = null
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = max(.009f, 1f / radius)
         paint.color = 0x88ecffff.toInt()
         canvas.drawCircle(0f, 0f, 1f, paint)
-        if (!island && width > 100) {
-            paint.color = 0x456bdfff
+        if (!island && radius > 42f * resources.displayMetrics.density) {
+            paint.color = 0x39c9eaff
             canvas.drawCircle(0f, 0f, 1.09f + .09f * level, paint)
             paint.strokeCap = Paint.Cap.ROUND
-            paint.color = 0xb3dcffff.toInt()
-            canvas.drawArc(-1.18f, -1.18f, 1.18f, 1.18f, t * 62f, 53f, false, paint)
+            paint.color = 0x1bc9eaff
+            canvas.drawCircle(0f, 0f, 1.18f + .12f * level, paint)
         }
         paint.style = Paint.Style.FILL
+        paint.color = 0x40ffffff
+        canvas.drawOval(-.63f, -.81f, .16f, -.57f, paint)
         for (i in 0..3) {
-            val h = .16f + .14f * sin(t * 1.8f + i) + level * .18f
+            val h = .09f + .21f * sin(t * 1.8f + i * 1.45f) + level * .22f
             wave.reset()
             wave.moveTo(-.97f, .08f)
             wave.cubicTo(-.49f, -h * 2f, .23f, h * 2f, .97f, -.08f)
@@ -104,7 +118,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
             canvas.drawPath(wave, paint)
         }
         canvas.restore()
-        if (isShown) postInvalidateDelayed(if (!animate) 500L else if (island || width < 220) 60L else 30L)
+        if (isShown && phase.isNotEmpty()) postInvalidateDelayed(if (!animate) 500L else if (island || width < 220) 60L else 30L)
     }
 }
 
