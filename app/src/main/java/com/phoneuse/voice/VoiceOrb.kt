@@ -16,6 +16,12 @@ import android.view.View
 import android.view.WindowManager
 import com.phoneuse.service.PhoneUseAccessibilityService
 import kotlin.math.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /** Shared renderer for the chat, expanded voice panel and compact voice overlay. */
 internal class VoiceOrb(context: Context, private val island: Boolean = false) : View(context) {
@@ -34,6 +40,27 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
     private val quiet = light(0xffc1cedf.toInt(), 0xff647693.toInt(), 0xff263350.toInt())
     private val sheen = RadialGradient(.45f, .67f, 1.24f,
         0x9aeaffff.toInt(), 0x00eaffff, Shader.TileMode.CLAMP)
+
+    private var updates: Job? = null
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        updates?.cancel()
+        updates = null
+        if (isVisible) {
+            updates = CoroutineScope(Dispatchers.Main.immediate).launch {
+                combine(LiveVoiceService.phase, com.phoneuse.app.ReadAloud.speaking) { phase, speaking ->
+                    phase to speaking
+                }.collect { invalidate() }
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        updates?.cancel()
+        updates = null
+        super.onDetachedFromWindow()
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -124,7 +151,9 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
             canvas.drawPath(wave, paint)
         }
         canvas.restore()
-        if (isShown && phase.isNotEmpty()) postInvalidateDelayed(if (!animate) 500L else if (island || width < 220) 50L else 24L)
+        if (animate && isShown && windowVisibility == View.VISIBLE) {
+            postInvalidateDelayed(if (island || width < 220) 50L else 24L)
+        }
     }
 }
 
