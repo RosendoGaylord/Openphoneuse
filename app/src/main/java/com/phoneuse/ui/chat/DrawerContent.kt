@@ -85,17 +85,16 @@ fun DrawerContent(
             val pill = RoundedCornerShape(20.dp)
             Row(
                 Modifier
-                    .height(40.dp)
+                    .height(44.dp)
                     .clip(pill)
-                    .background(c.surface)
-                    .border(1.dp, c.line, pill)
-                    .clickable(role = Role.Button, onClick = onNewChat)
+                    .background(c.actionFill)
+            .clickable(role = Role.Button, onClick = onNewChat)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(PuIcons.Plus, null, tint = c.text, modifier = Modifier.size(16.dp))
+                Icon(PuIcons.Plus, null, tint = c.onPrimary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(tr("New chat", "새 대화"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
+                Text(tr("New chat", "새 대화"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimary)
             }
         }
 
@@ -194,8 +193,8 @@ private fun ConversationRow(conv: Conversation, selected: Boolean, time: String,
         Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) c.bubble else Color.Transparent)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) c.accentSoft else Color.Transparent)
             .combinedClickable(
                 onClick = onClick,
                 onLongClickLabel = tr("Delete chat", "대화 삭제"),

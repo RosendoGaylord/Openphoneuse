@@ -169,12 +169,12 @@ fun RoutineBuilderScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(c.pageWash)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(PuIcons.Close, tr("Close", "닫기"), onClose)
-            Text(if (editingSaved != null) tr("Edit routine", "루틴 고치기") else tr("New routine", "새 루틴"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+            Text(if (editingSaved != null) tr("Edit routine", "루틴 고치기") else tr("New routine", "새 루틴"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             if (editingSaved != null) IconBtn(PuIcons.Trash, tr("Delete routine", "루틴 삭제"), { confirmDelete = true }) else Spacer(Modifier.width(44.dp))
         }
         Column(
@@ -214,7 +214,7 @@ fun RoutineBuilderScreen(
                     val lat = d.lat
                     val lng = d.lng
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(18.dp)),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp)).background(c.panelFill).border(1.dp, c.line, RoundedCornerShape(21.dp)),
                     ) {
                         if (lat != null && lng != null) RadiusMap(lat, lng, d.radiusM, Modifier.fillMaxWidth().height(128.dp))
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -403,7 +403,7 @@ private fun AppPickRow(label: String, onPick: () -> Unit, onClear: (() -> Unit)?
     val c = pu
     val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.inputBorder, shape)
+        Modifier.fillMaxWidth().clip(shape).background(c.panelFill).border(1.dp, c.inputBorder, shape)
             .clickable(role = Role.Button, onClickLabel = tr("Choose app", "앱 고르기"), onClick = onPick).padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

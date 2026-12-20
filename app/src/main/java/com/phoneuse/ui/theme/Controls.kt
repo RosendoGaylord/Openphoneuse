@@ -70,7 +70,7 @@ fun SendCircle(onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modif
         modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (enabled) pu.primary else pu.primary.copy(alpha = 0.3f))
+            .then(if (enabled) Modifier.background(pu.actionFill) else Modifier.background(pu.switchOff))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = tr("Send", "보내기") },
         contentAlignment = Alignment.Center,
@@ -102,13 +102,13 @@ fun PuSwitch(
     onCheckedChange: (Boolean) -> Unit,
     label: String,
     modifier: Modifier = Modifier,
-    width: Dp = 44.dp,
-    height: Dp = 26.dp,
+    width: Dp = 48.dp,
+    height: Dp = 28.dp,
     enabled: Boolean = true,
 ) {
     val knob = height - 6.dp
     val bg by animateColorAsState(if (checked) pu.primary else pu.switchOff, label = "switchBg")
-    val x by animateDpAsState(if (checked) width - knob - 3.dp else 3.dp, label = "switchKnob")
+    val x = animateDpAsState(if (checked) width - knob - 3.dp else 3.dp, label = "switchKnob")
     Box(
         modifier
             .size(width, height)
@@ -119,7 +119,7 @@ fun PuSwitch(
     ) {
         Box(
             Modifier
-                .offset(x = x, y = 3.dp)
+                .offset { androidx.compose.ui.unit.IntOffset(x.value.roundToPx(), 3.dp.roundToPx()) }
                 .size(knob)
                 .clip(CircleShape)
                 .background(if (checked) pu.onPrimary else Color.White),
@@ -171,13 +171,13 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
     }
 }
 
-/** The orange "빠름" tag next to the model name. */
+/** The accent "빠름" tag next to the model name. */
 @Composable
 fun FastTag(modifier: Modifier = Modifier) {
     Text(
         tr("Fast", "빠름"),
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(pu.accentSoft)
             .padding(horizontal = 6.dp, vertical = 2.dp),
         fontSize = 11.sp,
@@ -197,7 +197,7 @@ fun PuButton(
     modifier: Modifier = Modifier,
     kind: ButtonKind = ButtonKind.PRIMARY,
     height: Dp = 48.dp,
-    radius: Dp = 14.dp,
+    radius: Dp = 16.dp,
     enabled: Boolean = true,
     loading: Boolean = false,
     fontSize: Int = 15,
@@ -211,9 +211,10 @@ fun PuButton(
     }
     Box(
         modifier
-            .then(if (maxLines == 1) Modifier.height(height) else Modifier.heightIn(min = height))
+            .heightIn(min = height)
             .clip(shape)
-            .background(if (enabled) bg else bg.copy(alpha = 0.4f))
+            .then(if (enabled && kind == ButtonKind.PRIMARY) Modifier.background(pu.actionFill)
+                else Modifier.background(if (enabled) bg else bg.copy(alpha = 0.4f)))
             .then(if (kind == ButtonKind.OUTLINE) Modifier.border(1.dp, pu.inputBorder, shape) else Modifier)
             .clickable(enabled = enabled && !loading, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),

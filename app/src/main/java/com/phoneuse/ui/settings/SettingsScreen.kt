@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -239,7 +240,7 @@ fun SettingsScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(c.pageWash)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
         Row(
@@ -247,7 +248,7 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Settings", "설정"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+            Text(tr("Settings", "설정"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             Spacer(Modifier.width(44.dp))
         }
 
@@ -260,7 +261,7 @@ fun SettingsScreen(
         ) {
             AccountCard(settings, http, account, scope = scope, onAccountChanged = onAccountChanged, onOpenUsage = onOpenUsage)
 
-            Section("AI")
+            Section("AI", PuIcons.Bolt)
             Group {
                 // An OpenAI-compatible server has no default to follow: until one is picked there is nothing to show.
                 val modelValue = when {
@@ -280,7 +281,7 @@ fun SettingsScreen(
                 )
             }
 
-            Section(tr("Memory and history", "기억과 기록"))
+            Section(tr("Memory and history", "기억과 기록"), PuIcons.Folder)
             Group {
                 SubRow(
                     tr("Manage memory", "메모리 관리"),
@@ -303,7 +304,7 @@ fun SettingsScreen(
                 ValueRow(tr("Keep chat history", "대화 기록 보관"), label(RETENTION_LABELS, retention), onClick = { choice = Choice.RETENTION })
             }
 
-            Section(tr("Connections", "연결"))
+            Section(tr("Connections", "연결"), PuIcons.Route)
             Group {
                 SubRow(tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
                 SubRow("Phone & apps",
@@ -319,7 +320,7 @@ fun SettingsScreen(
                 )
             }
 
-            Section(tr("Phone control", "폰 조작"))
+            Section(tr("Phone control", "폰 조작"), PuIcons.Phone)
             Group {
                 // Money, security and deletion are the user's always-confirm scope.
                 LockRow(tr("Confirm before payments and transfers", "결제 · 송금 전 확인"), first = true)
@@ -339,7 +340,7 @@ fun SettingsScreen(
                 ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
             }
 
-            Section(tr("Notifications and routines", "알림과 루틴"))
+            Section(tr("Notifications and routines", "알림과 루틴"), PuIcons.Calendar)
             Group {
                 SubRow(tr("Notification summary", "알림 요약"), tr("Sorts incoming notifications into replies, money and parcels", "받은 알림을 답장 필요 · 돈 · 택배로 묶어 봐요"), onClick = onOpenDigest, first = true)
                 SubRow(tr("Proactive help", "알아서 챙기기"), tr("Tells you before you ask · briefing, leaving, replies, anniversaries", "물어보기 전에 먼저 알려줘요 · 브리핑, 출발, 답장, 기념일"), onClick = onOpenNudges)
@@ -347,7 +348,7 @@ fun SettingsScreen(
                 ValueRow(tr("Quiet hours", "방해하지 않는 시간"), quietLabel(quiet), onClick = { choice = Choice.QUIET }, mono = quiet.on)
             }
 
-            Section(tr("Display and voice", "화면과 음성"))
+            Section(tr("Display and voice", "화면과 음성"), PuIcons.Mic)
             Group {
                 ValueRow(tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
                 ValueRow(tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
@@ -380,7 +381,7 @@ fun SettingsScreen(
                 SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
             }
 
-            Section(tr("Privacy", "개인정보"))
+            Section(tr("Privacy", "개인정보"), PuIcons.Shield)
             Group {
                 ValueRow(tr("Screen content sent to the model", "모델에 보내는 화면 내용"), label(SCREEN_LABELS, screenContent), onClick = { choice = Choice.SCREEN }, first = true)
                 SwitchRow(UnderstandText.TITLE, UnderstandText.subtitle(account.mode), understand) { v ->
@@ -389,7 +390,7 @@ fun SettingsScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 58.dp)
                         .clickable(role = Role.Button, enabled = !exporting) {
                             exporting = true
                             scope.launch {
@@ -415,7 +416,7 @@ fun SettingsScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 58.dp)
                         .clickable(role = Role.Button) { deleteAllDialog = true }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -424,10 +425,10 @@ fun SettingsScreen(
                 }
             }
 
-            Section(tr("About", "정보"))
+            Section(tr("About", "정보"), PuIcons.Question)
             Group {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(tr("Version", "버전"), Modifier.weight(1f), fontSize = 15.sp, color = c.text)
@@ -641,14 +642,14 @@ private fun SubRow(title: String, sub: String, onClick: () -> Unit, first: Boole
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 58.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = c.text)
-            Text(sub, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text)
+            Text(sub, fontSize = 13.sp, lineHeight = 18.sp, color = c.textSub)
         }
         Spacer(Modifier.width(8.dp))
         Text("›", fontSize = 13.5.sp, color = c.textSub)
@@ -834,13 +835,13 @@ private fun AccountCard(
         )
     }
 
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
             .clip(shape)
-            .background(c.surface)
+            .background(c.panelFill)
             .border(1.dp, c.line, shape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1126,28 +1127,30 @@ private fun UsageSummary(onOpenUsage: () -> Unit) {
 }
 
 @Composable
-private fun Section(title: String) {
-    Text(
-        title,
-        Modifier.padding(start = 6.dp, end = 6.dp, top = 18.dp, bottom = 6.dp),
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.Bold,
-        color = pu.textSub,
-    )
+private fun Section(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Row(Modifier.padding(start = 4.dp, top = 22.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(10.dp)).background(pu.accentSoft),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = pu.accentText, modifier = Modifier.size(17.dp))
+        }
+        Text(title, Modifier.padding(start = 9.dp), fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold, color = pu.text)
+    }
 }
 
 @Composable
 private fun Group(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape),
+        Modifier.fillMaxWidth().clip(shape).background(pu.panelFill).border(1.dp, pu.line, shape),
         content = content,
     )
 }
 
 @Composable
 private fun RowDivider(first: Boolean) {
-    if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(pu.lineSoft))
+    if (!first) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(pu.lineSoft))
 }
 
 /** A row with its current value on the right; [sub] goes under the title, [dot] before the value, [mono] for times. */
@@ -1166,13 +1169,13 @@ private fun ValueRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 58.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = c.text)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text)
             if (sub != null) Text(sub, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
@@ -1180,8 +1183,8 @@ private fun ValueRow(
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(dot))
             Spacer(Modifier.width(6.dp))
         }
-        Text(value, style = if (mono) MonoStyle else TextStyle.Default, fontSize = 13.5.sp, color = c.textSub)
-        Text(" ›", fontSize = 13.5.sp, color = c.textSub)
+        Text(value, modifier = Modifier.widthIn(max = 158.dp), textAlign = TextAlign.End, style = if (mono) MonoStyle else TextStyle.Default, fontSize = 13.5.sp, color = c.accentText)
+        Icon(PuIcons.ChevronRight, null, Modifier.padding(start = 5.dp).size(16.dp), tint = c.textSub)
     }
 }
 
@@ -1200,7 +1203,7 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Phone permissions", "폰 권한"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+            Text(tr("Phone permissions", "폰 권한"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             Spacer(Modifier.width(44.dp))
         }
         Column(
@@ -1278,13 +1281,14 @@ private fun SwitchRow(
     val c = pu
     RowDivider(first)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = c.text)
-            Text(sub, fontSize = 12.5.sp, color = c.textSub)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text)
+            Text(sub, fontSize = 13.sp, lineHeight = 18.sp, color = c.textSub)
         }
+        Spacer(Modifier.width(12.dp))
         PuSwitch(checked, onChange, title, enabled = enabled)
     }
 }
@@ -1294,7 +1298,7 @@ private fun LockRow(title: String, first: Boolean = false) {
     val c = pu
     RowDivider(first)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, Modifier.weight(1f), fontSize = 15.sp, color = c.text)

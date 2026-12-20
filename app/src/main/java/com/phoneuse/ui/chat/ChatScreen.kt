@@ -198,7 +198,7 @@ fun ChatScreen(
         VoicePanel(voicePhase) { expandedVoice = false }
     }
     val progress = layout == ChatPaneLayout.PROGRESS
-    Column(modifier.fillMaxSize().background(c.bg)) {
+    Column(modifier.fillMaxSize().background(c.pageWash)) {
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
@@ -213,7 +213,7 @@ fun ChatScreen(
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("OpenPhoneUse", color = c.text, fontSize = 26.sp)
+                    Text("OpenPhoneUse", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
                     Text("Start voice or type below", color = c.textSub, fontSize = 15.sp)
                     Text("Show dashboard", modifier = Modifier.clip(RoundedCornerShape(24.dp))
                         .background(c.accentSoft).clickable { showBoard = true }
@@ -374,8 +374,9 @@ private fun TopBar(
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             Row(
                 Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(c.panelFill)
                     .clickable(role = Role.Button, onClick = onModelChip)
                     .semantics { contentDescription = tr("Model: ${modelDisplayName(model)}${if (fast) ", fast mode" else ""}. Change", "모델: ${modelDisplayName(model)}${if (fast) ", 빠른 모드" else ""}. 바꾸기") }
                     .padding(horizontal = 12.dp),

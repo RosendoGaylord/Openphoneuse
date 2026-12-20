@@ -157,7 +157,7 @@ fun DigestScreen(onBack: () -> Unit, onPrompt: (String) -> Boolean, resumeTick: 
     Column(
         modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(c.pageWash)
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
     ) {
         Row(
@@ -165,7 +165,7 @@ fun DigestScreen(onBack: () -> Unit, onPrompt: (String) -> Boolean, resumeTick: 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Notification summary", "알림 요약"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+            Text(tr("Notification summary", "알림 요약"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             Spacer(Modifier.width(44.dp))
         }
         Column(
@@ -248,9 +248,9 @@ private fun Lead(text: String) {
 @Composable
 private fun AccessCard(onOpen: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line, shape).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(shape).background(c.panelFill).border(1.dp, c.line, shape).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(tr("Notification access is needed", "알림 읽기 권한이 필요해요"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text)
@@ -268,9 +268,9 @@ private fun Group(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line, shape).semantics { contentDescription = label },
+        Modifier.fillMaxWidth().clip(shape).background(c.panelFill).border(1.dp, c.line, shape).semantics { contentDescription = label },
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("$label · $count", Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = labelColor)
@@ -365,7 +365,7 @@ private fun RestGroup(items: List<StoredNotification>, onClear: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(21.dp))
             .drawBehind {
                 val w = 1.dp.toPx()
                 drawRoundRect(

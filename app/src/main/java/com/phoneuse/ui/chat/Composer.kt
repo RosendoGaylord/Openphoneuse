@@ -32,7 +32,6 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -84,11 +83,11 @@ fun Composer(
     // A confirmation hides the mic. Keep the words that were already visible.
     LaunchedEffect(voice, showMic) { if (!showMic) voice.interrupt() }
     val hasText = value.text.isNotBlank()
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(28.dp)
     val border by animateColorAsState(
         when {
             listening -> c.accentBorder
-            running -> c.line
+            running -> c.accentBorder
             else -> c.inputBorder
         },
         label = "composerBorder",
@@ -96,9 +95,8 @@ fun Composer(
     Box(
         modifier
             .fillMaxWidth()
-            .then(if (running) Modifier.shadow(3.dp, shape, ambientColor = c.text, spotColor = c.text) else Modifier)
             .clip(shape)
-            .background(c.surface)
+            .background(c.panelFill)
             .border(1.dp, border, shape)
             .padding(5.dp),
     ) {

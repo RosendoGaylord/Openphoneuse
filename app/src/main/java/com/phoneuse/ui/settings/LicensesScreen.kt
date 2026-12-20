@@ -61,13 +61,13 @@ internal fun LicensesPage(onBack: () -> Unit, modifier: Modifier) {
     }
     var opened by remember { mutableStateOf<String?>(null) }
 
-    Column(modifier.fillMaxSize().background(c.bg)) {
+    Column(modifier.fillMaxSize().background(c.pageWash)) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Open-source licenses", "오픈소스 라이선스"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+            Text(tr("Open-source licenses", "오픈소스 라이선스"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             Spacer(Modifier.width(44.dp))
         }
         val list = notices
@@ -147,8 +147,8 @@ private fun LibraryRow(lib: LicensedLibrary, first: Boolean, texts: List<License
 // Same look as the Settings groups, which are private to that file.
 @Composable
 private fun LicenseGroup(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape), content = content)
+    val shape = RoundedCornerShape(21.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(pu.panelFill).border(1.dp, pu.line, shape), content = content)
 }
 
 @Composable

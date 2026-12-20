@@ -189,7 +189,7 @@ internal fun TodayWidgetBoard(
     val haptics = LocalHapticFeedback.current
     val blue = todaySelectionColor
     val colors = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     var drag by remember { mutableStateOf<TileDrag?>(null) }
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val currentLayout by rememberUpdatedState(layout)
@@ -363,7 +363,7 @@ private fun WidgetSurface(
     val noData = tr("No data today", "오늘 표시할 정보 없음")
     val describe = tr("$name, row ${slot.row + 1}, column ${slot.col + 1}, ${face.width} × ${face.height}",
         "$name, ${slot.row + 1}행 ${slot.col + 1}열, ${face.width} × ${face.height}")
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     val colors = pu
     val selection = todaySelectionColor
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
@@ -417,7 +417,7 @@ private fun WidgetSurface(
     Box(modifier.then(accessible).then(border)) {
         Box(Modifier.fillMaxSize().then(if (editing) Modifier.clearAndSetSemantics {} else Modifier)) {
             if (tile != null) TodayTileFace(tile, if (editing) null else actions, face.width, face.height, Modifier.fillMaxSize())
-            else Column(Modifier.fillMaxSize().clip(shape).background(colors.surface)
+            else Column(Modifier.fillMaxSize().clip(shape).background(colors.panelFill)
                 .border(1.dp, colors.line, shape).padding(14.dp)) {
                 Text(name, fontSize = 14.sp, color = colors.text)
                 Text(noData, fontSize = 12.sp, color = colors.textSub)

@@ -234,18 +234,18 @@ fun HomeContent(
 @Composable
 private fun QuickTile(qa: QuickAction, modifier: Modifier, label: String = qa.label, onClick: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier
             .heightIn(min = 78.dp)
             .clip(shape)
-            .background(c.surface)
+            .background(c.panelFill)
             .border(1.dp, c.line, shape)
             .clickable(role = Role.Button, onClickLabel = tr("Put an example in the input", "입력창에 예시 넣기"), onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Icon(qa.icon(), null, tint = if (qa.accent) c.accent else c.text, modifier = Modifier.size(22.dp))
+        Icon(qa.icon(), null, tint = if (qa.accent) c.accentText else c.text2, modifier = Modifier.size(22.dp))
         Text(label, Modifier.padding(top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
     }
 }

@@ -3,7 +3,6 @@ package com.phoneuse.ui.chat
 import android.Manifest
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 
 
@@ -61,14 +60,16 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, exp
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { begin() }
     val talking by com.phoneuse.app.ReadAloud.speaking.collectAsState()
     val state = if (talking && phase == "Working") "Speaking" else phase
-    val dark = c.surface.luminance() < .45f
+    val dark = c.dark
     val accent = voiceTint(state)
     val ink = if (dark) accent else Color(0xFF303E86)
     val shape = RoundedCornerShape(22.dp)
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
         .clip(shape).background(c.surface)
-        .background(Brush.horizontalGradient(listOf(accent.copy(alpha = if (active) .16f else .07f),
-            Color(0xFF9275FF).copy(alpha = .045f))))
+        .background(remember(accent, active) {
+            Brush.horizontalGradient(listOf(accent.copy(alpha = if (active) .16f else .07f),
+                Color(0xFF9275FF).copy(alpha = .045f)))
+        })
         .border(1.dp, accent.copy(alpha = if (active) .36f else .16f), shape)
         .clickable(enabled = active || available, role = Role.Button, onClickLabel = if (active) "Expand voice" else "Start voice") {
             if (active) expand()
@@ -93,11 +94,11 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, exp
             context.stopService(Intent(context, LiveVoiceService::class.java))
         } else stop, contentAlignment = Alignment.Center) {
             Box(Modifier.heightIn(min = 48.dp).padding(vertical = 4.dp)
-                .background(if (active) c.danger.copy(alpha = .12f) else if (available) Color(0xFF5148C8)
+                .background(if (active) c.danger.copy(alpha = .12f) else if (available) c.primary
                     else c.text.copy(alpha = .09f), RoundedCornerShape(24.dp))
                 .padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                 Text(if (active) "End voice" else if (available) "Start" else "Busy",
-                    color = if (active) c.danger else if (available) Color.White else c.text,
+                    color = if (active) c.danger else if (available) c.onPrimary else c.text,
                     fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
         }

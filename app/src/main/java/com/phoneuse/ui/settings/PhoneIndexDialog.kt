@@ -71,9 +71,9 @@ internal fun PhoneIndexDialog(resumeTick: Int, close: () -> Unit) {
                                 nickname = alias
                                 invalid = false
                                 selected = entry
-                            }.padding(vertical = 10.dp)) {
-                                Text(entry.label, color = c.text, fontSize = 16.sp)
-                                Text(entry.pkg, color = c.text.copy(alpha = .65f), fontSize = 12.sp)
+                            }.padding(vertical = 13.dp)) {
+                                Text(entry.label, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = c.text, fontSize = 16.sp)
+                                Text(entry.pkg, color = c.textSub, fontSize = 12.sp)
                                 if (alias.isNotBlank()) Text("Open $alias", color = c.accentText, fontSize = 14.sp)
                             }
                         }
