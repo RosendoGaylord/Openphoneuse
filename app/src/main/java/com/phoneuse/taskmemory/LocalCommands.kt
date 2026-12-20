@@ -1,6 +1,13 @@
 package com.phoneuse.taskmemory
 
 import android.content.Context
+import android.accessibilityservice.AccessibilityService
+import com.phoneuse.service.PhoneUseAccessibilityService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Handler
@@ -14,9 +21,18 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal class LocalCommands(private val context: Context) {
+internal class LocalCommands(private val context: Context, private val scope: CoroutineScope) {
     private val memory by lazy { LocalTaskMemory(context) }
     private val controls = AndroidControlsSource(context)
+
+    private var torchCheck: Job? = null
+    private var backCheck: Job? = null
+
+    private fun window(service: AccessibilityService): Pair<String, Int>? {
+        val root = service.rootInActiveWindow ?: return null
+        val pkg = root.packageName?.toString() ?: return null
+        return pkg to root.windowId
+    }
 
     suspend fun execute(task: OfflineTaskResolver.Match, remember: Boolean, language: String?): String {
         fun say(en: String, hi: String, bn: String) = when (language?.substringBefore('-')) {
@@ -27,6 +43,7 @@ internal class LocalCommands(private val context: Context) {
         val failure = say("I couldn't verify the change.", "बदलाव की पुष्टि नहीं हुई।", "পরিবর্তন নিশ্চিত করতে পারিনি।")
         val intent = task.intent
         val expected = when (intent) {
+            "back" -> "native_back"
             "flashlight_on", "flashlight_off", "flashlight_status" -> "native_flashlight"
             "volume_set" -> "native_audio"
             "brightness_read", "brightness_set" -> "native_brightness"
@@ -39,14 +56,49 @@ internal class LocalCommands(private val context: Context) {
         val executor = saved?.executor ?: expected
         val answer = try {
             when (executor) {
+                "native_back" -> {
+                    val service = PhoneUseAccessibilityService.instance
+                        ?: return say("Enable Accessibility first.", "पहले एक्सेसिबिलिटी चालू करें।", "আগে Accessibility চালু করো।")
+                    backCheck?.cancel()
+                    val before = if (remember) window(service) else null
+                    if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) return failure
+                    if (before != null) backCheck = scope.launch(Dispatchers.IO) {
+                        try {
+                            repeat(12) {
+                                delay(90)
+                                val after = window(service)
+                                if (after != null && after != before) {
+                                    delay(100)
+                                    if (window(service) == after) {
+                                        memory.recordVerifiedSuccess(intent, executor)
+                                        return@launch
+                                    }
+                                }
+                            }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { /* The accessibility service disconnected. */ }
+                    }
+                    return say("Back requested.", "वापस जा रहा हूँ।", "পিছনে যাচ্ছি।")
+                }
                 "native_flashlight" -> {
                     val wanted = when (intent) {
                         "flashlight_on" -> true
                         "flashlight_off" -> false
                         else -> null
                     }
-                    if (wanted != null && controls.torch(wanted) != TorchResult.DONE) return failure
-                    val on = torchState(wanted) ?: return say("Couldn't check the flashlight.", "टॉर्च की स्थिति नहीं मिली।", "ফ্ল্যাশলাইটের অবস্থা জানতে পারিনি।")
+                    if (wanted != null) {
+                        torchCheck?.cancel()
+                        if (controls.torch(wanted) != TorchResult.DONE) return failure
+                        if (remember) torchCheck = scope.launch(Dispatchers.IO) {
+                            try {
+                                if (torchState(wanted) == wanted) memory.recordVerifiedSuccess(intent, executor)
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { /* Never record an unverified action. */ }
+                        }
+                        return if (wanted) say("Turning on.", "चालू कर रहा हूँ।", "জ্বালাচ্ছি।")
+                        else say("Turning off.", "बंद कर रहा हूँ।", "বন্ধ করছি।")
+                    }
+                    val on = torchState(null) ?: return say("Couldn't check the flashlight.", "टॉर्च की स्थिति नहीं मिली।", "ফ্ল্যাশলাইটের অবস্থা জানতে পারিনি।")
                     if (on) say("Flashlight is on.", "टॉर्च चालू है।", "ফ্ল্যাশলাইট জ্বলছে।")
                     else say("Flashlight is off.", "टॉर्च बंद है।", "ফ্ল্যাশলাইট বন্ধ আছে।")
                 }

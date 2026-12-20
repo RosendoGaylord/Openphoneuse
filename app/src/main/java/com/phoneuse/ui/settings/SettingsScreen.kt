@@ -178,6 +178,17 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var permissions by remember { mutableStateOf(Permissions.check(context)) }
     LaunchedEffect(resumeTick) { permissions = Permissions.check(context) }
+    val taskMemory = remember(context) { com.phoneuse.taskmemory.LocalTaskMemory(context) }
+    var taskRows by remember(taskMemory) { mutableStateOf(taskMemory.rows()) }
+    var showTasks by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(taskMemory) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            taskRows = taskMemory.rows()
+        }
+        taskMemory.observe(listener)
+        taskRows = taskMemory.rows()
+        onDispose { taskMemory.stopObserving(listener) }
+    }
     var themeDialog by remember { mutableStateOf(false) }
     var deleteAllDialog by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
@@ -267,6 +278,11 @@ fun SettingsScreen(
                     if (memory.enabled) tr("${memory.count} things remembered", "기억하고 있는 것 ${memory.count}개") else tr("Off · ${memory.count} things remembered", "꺼짐 · 기억하고 있는 것 ${memory.count}개"),
                     onClick = onOpenMemory,
                     first = true,
+                )
+                SubRow(
+                    tr("Local task memory", "기기 작업 기억"),
+                    tr("${taskRows.size} saved commands", "저장된 명령 ${taskRows.size}개"),
+                    onClick = { showTasks = true },
                 )
                 SwitchRow(tr("Use memory", "기억 사용"), tr("Uses what it remembered when answering", "답할 때 기억해 둔 것을 참고해요"), memory.enabled) { v -> scope.launch { settings.setMemoryEnabled(v) } }
                 SwitchRow(
@@ -397,6 +413,24 @@ fun SettingsScreen(
         }
     }
 
+    if (showTasks) {
+        AlertDialog(
+            onDismissRequest = { showTasks = false },
+            containerColor = c.surface,
+            title = { Text(tr("Local task memory", "기기 작업 기억"), color = c.text) },
+            text = {
+                Text(
+                    if (taskRows.isEmpty()) tr("No verified commands saved yet.", "아직 저장된 명령이 없어요.")
+                    else taskRows.joinToString("\n\n"),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    color = c.text,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showTasks = false }) { Text(tr("Close", "닫기"), color = c.text) }
+            },
+        )
+    }
     if (themeDialog) {
         AlertDialog(
             onDismissRequest = { themeDialog = false },

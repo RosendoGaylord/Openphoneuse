@@ -368,6 +368,8 @@ class AgentRunner(
         }
     }
 
+    private val localCommands by lazy { com.phoneuse.taskmemory.LocalCommands(context, scope) }
+
     private suspend fun runBody(
         st: RunState,
         conversationId: Long?,
@@ -414,7 +416,7 @@ class AgentRunner(
                         st.conversation = storeUserMessage(firstId, text, attachments, false)
                         val save = enabled && settings.autoRemember.first()
                         val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
-                        st.reply = withContext(Dispatchers.IO) { launchMemory.launch(target, key, save, language) }
+                        st.reply = withContext(Dispatchers.IO) { launchMemory.launch(target, key, save, language, scope) }
                         st.stayInApp = true
                         finishing = true
                         st.outcome = RunOutcome.FINISHED
@@ -424,10 +426,10 @@ class AgentRunner(
                 val task = com.phoneuse.taskmemory.OfflineTaskResolver.resolve(text)
                 if (task != null) {
                     st.conversation = storeUserMessage(firstId, text, attachments, false)
-                    val remember = settings.memoryEnabled.first()
+                    val remember = settings.memoryEnabled.first() && settings.autoRemember.first()
                     val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
                     st.reply = withContext(Dispatchers.IO) {
-                        com.phoneuse.taskmemory.LocalCommands(context).execute(task, remember, language)
+                        localCommands.execute(task, remember, language)
                     }
                     finishing = true
                     st.outcome = RunOutcome.FINISHED

@@ -4,6 +4,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class OfflineTaskResolverTest {
+    @Test fun backOnlyWhenDirect() {
+        for (phrase in listOf("back", "Go back!", "please press back", "পিছনে যাও", "वापस जाओ")) {
+            assertEquals("back", OfflineTaskResolver.resolve(phrase)?.intent)
+        }
+        for (phrase in listOf("don't go back", "back up files", "go back and delete", "I'm back")) {
+            assertEquals(null, OfflineTaskResolver.resolve(phrase))
+        }
+    }
+
     @Test fun directCommandsOnly() {
         assertEquals("flashlight_on", OfflineTaskResolver.resolve("I'm fine can you turn on the Flashlight")?.intent)
         assertEquals("flashlight_off", OfflineTaskResolver.resolve("can you turn off the flashlight")?.intent)

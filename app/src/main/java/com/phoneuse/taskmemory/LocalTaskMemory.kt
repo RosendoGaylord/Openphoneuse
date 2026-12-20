@@ -47,11 +47,23 @@ class LocalTaskMemory(context: Context) {
         prefs.edit().putString("entries", arr.toString()).apply()
     }
 
+    fun rows(): List<String> {
+        val commands = entries().map { it.intent.replace('_', ' ') + "  ×" + it.successes }
+        val apps = prefs.all.keys.filter { it.startsWith("open:") }.map { "open " + it.removePrefix("open:") }
+        return (commands + apps).sorted()
+    }
+
+    fun observe(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun stopObserving(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
     fun clear() { prefs.edit().clear().apply() }
 
     companion object {
-        val ALLOWED_INTENTS = setOf("flashlight_on", "flashlight_off", "flashlight_status", "volume_set", "brightness_set", "brightness_read")
-        val ALLOWED_EXECUTORS = setOf("native_flashlight", "native_audio", "native_brightness")
+        val ALLOWED_INTENTS = setOf("back", "flashlight_on", "flashlight_off", "flashlight_status", "volume_set", "brightness_set", "brightness_read")
+        val ALLOWED_EXECUTORS = setOf("native_back", "native_flashlight", "native_audio", "native_brightness")
     }
 }
 
@@ -80,6 +92,7 @@ object OfflineTaskResolver {
             .trimEnd('.', '!', '?', '।').trim().replace(whitespace, " ")
             .replaceFirst(prefix, "").removeSuffix(" please")
         return when {
+            text in setOf("back", "go back", "press back", "go back one step", "পিছনে যাও", "পেছনে যাও", "ব্যাক", "वापस जाओ", "पीछे जाओ", "बैक") -> Match("back")
             status.matches(text) -> Match("flashlight_status")
             turnOn.matches(text) || localOn.matches(text) -> Match("flashlight_on")
             turnOff.matches(text) || localOff.matches(text) -> Match("flashlight_off")

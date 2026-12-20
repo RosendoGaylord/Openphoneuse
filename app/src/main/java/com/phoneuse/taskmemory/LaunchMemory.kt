@@ -5,6 +5,9 @@ import android.content.Intent
 import android.provider.Settings
 import com.phoneuse.service.PhoneUseAccessibilityService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 internal object OpenCommand {
@@ -69,25 +72,28 @@ internal class LaunchMemory(private val context: Context) {
         prefs.edit().putString("open:$key", pkg).putString("label:$key", label).apply()
     }
 
-    suspend fun launch(target: Target, key: String, save: Boolean, language: String?): String {
+    suspend fun launch(target: Target, key: String, save: Boolean, language: String?, scope: CoroutineScope): String {
         val service = PhoneUseAccessibilityService.instance
         val app = target.label
         return try {
             (service ?: context).startActivity(target.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            if (service != null) {
-                repeat(20) {
-                    delay(100)
-                    if (service.rootInActiveWindow?.packageName?.toString() == target.pkg) {
-                        if (save) learn(key, target.pkg)
-                        return when (language?.substringBefore('-')) {
-                            "bn" -> "$app খুলেছি।"
-                            "hi" -> "$app खुल गया है।"
-                            else -> "$app is open."
+            if (service != null && save) scope.launch(Dispatchers.IO) verify@{
+                try {
+                    repeat(20) {
+                        delay(100)
+                        if (service.rootInActiveWindow?.packageName?.toString() == target.pkg) {
+                            learn(key, target.pkg)
+                            return@verify
                         }
                     }
-                }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* No confirmation, no entry. */ }
             }
-            "I requested $app but couldn't verify it opened."
+            when (language?.substringBefore('-')) {
+                "bn" -> "$app খুলছি।"
+                "hi" -> "$app खोल रहा हूँ।"
+                else -> "Opening $app."
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
