@@ -186,6 +186,7 @@ internal class DictationFlow(
     fun segment(id: Int, words: String) {
         if (!hears(id) || words.isBlank()) return
         val now = host.now()
+        if (cancelPending(words)) return
         window.phrase(words, now)
         // After speech began again these are the words before it, and the speech in flight goes on.
         if (resumed) {
@@ -260,6 +261,7 @@ internal class DictationFlow(
             fail(7) // No final transcript. Return the draft to the caller instead.
             return
         }
+        if (words != null && cancelPending(words)) return
         window.complete(words, now)
         val remaining = remaining(now)
         // Opening the mic again for the last moment of the wait would only start it and stop it.
@@ -296,6 +298,15 @@ internal class DictationFlow(
         if (segmented && ended && host.now() < limitAt && !(adaptive && window.hasUnconfirmedWords)) speaking = false
         host.endOfSpeech()
         stop()
+    }
+
+    // A separately confirmed cancellation during a pause supersedes the unfinished turn.
+    // Never scan a dictated sentence or a partial transcript for a stop substring.
+    private fun cancelPending(words: String): Boolean {
+        if (!adaptive || !window.hasConfirmedWords || !VoicePolicy.stop(words)) return false
+        close()
+        host.results("cancel task")
+        return true
     }
 
     private fun deliver() {

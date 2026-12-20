@@ -1028,4 +1028,37 @@ class DictationFlowTest {
         host.advanceTo(7000)
         assertEquals("results:open Chrome and scroll down", host.ui.last())
     }
+
+    @Test fun cancellationAsNextFinalDropsPendingCommandOnce() {
+        val command = DictationFlow(6000, host, adaptive = true)
+        command.listen()
+        host.advanceTo(500)
+        command.results(1, "Open Chrome")
+        host.advanceTo(1000)
+        command.partial(2, "cancel")
+        assertFalse(host.ui.any { it.startsWith("results:") })
+        command.results(2, "কাজ বাতিল করো")
+        command.results(2, "open settings")
+        host.advanceTo(8000)
+        assertEquals(listOf("results:cancel task"), host.ui.filter { it.startsWith("results:") })
+    }
+
+    @Test fun segmentedCancellationClosesMicAndIgnoresLateFinal() {
+        val command = DictationFlow(6000, host, adaptive = true, segmented = true)
+        command.listen()
+        command.segment(1, "open Chrome")
+        command.segment(1, "काम रद्द करो")
+        command.results(1, "open Chrome")
+        assertEquals("cancel", host.service.last())
+        assertEquals("results:cancel task", host.ui.last())
+        assertFalse(host.timerSet)
+    }
+
+    @Test fun quotedStopWordsStayInDictatedText() {
+        val command = DictationFlow(6000, host, adaptive = true)
+        command.listen()
+        command.results(1, "type there cancel task")
+        host.advanceTo(6100)
+        assertEquals("results:type there cancel task", host.ui.last())
+    }
 }

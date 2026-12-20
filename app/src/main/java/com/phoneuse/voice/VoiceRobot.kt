@@ -103,15 +103,21 @@ internal class VoiceRobot(mint: Boolean = false) {
         drawRoundRect(21f,12f,67f,45f,13f,13f,p)
         p.shader=null
         box(25f,16f,38f,25f,10f,ink)
-        val blink = quiet || (t>0f && t%3.8f<.13f)
+        // Close and reopen smoothly even at the reduced frame rate.
+        val openness = when {
+            quiet -> 0f
+            t == 0f -> 1f
+            else -> (abs(t % 3.8f - .2f) / .13f).coerceIn(0f, 1f)
+        }
         val gaze = if(find) 3f*sin(t*6f) else if(scroll || tap) 2f else 0f
         for (i in 0..1) {
             val x = 35.5f + 17f*i + gaze
             val y = if(typing) 29f else 26.5f
-            if (blink || (pressed && i==1)) line(x-2.6f,y,x+2.6f,y,2.4f,light)
+            if (openness < .25f || (pressed && i==1)) line(x-2.6f,y,x+2.6f,y,2.4f,light)
             else {
-                box(x-3f,y-4.4f-listen,6f,8.8f+2f*listen,3f,light)
-                dot(x-1f,y-2f,1.2f,snow)
+                val half = (4.4f + listen) * openness
+                box(x-3f,y-half,6f,2f*half,3f,light)
+                dot(x-1f,y-2f*openness,1.2f*openness,snow)
             }
             dot(30f+28f*i,33f,1.7f,0xffff97bc.toInt())
         }
@@ -143,7 +149,9 @@ internal class VoiceRobot(mint: Boolean = false) {
                     hand(1f,x+9f,45f)
                 }
                 scroll -> {
-                    val dy = ((t*1.55f)%1f-.5f)*26f * (if(action==RobotAction.DOWN) -1f else 1f)
+                    val sweep = (t * 1.55f) % 1f
+                    val progress = if (sweep < .75f) sweep / .75f else (1f - sweep) * 4f
+                    val dy = cos(progress * PI.toFloat()) * (if (action == RobotAction.DOWN) 13f else -13f)
                     line(78f,18f,78f,51f,4f,ink)
                     line(78f,30f+dy,78f,37f+dy,3f,aqua)
                     hand(1f,68f,40f+dy,true)

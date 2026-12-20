@@ -310,6 +310,10 @@ private fun AssistSheet(
     val voice = rememberSheetRecognizer(
         lifecycle,
         onText = { heard ->
+            if (com.phoneuse.voice.VoicePolicy.action(heard) == "cancel" || com.phoneuse.voice.VoicePolicy.stop(heard)) {
+                notice = "Cancelled."
+                return@rememberSheetRecognizer
+            }
             val result = onSend(heard, target, false)
             if (result is SubmitResult.Blocked) {
                 text = heard

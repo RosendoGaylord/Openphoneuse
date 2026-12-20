@@ -44,17 +44,28 @@ class LocalTaskMemory(context: Context) {
         entries().filterNot { it.intent == intent }.forEach {
             arr.put(JSONObject().put("intent", it.intent).put("executor", it.executor).put("successes", it.successes))
         }
-        prefs.edit().putString("entries", arr.toString()).apply()
+        prefs.edit().remove("unverified:$intent").putString("entries", arr.toString()).apply()
     }
 
     data class Row(val id: String, val title: String, val count: Int, val alias: String? = null, val failures: Int = 0)
 
+    /** Only count unsuccessful attempts against an already learned template. */
+    fun recordUnverified(intent: String, key: String?) {
+        val id = when {
+            intent == "open" && key != null && prefs.contains("open:$key") -> "open:$key"
+            intent in ALLOWED_INTENTS && entries().any { it.intent == intent } -> intent
+            else -> return
+        }
+        val counter = "unverified:$id"
+        prefs.edit().putInt(counter, prefs.getInt(counter, 0) + 1).apply()
+    }
+
     fun rows(): List<Row> {
         val all = prefs.all
-        val commands = entries().map { Row(it.intent, it.intent.replace('_', ' '), it.successes) }
+        val commands = entries().map { Row(it.intent, it.intent.replace('_', ' '), it.successes, failures = all["unverified:${it.intent}"] as? Int ?: 0) }
         val apps = all.keys.filter { it.startsWith("open:") }.map {
             val key = it.removePrefix("open:")
-            Row(it, "open $key", all["count:$key"] as? Int ?: 1)
+            Row(it, "open $key", all["count:$key"] as? Int ?: 1, failures = all["unverified:$it"] as? Int ?: 0)
         }
         val plans = all.keys.filter { it.startsWith("plan:") }.map {
             val name = it.removePrefix("plan:")
@@ -69,6 +80,7 @@ class LocalTaskMemory(context: Context) {
         if (!row.id.startsWith("plan:") || !prefs.contains(row.id)) return false
         if (name.isNotEmpty() && (!Regex("[\\p{L}\\p{M}\\p{N} ]{2,36}").matches(name) ||
                 (name != row.alias && prefs.contains("alias:$name")))) return false
+        if (row.alias != null && prefs.getString("alias:${row.alias}", null) != row.title) return false
         val edit = prefs.edit()
         row.alias?.let { edit.remove("alias:$it") }
         if (name.isNotEmpty()) edit.putString("alias:$name", row.title)
@@ -76,17 +88,30 @@ class LocalTaskMemory(context: Context) {
         return true
     }
 
+    /** Reassign only the shortcut. Both plans retain their own verification history. */
+    @Synchronized fun useLastPlanInstead(row: Row): Boolean {
+        val alias = row.alias ?: return false
+        val target = prefs.getString("lastPlan", null) ?: return false
+        if (prefs.getString("alias:$alias", null) != row.title || !prefs.contains(row.id) ||
+            target == row.title || prefs.getInt("plan:$target", 0) <= 0 ||
+            prefs.all.any { (key, value) -> key.startsWith("alias:") && value == target }) return false
+        prefs.edit().putString("alias:$alias", target).apply()
+        return true
+    }
+
     @Synchronized fun remove(row: Row) {
         when {
             row.id.startsWith("plan:") -> {
-                val edit = prefs.edit().remove(row.id).remove("failed:${row.title}")
+                val edit = prefs.edit().remove(row.id).remove("failed:${row.title}").remove("targets:${row.title}")
                 if (prefs.getString("lastPlan", null) == row.title) edit.remove("lastPlan")
-                row.alias?.let { edit.remove("alias:$it") }
+                prefs.all.forEach { (key, value) ->
+                    if (key.startsWith("alias:") && value == row.title) edit.remove(key)
+                }
                 edit.apply()
             }
             row.id.startsWith("open:") -> {
                 val key = row.id.removePrefix("open:")
-                prefs.edit().remove(row.id).remove("label:$key").remove("count:$key").apply()
+                prefs.edit().remove(row.id).remove("label:$key").remove("count:$key").remove("unverified:open:$key").apply()
             }
             else -> forget(row.id)
         }

@@ -373,7 +373,7 @@ class AgentRunner(
     private data class MissingLaunch(val chat: Long, val time: Long)
     @Volatile private var missingLaunch: MissingLaunch? = null
 
-    private val localPlans by lazy { com.phoneuse.taskmemory.LocalPlans(context, scope) }
+    private val localPlans by lazy { com.phoneuse.taskmemory.LocalPlans(context) }
 
     private suspend fun runBody(
         st: RunState,
@@ -421,14 +421,27 @@ class AgentRunner(
                 launchKey = com.phoneuse.taskmemory.OpenCommand.parse(command)
                 val enabled = settings.memoryEnabled.first()
                 val plan = withContext(Dispatchers.IO) { localPlans.prepare(firstId, command, enabled) }
+                if (plan == null && enabled && localPlans.isSavedRequest(command)) {
+                    st.reply = "A saved step or app changed. Check the routine in Local task memory."
+                    finishing = true
+                    return
+                }
+                if (plan == null && (st.voiceTurn != null || source == Source.ASSIST) &&
+                    com.phoneuse.taskmemory.OpenCommand.requiresTarget(command)) {
+                    missingLaunch = MissingLaunch(firstId, SystemClock.elapsedRealtime())
+                    st.reply = "I couldn't identify a unique app. Say open and its full name, or spell it."
+                    finishing = true
+                    return
+                }
                 if (plan != null) {
                     st.conversation = storeUserMessage(firstId, text, attachments, false)
                     val save = enabled && settings.autoRemember.first()
                     val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
-                    st.reply = withContext(Dispatchers.IO) { localPlans.run(firstId, plan, save, language) }
+                    val result = withContext(Dispatchers.IO) { localPlans.run(firstId, plan, save, language) }
+                    st.reply = result.message
                     st.stayInApp = plan.any { it.app != null }
                     finishing = true
-                    st.outcome = RunOutcome.FINISHED
+                    st.outcome = if (result.verified) RunOutcome.FINISHED else RunOutcome.FAILED
                     return
                 }
             }

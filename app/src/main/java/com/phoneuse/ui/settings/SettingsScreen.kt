@@ -467,7 +467,11 @@ fun SettingsScreen(
                             val plan = row.id.startsWith("plan:")
                             Text(row.alias?.let { "Run $it" } ?: row.title, color = c.text, fontSize = 16.sp)
                             if (row.alias != null) Text(row.title, color = c.text, fontSize = 13.sp)
-                            Text("Verified ×${row.count}" + if (plan) " · Stopped ×${row.failures}" else "", color = c.text, fontSize = 13.sp)
+                            Text("Verified ×${row.count}" + when {
+                                plan -> " · Stopped ×${row.failures}"
+                                row.failures > 0 -> " · Unverified ×${row.failures}"
+                                else -> ""
+                            }, color = c.text, fontSize = 13.sp)
                             Row {
                                 if (plan) TextButton(onClick = {
                                     editing = row; deleting = false; alias = row.alias.orEmpty(); invalid = false

@@ -28,4 +28,13 @@ class LocalPlansTest {
         assertEquals(2, PlanWords.parts("टॉर्च चालू करो और फिर टॉर्च बंद करो")?.size)
         assertEquals(2, PlanWords.parts("টর্চ চালু করো তারপর বন্ধ করো")?.size)
     }
+
+    @Test fun boundRoutinesKeepTheVerifiedPackagesAndOrder() {
+        assertEquals(true, PlanWords.sameTargets("a|b", listOf("a", "b")))
+        assertEquals(false, PlanWords.sameTargets("a|b", listOf("b", "a")))
+        assertEquals(false, PlanWords.sameTargets("a", listOf("different")))
+        assertEquals(false, PlanWords.sameTargets("a|a", listOf("a")))
+        assertEquals(true, PlanWords.sameTargets("", emptyList()))
+        assertEquals(false, PlanWords.sameTargets(null, listOf("unverified")))
+    }
 }

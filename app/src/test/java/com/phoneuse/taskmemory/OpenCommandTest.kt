@@ -28,4 +28,13 @@ class OpenCommandTest {
         assertEquals(null, OpenCommand.parse("open https://example.com"))
         assertEquals(null, OpenCommand.parse("open settings then delete files"))
     }
+
+    @Test fun unresolvedVoiceLaunchNeedsClarification() {
+        for (request in listOf("Open Senator", "please launch Chrome", "Chrome খোলো", "Chrome खोलो", "start Maps app")) {
+            assertEquals(true, OpenCommand.requiresTarget(request))
+        }
+        for (task in listOf("start a timer", "open https://example.com", "open Chrome then search", "do not open Maps")) {
+            assertEquals(false, OpenCommand.requiresTarget(task))
+        }
+    }
 }

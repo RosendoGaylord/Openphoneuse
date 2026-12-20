@@ -84,6 +84,7 @@ class LiveVoiceService : Service() {
     private var active = false
     private var tag = ""
     private var commandPause = 3
+    private var transientErrors = 0
     private var misses = 0
     private var paused = false
     private var sleeping = false
@@ -158,6 +159,8 @@ class LiveVoiceService : Service() {
         }
         paused = false
         sleeping = false
+        misses = 0
+        transientErrors = 0
         active = true
         chat.value = intent.getLongExtra("chat", -1L).takeIf { it > 0 }
         phase.value = "Starting"
@@ -178,9 +181,15 @@ class LiveVoiceService : Service() {
             launch { input.state.collect { micLevel.value = if (it.listening) it.level else 0f } }
             launch {
                 input.state.map { it.error }.distinctUntilChanged().collect { error ->
-                    if (error != null && active && monitor && error == VoiceError.NO_MATCH) restartMonitor()
+                    if (error != null && active && monitor && error in setOf(VoiceError.NO_MATCH, VoiceError.BUSY)) restartMonitor()
                     else if (error != null && active && !monitor) {
-                        if (sleeping && error == VoiceError.NO_MATCH) {
+                        if ((error == VoiceError.NETWORK || error == VoiceError.BUSY) && transientErrors < 2) {
+                            // Reopen an empty session. Never resubmit a transcript after provider failure.
+                            transientErrors++
+                            status("Reconnecting")
+                            delay(500L * transientErrors)
+                            if (active && turn == null && !monitor && !ReadAloud.speaking.value) listen()
+                        } else if (sleeping && error == VoiceError.NO_MATCH) {
                             delay(550)
                             listen()
                         } else if (error == VoiceError.NO_MATCH && ++misses < (if (paused) 12 else 3)) {
@@ -230,6 +239,7 @@ class LiveVoiceService : Service() {
     private fun listen() {
         if (!active) return
         if (AppGraph.runner.running.value || ReadAloud.speaking.value) return end()
+        clearMonitor()
         if (sleeping) {
             status("Standby · $wake")
             mic?.listenLocally(tag)
@@ -237,12 +247,13 @@ class LiveVoiceService : Service() {
         }
         status(if (paused) "Paused" else "Listening")
         val slow = options.getBoolean("slow",false)
-        if (paused) mic?.start(tag, if (slow) 22 else 10, VoiceRecognizer.SERVICE_PAUSE)
+        if (paused) mic?.startCommand(tag, if (slow) 22 else 10, VoiceRecognizer.SERVICE_PAUSE)
         else mic?.startCommand(tag, if (slow) 22 else 10, if (slow) maxOf(6, commandPause) else commandPause)
     }
 
     private fun heard(words: String) {
         if (!active) return
+        transientErrors = 0
         if (monitor) {
             when {
                 isEndVoice(words) -> end()
@@ -261,7 +272,7 @@ class LiveVoiceService : Service() {
         val text = words.trim()
         val control = text.lowercase().trimEnd('.', '!', '?', '।')
         if (sleeping) {
-            if (control == "end voice") return end()
+            if (isEndVoice(text) || control in setOf("ভয়েস বন্ধ করো", "आवाज़ बंद करो")) return end()
             if (Spoken.wake(text,wake)) {
                 sleeping = false
                 misses = 0
@@ -269,13 +280,22 @@ class LiveVoiceService : Service() {
             } else scope.launch { delay(200); listen() }
             return
         }
-        if (control in setOf("stand by","standby","go to sleep")) {
+        if (control in setOf("stand by","standby","go to sleep","ঘুমিয়ে পড়ো","सो जाओ")) {
             if (!localAvailable()) return reply("On-device speech unavailable.")
             desk.reset()
             paused = false
             sleeping = true
             scope.launch { delay(200); listen() }
             return
+        }
+        if (VoicePolicy.action(text) == "cancel") {
+            desk.reset()
+            if (paused) return listen()
+            return reply(when (tag.substringBefore('-')) {
+                "bn" -> "বাতিল করেছি।"
+                "hi" -> "रद्द कर दिया।"
+                else -> "Cancelled."
+            })
         }
         if (isEndVoice(text) || control in setOf("থামো","কাজ বন্ধ করো","stop", "stop voice", "ভয়েস বন্ধ করো", "आवाज़ बंद करो")) return end()
         if (control in setOf("wait", "pause", "pause voice", "একটু দাঁড়াও", "रुको")) paused = true
@@ -297,7 +317,7 @@ class LiveVoiceService : Service() {
             return reply(if (opened) "Opening Luimas." else "Couldn't open Luimas.")
         }
         scope.launch {
-            val answer = try { desk.handle(text) } catch(e:CancellationException) { throw e }
+            val answer = try { desk.handle(text, tag) } catch(e:CancellationException) { throw e }
             catch (_:RuntimeException) { desk.reset(); "Couldn't access that control." }
             if (active) {
                 if (answer != null) reply(answer)

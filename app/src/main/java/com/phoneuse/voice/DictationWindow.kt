@@ -155,12 +155,16 @@ private fun writtenWithoutSpaces(codePoint: Int): Boolean = when (Character.Unic
 private val quickCommand = Regex(
     """(?:(?:turn |switch )?(?:the )?(?:flashlight|torch) (?:on|off)|(?:turn|switch) (?:on|off) (?:the )?(?:flashlight|torch)|stop|stop task|cancel task|কাজ বাতিল করো|काम रद्द करो|cancel|pause voice|end voice|থামো|রুকো|रुको|टॉर्च (?:चालू|बंद) करो|টর্চ (?:জ্বালাও|নেভাও))"""
 )
-private val trailingLink = Regex("""(?:^|\s)(?:type there|write there|type in it|ওখানে লেখো|সেখানে লিখো|वहाँ लिखो|वहां लिखो|and|then|and then|after that|তারপর|এবং|আর|তার পরে|और|फिर|उसके बाद)$""")
+private val trailingLink = Regex("""(?:^|\s)(?:type there|write there|type in it|ওখানে type করো|वहाँ type करो|ওখানে টাইপ করো|वहाँ टाइप करो|replace last word with|change the last word to|শেষ শব্দ বদলে লেখো|आखिरी शब्द बदलो|ওখানে লেখো|সেখানে লিখো|वहाँ लिखो|वहां लिखो|and|then|and then|after that|তারপর|এবং|আর|তার পরে|और|फिर|उसके बाद)$""")
 
 private fun normalizedCommand(text: String) = text.trim().trimEnd('.', ',', '!', '?', '।').trimEnd().lowercase()
-internal fun unfinishedCommand(text: String) = trailingLink.containsMatchIn(normalizedCommand(text))
+private val missingTarget = Regex("""(?:(?:please )?(?:open|launch|type|write|search for|set volume to|set brightness to|click number|tap number)|লেখো|লিখো|लिखो)""")
+internal fun unfinishedCommand(text: String): Boolean {
+    val normalized = normalizedCommand(text)
+    return trailingLink.containsMatchIn(normalized) || missingTarget.matches(normalized)
+}
 internal fun commandPauseMs(text: String, selected: Long): Long = when {
-    quickCommand.matches(normalizedCommand(text)) -> minOf(900L, selected)
+    VoicePolicy.stop(text) || quickCommand.matches(normalizedCommand(text)) -> minOf(900L, selected)
     unfinishedCommand(text) -> maxOf(6000L, selected)
     else -> selected
 }

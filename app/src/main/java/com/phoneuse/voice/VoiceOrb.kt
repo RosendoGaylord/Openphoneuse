@@ -29,7 +29,8 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
     private val wave = Path()
     private val prefs = context.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
     private val robot = if (island) VoiceRobot(prefs.getBoolean("mintRobot", false)) else null
-    private val saver = prefs.getBoolean("lightweight", false)
+    private val saver = prefs.getBoolean("lightweight", false) ||
+        context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
     private val battery = context.getSystemService(android.os.BatteryManager::class.java)
     private var nextBatteryCheck = 0L
     private var lowBattery = false
@@ -91,13 +92,20 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
         val response = if (target > level) 50f else 180f
         level += (target - level) * (1f - exp(-elapsed.toFloat() / response))
         if (robot != null) {
-            val now = SystemClock.uptimeMillis()
-            if (now >= nextBatteryCheck) {
-                nextBatteryCheck = now + 60000L
+            if (frame >= nextBatteryCheck) {
+                nextBatteryCheck = frame + 60000L
                 lowBattery = (battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100) in 1..15
             }
             robot.draw(canvas, width, height, t, level, still, speech, phase == "Working", isPressed, lowBattery)
-            if (animate && isShown && windowVisibility == View.VISIBLE) postInvalidateDelayed(if (saver || lowBattery) 100L else if (phase == "Listening" && level < .1f) 66L else 40L)
+            if (animate && isShown && windowVisibility == View.VISIBLE) {
+                val idle = phase == "Listening" && level < .1f && RobotMotion.current() == RobotAction.REST
+                postInvalidateDelayed(when {
+                    (saver || lowBattery) && idle -> 160L
+                    saver || lowBattery -> 100L
+                    idle -> 80L
+                    else -> 40L
+                })
+            }
             return
         }
         val radius = min(width, height) * (.343f + .014f * sin(t * 2.6f) + .056f * level)
@@ -155,7 +163,16 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
 }
 
 internal class MiniVoiceOrb {
-    private var position: Pair<Int, Int>? = null
+    private var position: Pair<Float, Float>? = null
+
+    private fun limits(wm: WindowManager, params: WindowManager.LayoutParams): Pair<Int, Int> {
+        val metrics = wm.currentWindowMetrics
+        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+        val width = metrics.bounds.width() - insets.left - insets.right
+        val height = metrics.bounds.height() - insets.top - insets.bottom
+        return ((width - params.width) / 2).coerceAtLeast(0) to (height - params.height).coerceAtLeast(0)
+    }
     private var view: VoiceOrb? = null
     private var windows: WindowManager? = null
 
@@ -178,10 +195,9 @@ internal class MiniVoiceOrb {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 y = (6 * density).roundToInt()
                 position?.let { (left, top) ->
-                    val bounds = wm.currentWindowMetrics.bounds
-                    val limit = ((bounds.width() - width) / 2).coerceAtLeast(0)
-                    x = left.coerceIn(-limit, limit)
-                    y = top.coerceIn(0, (bounds.height() - height).coerceAtLeast(0))
+                    val (horizontal, vertical) = limits(wm, this)
+                    x = (left * horizontal).roundToInt()
+                    y = (top * vertical).roundToInt()
                 }
                 setTitle("Luimas voice robot")
             }
@@ -223,17 +239,22 @@ internal class MiniVoiceOrb {
         var startX = 0
         var startY = 0
         var moved = false
+        var dragLimits = 0 to 0
         val slop = android.view.ViewConfiguration.get(service).scaledTouchSlop
         orb.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     x = event.rawX
                     y = event.rawY
+                    dragLimits = limits(wm, params)
                     startX = params.x
                     startY = params.y
                     moved = false
                 }
-                MotionEvent.ACTION_UP -> if (moved) position = params.x to params.y
+                MotionEvent.ACTION_UP -> if (moved) {
+                    position = params.x.toFloat() / dragLimits.first.coerceAtLeast(1) to
+                        params.y.toFloat() / dragLimits.second.coerceAtLeast(1)
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - x
                     val dy = event.rawY - y
@@ -241,10 +262,9 @@ internal class MiniVoiceOrb {
                         moved = true
                         v.cancelLongPress()
                         v.isPressed = false
-                        val bounds = wm.currentWindowMetrics.bounds
-                        val limit = ((bounds.width() - v.width) / 2).coerceAtLeast(0)
+                        val (limit, bottom) = dragLimits
                         params.x = (startX + dx.roundToInt()).coerceIn(-limit, limit)
-                        params.y = (startY + dy.roundToInt()).coerceIn(0, (bounds.height() - v.height).coerceAtLeast(0))
+                        params.y = (startY + dy.roundToInt()).coerceIn(0, bottom)
                         runCatching { wm.updateViewLayout(v, params) }
                     }
                 }

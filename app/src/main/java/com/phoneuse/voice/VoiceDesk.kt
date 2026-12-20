@@ -10,6 +10,7 @@ import android.os.*
 import android.view.*
 import android.view.accessibility.AccessibilityNodeInfo as Node
 import com.phoneuse.service.PhoneUseAccessibilityService
+import com.phoneuse.taskmemory.stableObservation
 import com.phoneuse.taskmemory.OpenCommand
 import com.phoneuse.taskmemory.PhoneIndex
 import com.phoneuse.taskmemory.LocalTaskMemory
@@ -20,7 +21,7 @@ import kotlinx.coroutines.*
 internal object Spoken {
     fun wake(text:String, name:String):Boolean {
         val key = name.lowercase().trim()
-        val phrase = text.lowercase().trim().trimEnd('!', '?', '.', '।').replace(",", "").trim()
+        val phrase = VoicePolicy.clean(text.replace(',', ' '))
         val names = if (key == "luimas") listOf(key, "lui mas", "লুইমাস", "लुइमास") else listOf(key)
         return key.isNotBlank() && names.any { name ->
             phrase == name || phrase in listOf("hey $name", "hello $name", "hi $name", "হেই $name", "हे $name")
@@ -34,8 +35,24 @@ internal object Spoken {
             "लुइमास पर वापस जाओ",
         )
 
-    fun number(s:String) = s.toIntOrNull() ?: "zero one two three four five six seven eight nine".split(" ").indexOf(s).takeIf { it > 0 }
-    val selection = Regex("(?:(tap|click|zoom|long press) )?(?:number )?([0-9]{1,2}|one|two|three|four|five|six|seven|eight|nine)")
+    private val numbers = buildMap {
+        val ones = "one two three four five six seven eight nine".split(" ")
+        listOf(ones, "এক দুই তিন চার পাঁচ ছয় সাত আট নয়".split(" "),
+            "एक दो तीन चार पाँच छह सात आठ नौ".split(" ")).forEach { row ->
+            row.forEachIndexed { i, word -> put(word, i + 1) }
+        }
+        put("पांच", 5)
+        "ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ")
+            .forEachIndexed { i, word -> put(word, i + 10) }
+        "twenty thirty forty fifty sixty".split(" ").forEachIndexed { i, tens ->
+            val base = (i + 2) * 10
+            put(tens, base)
+            if (base < 60) ones.forEachIndexed { j, one -> put("$tens $one", base + j + 1) }
+        }
+    }
+    fun number(s: String) = s.toIntOrNull() ?: numbers[s.replace('-', ' ')]
+    val selection = Regex("""(?:(tap|click|zoom|long press) )?(?:(?:number|নম্বর|नंबर) )?([\p{Nd}]{1,2}|""" +
+        numbers.keys.joinToString("|") { it.replace(" ", "[ -]") } + ")")
 }
 
 private class Labels(c:Context,val boxes:List<Rect>,val grid:Boolean):View(c) {
@@ -46,20 +63,23 @@ private class Labels(c:Context,val boxes:List<Rect>,val grid:Boolean):View(c) {
         getLocationOnScreen(xy)
         canvas.translate(-xy[0].toFloat(),-xy[1].toFloat())
         val d = resources.displayMetrics.density
+        val scale = resources.configuration.fontScale.coerceIn(1f, 1.5f)
+        val radius = 13f * d * scale
+        paint.textSize = 13f * d * scale
+        paint.textAlign = Paint.Align.CENTER
+        val baseline = -(paint.ascent() + paint.descent()) / 2f
         boxes.forEachIndexed { i,r ->
-            val x = if(grid) r.exactCenterX() else minOf(r.exactCenterX(),r.left+14*d)
-            val y = if(grid) r.exactCenterY() else minOf(r.exactCenterY(),r.top+14*d)
+            val x = if(grid) r.exactCenterX() else minOf(r.exactCenterX(),r.left+radius+d)
+            val y = if(grid) r.exactCenterY() else minOf(r.exactCenterY(),r.top+radius+d)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.5f*d
             paint.color = Color.CYAN
             canvas.drawRect(r,paint)
             paint.style = Paint.Style.FILL
             paint.color = 0xff123569.toInt()
-            canvas.drawCircle(x,y,13*d,paint)
+            canvas.drawCircle(x,y,radius,paint)
             paint.color = Color.WHITE
-            paint.textAlign = Paint.Align.CENTER
-            paint.textSize = 13*d
-            canvas.drawText((i+1).toString(),x,y+5*d,paint)
+            canvas.drawText((i+1).toString(),x,y+baseline,paint)
         }
     }
 }
@@ -104,8 +124,11 @@ internal class VoiceDesk(private val ctx:Context) {
         val exact = index.matches(key)
         if (exact.isEmpty() && AppGraph.settings.memoryEnabled.first() &&
             ctx.getSharedPreferences("local_task_memory_v1",0).contains("open:$key")) return null
-        if (exact.size == 1 || PhoneIndex.customTarget(ctx, key, index) != null) return null
+        if (exact.size == 1 || (exact.isEmpty() && PhoneIndex.customTarget(ctx, key, index) != null)) return null
+        val translated = if (exact.isEmpty() && VoicePolicy.chromeName(key) != key)
+            index.matches(VoicePolicy.chromeName(key)) else emptyList()
         val hits = if (exact.isNotEmpty()) index.packages.filter { it.pkg in exact }
+        else if (translated.isNotEmpty()) index.packages.filter { it.pkg in translated }
         else withContext(Dispatchers.Default) {
             index.packages.map { it to VoicePolicy.distance(key, it.key) }
                 .filter { it.second < 99 }.sortedBy { it.second }.take(4).map { it.first }
@@ -120,17 +143,27 @@ internal class VoiceDesk(private val ctx:Context) {
         else "Which app? " + choices.mapIndexed { i, p -> "${i+1}. ${p.first} (${p.second})" }.joinToString(", ")
     }
 
+    private val renameRoutine = Regex("rename routine (.+?) to (.+)")
+    private val replaceRoutine = Regex("replace routine (.+?) with (?:the )?last sequence")
     private suspend fun routine(s: String): String? {
         val name = when {
             s.startsWith("name last routine ") -> s.removePrefix("name last routine ")
             s.startsWith("save last routine as ") -> s.removePrefix("save last routine as ")
             else -> null
         }
-        val rename = Regex("rename routine (.+?) to (.+)").matchEntire(s)
-        if (rename == null && name == null && s != "list my routines" && !s.startsWith("forget routine ")) return null
+        val rename = renameRoutine.matchEntire(s)
+        val replace = replaceRoutine.matchEntire(s)?.groupValues?.get(1)
+        val review = s.takeIf { it.startsWith("review routine ") }?.removePrefix("review routine ")
+        if (replace == null && review == null && rename == null && name == null && s != "list my routines" && !s.startsWith("forget routine ")) return null
         if (!AppGraph.settings.memoryEnabled.first()) return "Enable Use memory first."
         val memory = LocalTaskMemory(ctx)
         val rows = memory.rows().filter { it.id.startsWith("plan:") }
+        if (review != null || replace != null) {
+            val row = rows.singleOrNull { it.alias == (review ?: replace) } ?: return "No matching name."
+            if (review != null) return row.title
+            return if (memory.useLastPlanInstead(row)) "Updated $replace. Say review routine $replace to hear the steps."
+            else "Complete a different, unnamed local sequence first."
+        }
         if (rename != null) {
             val (old, new) = rename.destructured
             val row = rows.singleOrNull { it.alias == old } ?: return "No matching name."
@@ -148,6 +181,8 @@ internal class VoiceDesk(private val ctx:Context) {
     }
     private var until = 0L
     private var helper = ""
+    private data class PendingTap(val request: String, val at: Long, val view: Labels)
+    private var pendingTap: PendingTap? = null
     private var marks:Labels? = null
     private var windows:WindowManager? = null
     private var stamp = 0
@@ -155,6 +190,7 @@ internal class VoiceDesk(private val ctx:Context) {
     private var submitted: Triple<String,Int,String>? = null
     private var submittedAt = 0L
     private fun hide() {
+        pendingTap = null
         marks?.let { runCatching { windows?.removeViewImmediate(it) } }
         marks = null
         windows = null
@@ -193,12 +229,12 @@ internal class VoiceDesk(private val ctx:Context) {
         val candidate = guessedKey
         guessedKey = ""
         val service = PhoneUseAccessibilityService.instance
-        val observed = service != null && withTimeoutOrNull(1200L) {
-            while (service.rootInActiveWindow?.packageName?.toString() != app.second) delay(80)
-            delay(100)
-            service.rootInActiveWindow?.packageName?.toString() == app.second
-        } == true
+        val observed = service != null && stableObservation(1800) {
+            service.rootInActiveWindow?.packageName?.toString()?.takeIf { it == app.second }
+        } != null
+        RobotMotion.show(if (observed) RobotAction.DONE else RobotAction.ERROR)
         if (!observed) return "I couldn't verify that ${app.first} opened."
+        observeApp()
         last = if (fromCatalog) null else app.second
         until = SystemClock.elapsedRealtime()+60000
         if (candidate.isNotBlank()) {
@@ -226,12 +262,24 @@ internal class VoiceDesk(private val ctx:Context) {
         view.postDelayed({ if(marks === view) hide() },30000)
         return if(grid) "Say zoom or tap and a number." else "Showing "+boxes.size+" controls."
     }
-    suspend fun handle(raw:String):String? {
+    suspend fun handle(raw: String, language: String = "en"): String? {
+        fun say(en: String, bn: String, hi: String) = when (language.substringBefore('-')) {
+            "bn" -> bn
+            "hi" -> hi
+            else -> en
+        }
         var s = VoicePolicy.action(raw)
         val now = SystemClock.elapsedRealtime()
         if(now>until) { choices = emptyList(); last=null; helper=""; guessedKey=""; selectedByVoice=false }
         if (!VoicePolicy.contextualTyping(raw)) seenSearch = null
         val currentApp = if (fieldId == null) observeApp() else null
+        if (s !in setOf("again", "scroll again", "আরও", "फिर से")) scrollContext = null
+        if (currentApp != null && currentApp == last && choices.isEmpty() && marks == null && helper.isEmpty()) {
+            val label = PhoneIndex.catalog.value?.packages?.singleOrNull { it.pkg == currentApp }?.label
+            if (label != null && OpenCommand.normalize(label) == OpenCommand.normalize(s)) {
+                return say("$label is open.", "$label খোলা আছে।", "$label खुला है।")
+            }
+        }
         val previousAlias = aliasTarget
         aliasTarget = null
         if (fieldId == null && s == "remember this name") {
@@ -244,13 +292,28 @@ internal class VoiceDesk(private val ctx:Context) {
         val pending = helper
         helper = ""
         val overlay = marks
+        val approval = pendingTap
+        val confirmingTap = s == "confirm tap"
+        if (confirmingTap) {
+            if (approval == null || overlay !== approval.view || now - approval.at !in 0L..15000L) {
+                hide()
+                return "No recent tap to confirm."
+            }
+            s = approval.request
+        }
         hide()
         if(s=="cancel" || s=="hide numbers" || s=="hide grid" || s=="stop dictation") { reset(); return "Stopped." }
         if(s=="voice help") return "Try open browser, focus search, type there, search now, scroll down, again, show numbers, tap two, read screen, list my routines, call my helper or standby."
         if(s=="call my helper" || s=="message my helper" || s=="confirm helper") {
             val phone = prefs.getString("helper",null)
             if(phone.isNullOrBlank()) return "Set a helper number in Hands-free settings."
-            if(s!="confirm helper") { helper=s; until=now+30000; return "Say confirm helper to open the dialer or message draft." }
+            if (s != "confirm helper") {
+                reset(clearHistory = false)
+                helper = s
+                until = now + 30000
+                return if (s.startsWith("call")) say("Say confirm helper to open the dialer.", "ডায়ালার খুলতে বলো নিশ্চিত করো।", "डायलर खोलने के लिए बोलें हेल्पर कन्फर्म करो।")
+                else say("Say confirm helper to prepare a message.", "মেসেজ তৈরি করতে বলো নিশ্চিত করো।", "मैसेज तैयार करने के लिए बोलें हेल्पर कन्फर्म करो।")
+            }
             if(pending.isEmpty()) return "Nothing pending."
             if(pending.startsWith("call")) {
                 open(Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",phone,null)))
@@ -291,7 +354,7 @@ internal class VoiceDesk(private val ctx:Context) {
                 prefs.edit().putString("style",s.substringBefore(' ')).apply()
                 return "Reply style updated."
             }
-            if (s != "start dictation" && s != "go to settings" && !s.startsWith("go to ")) {
+            if (s != "start dictation" && s != "focus search" && !s.startsWith("go to ")) {
                 appChoice(raw, now)?.let { return it }
             }
         }
@@ -302,10 +365,11 @@ internal class VoiceDesk(private val ctx:Context) {
                 val exact = PhoneIndex.catalog.value?.packages?.singleOrNull { it.key == OpenCommand.spelling(s) }
                 if (exact != null) return launch(exact.label to exact.pkg)
             }
-            val key = OpenCommand.normalize(s.removePrefix("open "))
-            val i = Spoken.number(s.removePrefix("number "))
+            val key = OpenCommand.parse(s) ?: OpenCommand.normalize(s.removePrefix("open "))
+            val i = Spoken.number(s.removePrefix("number ").removePrefix("নম্বর ").removePrefix("नंबर "))
+            val choiceKey = if (choices.any { OpenCommand.normalize(it.first) == key }) key else VoicePolicy.chromeName(key)
             val choice = if (s == "that one" && choices.size == 1) choices.single()
-                else VoicePolicy.choose(choices,i,key) { OpenCommand.normalize(it.first) }
+                else VoicePolicy.choose(choices,i,choiceKey) { OpenCommand.normalize(it.first) }
             return if(choice!=null) launch(choice) else "Say a name, number or cancel."
         }
         when(s) {
@@ -320,14 +384,14 @@ internal class VoiceDesk(private val ctx:Context) {
         }
         val pick = Spoken.selection.matchEntire(s)
         val typed = VoicePolicy.typed(raw)
+        val correction = if (fieldId == null) VoicePolicy.correction(raw) else null
         val there = fieldId == null && VoicePolicy.contextualTyping(raw)
         if (there && typed == null) return "What should I type? Say type there followed by the text."
         val repeatScroll = fieldId == null && s in setOf("again","scroll again","আরও","फिर से")
         if (repeatScroll) s = VoicePolicy.repeatDirection(s,direction,now-scrollTime)
             ?: return "What should I repeat?"
-        if (s != "scroll up" && s != "scroll down") scrollContext = null
         if (fieldId == null && s == "that one") return "Which one? Say show numbers."
-        if(fieldId==null && typed == null && s != "current app" && !(pick!=null && (overlay!=null || pick.groupValues[1].isNotEmpty())) &&
+        if(fieldId==null && typed == null && correction == null && s != "current app" && !(pick!=null && (overlay!=null || pick.groupValues[1].isNotEmpty())) &&
             s !in listOf("go home","show recents","show numbers","show grid","scroll down","scroll up","read screen","read the screen","read more","keep reading","focus search","tap search bar","can you see the search bar","start dictation","read it back","delete last word","clear field","new line","select all","copy","paste","search now","search it","submit search")) return null
         val unavailable = "Check Accessibility and unlock your phone."
         val service = PhoneUseAccessibilityService.instance ?: return unavailable
@@ -349,6 +413,11 @@ internal class VoiceDesk(private val ctx:Context) {
             scrollContext = null
             return "The screen changed. Say scroll up or scroll down."
         }
+        fun activeWindow(): Boolean {
+            val current = service.rootInActiveWindow ?: return false
+            return current.packageName?.toString() == pkg && current.windowId == root.windowId &&
+                service.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+        }
         val nodes = mutableListOf<Node>()
         val queue = ArrayDeque<Node>()
         queue.add(root)
@@ -357,24 +426,46 @@ internal class VoiceDesk(private val ctx:Context) {
             val n=queue.removeFirst()
             if(n.isPassword || n.packageName!=root.packageName) continue
             if(n.isVisibleToUser && !rect(n).isEmpty) nodes.add(n)
-            for(i in 0 until minOf(n.childCount,300-queue.size)) n.getChild(i)?.let { queue.add(it) }
+            for(i in 0 until minOf(n.childCount,budget-queue.size)) n.getChild(i)?.let { queue.add(it) }
         }
-        val controls = if (s == "show numbers" || pick != null) nodes.asSequence()
+        val controls = if (s == "show numbers" || (pick != null && overlay?.grid != true)) nodes.asSequence()
             .filter { it.isEnabled && (it.isClickable || it.isLongClickable || it.isEditable) }
             .take(60).toList() else emptyList()
         val needsStamp = pick != null || s in setOf("show grid","show numbers","read screen","read the screen","read more","keep reading")
-        val hash = if (!needsStamp) 0 else nodes.fold(root.windowId+pkg.hashCode()) { h,n -> 31*(31*h+rect(n).hashCode())+label(n).hashCode()+n.viewIdResourceName.hashCode()+n.isEnabled.hashCode() }
+        val hash = if (!needsStamp) 0 else nodes.fold(root.windowId + pkg.hashCode()) { h, n ->
+            val geometry = 31 * h + rect(n).hashCode()
+            val content = 31 * geometry + label(n).hashCode() + n.viewIdResourceName.hashCode()
+            31 * content + n.isEnabled.hashCode() + 2 * n.isClickable.hashCode() +
+                4 * n.isLongClickable.hashCode() + 8 * n.isEditable.hashCode()
+        }
         if(pick!=null && fieldId==null) {
-            if(overlay==null || stamp!=hash) return "Show numbers or grid again."
-            val current = service.rootInActiveWindow
-            if (current == null || current.packageName?.toString() != pkg || current.windowId != root.windowId)
-                return "Screen changed. Show numbers or grid again."
+            if (!activeWindow()) return "Screen changed. Show numbers or grid again."
+            if (overlay == null) {
+                if (controls.isEmpty() || pick.groupValues[1] == "zoom") return "Show numbers or grid first."
+                return show(service, controls.map { rect(it) }, false, hash) + " Check the number and say it again."
+            }
+            if (stamp != hash) return "Screen changed. Show numbers or grid again."
             val i=(Spoken.number(pick.groupValues[2]) ?: 0)-1
             val box=overlay.boxes.getOrNull(i) ?: return "Invalid number. Show numbers again."
             val mode=pick.groupValues[1]
             if(mode=="zoom") return if(box.width()>30 && box.height()>30) show(service,grid(box),true,hash) else "Zoom limit."
             val long=mode=="long press"
+            // A grid gesture may land on a child label of the button. Bind approval to this
+            // exact numbered view and re-run the screen and node checks before dispatch.
+            if (!confirmingTap && nodes.any {
+                    val bounds = rect(it)
+                    (box.contains(bounds.centerX(), bounds.centerY()) || bounds.contains(box.centerX(), box.centerY())) &&
+                        VoicePolicy.needsTapConfirmation(label(it))
+                }) {
+                show(service, overlay.boxes, overlay.grid, hash)
+                val view = marks ?: return "Show numbers again."
+                pendingTap = PendingTap(s, SystemClock.elapsedRealtime(), view)
+                return say("Check target number ${i+1}. Say confirm tap or cancel.",
+                    "${i+1} নম্বরটি দেখে বলো চাপ নিশ্চিত করো অথবা বাতিল।",
+                    "नंबर ${i+1} जाँचें। टैप पक्का करो या रद्द करो बोलें।")
+            }
             RobotMotion.show(RobotAction.TAP)
+            if (!activeWindow()) return "Screen changed."
             val ok=if(overlay.grid) {
                 val path=Path().apply { moveTo(box.exactCenterX(),box.exactCenterY()) }
                 val stroke=GestureDescription.StrokeDescription(path,0L,if(long) 650L else 70L)
@@ -382,8 +473,15 @@ internal class VoiceDesk(private val ctx:Context) {
             } else {
                 val n=controls.getOrNull(i) ?: return "Screen changed."
                 val before = label(n)
-                n.refresh() && n.isVisibleToUser && n.isEnabled && !n.isPassword && n.windowId == root.windowId &&
-                    n.packageName?.toString() == pkg && rect(n)==box && label(n)==before && n.performAction(if(long) Node.ACTION_LONG_CLICK else Node.ACTION_CLICK)
+                val id = n.viewIdResourceName
+                n.refresh() && id == n.viewIdResourceName && n.isVisibleToUser && n.isEnabled && !n.isPassword && n.windowId == root.windowId &&
+                    n.packageName?.toString() == pkg && rect(n)==box && label(n)==before &&
+                    when {
+                        long -> n.isLongClickable && n.performAction(Node.ACTION_LONG_CLICK)
+                        n.isClickable -> n.performAction(Node.ACTION_CLICK)
+                        n.isEditable -> n.performAction(Node.ACTION_FOCUS)
+                        else -> false
+                    }
             }
             return if(ok) "Tap requested." else "Try show grid."
         }
@@ -392,24 +490,26 @@ internal class VoiceDesk(private val ctx:Context) {
         if(s=="scroll down" || s=="scroll up") {
             RobotMotion.show(if(s=="scroll down") RobotAction.DOWN else RobotAction.UP)
             val action=if(s=="scroll down") Node.ACTION_SCROLL_FORWARD else Node.ACTION_SCROLL_BACKWARD
-            val scrolled = nodes.any { it.isScrollable && it.refresh() && it.isVisibleToUser &&
+            val scrolled = activeWindow() && nodes.asSequence().filter { it.isScrollable && it.isEnabled }.take(3).any {
+                it.refresh() && it.isVisibleToUser && it.isScrollable && it.isEnabled &&
                 it.packageName?.toString() == pkg && it.windowId == root.windowId && it.performAction(action) }
             scrollContext = if (scrolled) pkg to root.windowId else null
             direction = s
             scrollTime = now
-            return if (scrolled) "Scroll requested." else "Couldn't scroll."
+            return if (scrolled) say("Scroll requested.", "স্ক্রল করতে বলেছি।", "स्क्रॉल का अनुरोध किया।") else "Couldn't scroll."
         }
         if (s in setOf("read screen","read the screen","read more","keep reading")) {
             val next = s == "read more" || s == "keep reading"
             if (next && pageStamp != hash) return "The screen changed. Say read screen."
             if (!next) pageOffset = 0
             pageStamp = hash
-            val labels = nodes.map { label(it) }.filter { it.isNotBlank() }.distinct()
-            val chunk = labels.drop(pageOffset).take(6)
+            if (!activeWindow()) return "Screen changed."
+            val chunk = nodes.asSequence().filterNot { it.isEditable && !it.isShowingHintText }
+                .map { label(it) }.filter { it.isNotBlank() }.distinct().drop(pageOffset).take(6).toList()
             pageOffset += chunk.size
             return chunk.joinToString(". ").ifBlank { if (next) "End of visible text." else "No readable text." }
         }
-        val searchTerms = listOf("search","url_bar","address bar","खोज","খুঁজ","সার্চ")
+        val searchTerms = listOf("search","url_bar","address bar","खोज","सर्च","খুঁজ","সার্চ")
         fun searchNode(n: Node): Boolean {
             if (!n.isEditable && !n.isClickable) return false
             // User-entered text alone cannot turn a message composer into a search bar.
@@ -421,13 +521,13 @@ internal class VoiceDesk(private val ctx:Context) {
         val search = candidates.singleOrNull { it.isFocused && it.isEditable }
             ?: candidates.singleOrNull { it.viewIdResourceName?.substringAfterLast('/') in setOf("url_bar","search_box_text","search_src_text") }
             ?: candidates.singleOrNull { it.isEditable } ?: candidates.singleOrNull()
-        fun identityOf(n: Node) = Triple(pkg, n.windowId, n.viewIdResourceName ?: rect(n).toShortString())
+        fun identityOf(n: Node) = Triple(pkg, n.windowId, "${n.viewIdResourceName}:${n.className}:${rect(n).toShortString()}")
         if (s == "can you see the search bar") {
             fieldContext = null
-            seenSearch = search?.let { identityOf(it) }
+            seenSearch = search?.takeIf { activeWindow() }?.let { identityOf(it) }
             fieldTime = now
             return when {
-                search != null -> "Yes."
+                seenSearch != null -> say("Yes.", "হ্যাঁ, সার্চ বার দেখতে পাচ্ছি।", "हाँ, सर्च बार दिख रहा है।")
                 candidates.isEmpty() -> "I can't identify one."
                 else -> "Several possible fields. Say show numbers."
             }
@@ -440,7 +540,8 @@ internal class VoiceDesk(private val ctx:Context) {
         var selected: Node? = null
         if(s=="focus search" || s=="tap search bar" || followSearch) {
             fieldContext = null
-            if (search == null || !search.refresh() || search.isPassword || !search.isEnabled || !search.isVisibleToUser ||
+            if (search == null || !activeWindow() || !search.refresh() ||
+                (followSearch && observed != identityOf(search)) || search.isPassword || !search.isEnabled || !search.isVisibleToUser ||
                 search.packageName?.toString() != pkg || search.windowId != root.windowId || !searchNode(search)) return "Try show numbers."
             RobotMotion.show(RobotAction.TAP)
             if (!search.isFocused && !search.performAction(Node.ACTION_CLICK) && !search.performAction(Node.ACTION_FOCUS))
@@ -451,20 +552,27 @@ internal class VoiceDesk(private val ctx:Context) {
                     val current = service.rootInActiveWindow ?: break
                     if (current.packageName?.toString() != pkg || current.windowId != root.windowId) break
                     result = current.findFocus(Node.FOCUS_INPUT)?.takeIf { it.isEditable && it.isVisibleToUser &&
-                        it.isEnabled && !it.isPassword && it.packageName?.toString() == pkg && (it == search || searchNode(it)) }
+                        it.isEnabled && !it.isPassword && it.packageName?.toString() == pkg && it.windowId == root.windowId &&
+                        (it == search || (!search.isEditable && searchNode(it))) }
                     if (result == null) delay(65)
                 }
                 result
             } ?: return "I couldn't verify the search field. Try show numbers."
             fieldContext = identityOf(focused)
             fieldTime = SystemClock.elapsedRealtime()
-            if (!followSearch) return "Search selected."
+            if (!followSearch) return say("Search selected.", "সার্চ বার বেছে নিয়েছি।", "सर्च बार चुना।")
             selected = focused
         }
         val fields=nodes.filter { it.isEditable && it.isEnabled }
-        val field=selected ?: fields.firstOrNull { it.isFocused } ?: search?.takeIf { it.isEditable } ?: fields.singleOrNull()
+        val field = selected ?: fields.singleOrNull { it.isFocused } ?: fields.singleOrNull()
         if(field==null || !field.refresh() || field.isPassword) { fieldId=null; return "Select a text field first." }
-        if (field.packageName?.toString() != pkg || !field.isVisibleToUser || !field.isEnabled) return "Field changed."
+        if (!activeWindow() || field.packageName?.toString() != pkg || field.windowId != root.windowId ||
+            !field.isVisibleToUser || !field.isEditable || !field.isEnabled ||
+            (!field.isFocused && (fieldId != null || correction != null || typed == null))) {
+            fieldId = null
+            fieldContext = null
+            return "Select the field again."
+        }
         val contextual = fieldId == null && (VoicePolicy.contextualTyping(raw) || s in setOf("search it","search now","submit search"))
         if (contextual && (fieldContext != null || VoicePolicy.contextualTyping(raw)) &&
             (!VoicePolicy.fresh(SystemClock.elapsedRealtime()-fieldTime) || fieldContext != identityOf(field) || !field.isFocused)) {
@@ -480,8 +588,8 @@ internal class VoiceDesk(private val ctx:Context) {
             "select all" -> return if(field.performAction(Node.ACTION_SET_SELECTION,Bundle().apply {
                 putInt(Node.ACTION_ARGUMENT_SELECTION_START_INT,0)
                 putInt(Node.ACTION_ARGUMENT_SELECTION_END_INT,old.length)
-            })) "Selected." else "Couldn't select."
-            "copy","paste" -> return if(field.performAction(if(s=="copy") Node.ACTION_COPY else Node.ACTION_PASTE)) "Done." else "Couldn't edit."
+            })) "Selection requested." else "Couldn't select."
+            "copy","paste" -> return if(field.performAction(if(s=="copy") Node.ACTION_COPY else Node.ACTION_PASTE)) "Edit requested." else "Couldn't edit."
             "search now","submit search","search it" -> {
                 if (!field.isFocused || !searchNode(field) || old.isBlank()) return "Select a search bar with text first."
                 if (submitted == identityOf(field) && now - submittedAt in 0L..5000L) return "Search already requested."
@@ -490,10 +598,11 @@ internal class VoiceDesk(private val ctx:Context) {
                 if (!field.performAction(Node.AccessibilityAction.ACTION_IME_ENTER.id)) return "Try show numbers."
                 submitted = identityOf(field)
                 submittedAt = SystemClock.elapsedRealtime()
-                return "Search requested."
+                return say("Search requested.", "সার্চ করতে বলেছি।", "खोज का अनुरोध किया।")
             }
         }
         val value=when {
+            correction != null -> VoicePolicy.correct(old, correction) ?: return "No word to replace."
             s=="delete last word" -> old.trimEnd().replace(Regex("\\S+$"),"").trimEnd()
             s=="new line" -> old+"\n"
             s=="clear field" -> ""
@@ -501,19 +610,26 @@ internal class VoiceDesk(private val ctx:Context) {
             else -> typed ?: return "Say type followed by your text."
         }
         RobotMotion.show(RobotAction.TYPE)
+        val target = identityOf(field)
+        if (value == old) return "No change needed."
         val ok=field.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value) })
         if (!ok) return "Couldn't edit."
-        repeat(4) {
-            if (!field.refresh() || field.isPassword || !field.isVisibleToUser || field.packageName?.toString()!=pkg) return "Field changed."
+        repeat(6) { attempt ->
+            if (attempt > 0) delay(55)
+            if (!field.refresh() || field.isPassword || !field.isVisibleToUser || !field.isEditable || !field.isEnabled ||
+                field.packageName?.toString() != pkg || identityOf(field) != target || !activeWindow()) {
+                fieldId = null
+                fieldContext = null
+                return "Field changed."
+            }
             val actual = if (field.isShowingHintText) "" else field.text?.toString().orEmpty()
             if (actual == value) {
                 submitted = null
                 fieldContext = identityOf(field)
                 fieldTime = SystemClock.elapsedRealtime()
                 RobotMotion.show(RobotAction.DONE)
-                return "Updated."
+                return say("Updated.", "লেখা বদলেছি।", "लिख दिया।")
             }
-            delay(55)
         }
         RobotMotion.show(RobotAction.ERROR)
         return "I couldn't verify the edit."

@@ -73,4 +73,42 @@ class VoicePolicyTest {
             assertEquals(900L,commandPauseMs(stop,3000L))
         }
     }
+
+    @Test fun typeAndCorrectKeepCaseAndSpacing() {
+        for (request in listOf("Type there, My Trip!", "ওখানে type করো My Trip!", "वहाँ टाइप करो My Trip!")) {
+            assertTrue(VoicePolicy.contextualTyping(request))
+            assertEquals("My Trip!", VoicePolicy.typed(request))
+        }
+        assertEquals("type there, Hello", VoicePolicy.typed("Type type there, Hello"))
+        assertEquals("Friday!", VoicePolicy.correction("Replace last word with Friday!"))
+        assertEquals("Meet  Friday!  ", VoicePolicy.correct("Meet  tomorrow  ", "Friday!"))
+        assertNull(VoicePolicy.correct(" ", "Friday"))
+        assertNull(VoicePolicy.correction("type replace last word with stop"))
+    }
+
+    @Test fun incompleteCommandsWaitForARealTarget() {
+        for (phrase in listOf("open", "type there,", "ওখানে type করো", "वहाँ टाइप करो", "replace last word with", "tap number")) {
+            assertTrue(unfinishedCommand(phrase))
+            assertEquals(6000L, commandPauseMs(phrase, 3000))
+        }
+        assertFalse(unfinishedCommand("type open"))
+        assertFalse(unfinishedCommand("open Chrome"))
+        assertEquals(900L, commandPauseMs("Cancel the task!", 10000))
+    }
+
+    @Test fun namedSensitiveTargetsRequireASeparateConfirmation() {
+        for (label in listOf("Send", "Pay now", "Delete photo", "পাঠান", "भुगतान करें", "Buy now")) {
+            assertTrue(label, VoicePolicy.needsTapConfirmation(label))
+        }
+        assertFalse(VoicePolicy.needsTapConfirmation("Sender"))
+        assertEquals("confirm tap", VoicePolicy.action("চাপ নিশ্চিত করো।"))
+        assertFalse(VoicePolicy.action("yes") == "confirm tap")
+        assertFalse(VoicePolicy.action("type confirm tap") == "confirm tap")
+    }
+
+    @Test fun browserNamesAreExactAcrossScripts() {
+        assertEquals("chrome", VoicePolicy.chromeName("ক্রোম"))
+        assertEquals("chrome", VoicePolicy.chromeName("क्रोम"))
+        assertEquals("ক্রোমবিটা", VoicePolicy.chromeName("ক্রোমবিটা"))
+    }
 }

@@ -6,10 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import com.phoneuse.service.PhoneUseAccessibilityService
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 internal object OpenCommand {
@@ -24,6 +20,14 @@ internal object OpenCommand {
         val s = raw.trim().lowercase().trimEnd('.', '?', '!')
         if (!Regex("[a-z](?:[ .-]+[a-z]){2,23}").matches(s)) return null
         return s.filter { it in 'a'..'z' }
+    }
+
+    // "Start a timer" and "go to ... " may describe tasks. A plain app launch needs a known target.
+    private val direct = Regex("""(?:(?:can|could|would|will) you )?(?:please )?(?:open|launch) .+""")
+    fun requiresTarget(raw: String): Boolean {
+        val s = raw.trim().lowercase().trimEnd('.', '?', '!', '।').replace(Regex("\\s+"), " ")
+        return parse(s) != null && (direct.matches(s) || southAsian.matches(s) ||
+            (s.startsWith("start ") && s.endsWith(" app")))
     }
 
     fun parse(raw: String): String? {
@@ -82,41 +86,27 @@ internal class LaunchMemory(private val context: Context) {
         prefs.edit().putInt("count:$key", prefs.getInt("count:$key", 0) + 1).putString("open:$key", pkg).putString("label:$key", label).apply()
     }
 
-    suspend fun launch(target: Target, key: String, save: Boolean, language: String?, scope: CoroutineScope, verified: kotlinx.coroutines.CompletableDeferred<Boolean>? = null): String {
+    suspend fun launch(target: Target, key: String, save: Boolean, language: String?): LocalResult {
         RobotMotion.show(RobotAction.FIND)
         val service = PhoneUseAccessibilityService.instance
         val app = target.label
-        return try {
+        val verified = try {
             (service ?: context).startActivity(target.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            if (service == null) verified?.complete(false)
-            if (service != null && (save || verified != null || com.phoneuse.voice.LiveVoiceService.phase.value.isNotEmpty())) scope.launch(Dispatchers.IO) verify@{
-                try {
-                    repeat(12) { attempt ->
-                        delay(if (attempt < 4) 65L else 170L)
-                        if (service.rootInActiveWindow?.packageName?.toString() == target.pkg) {
-                            delay(85)
-                            if (service.rootInActiveWindow?.packageName?.toString() != target.pkg) return@repeat
-                            if (save) learn(key, target.pkg)
-                            RobotMotion.show(RobotAction.DONE)
-                            verified?.complete(true)
-                            return@verify
-                        }
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* No confirmation, no entry. */ }
-                verified?.complete(false)
-                RobotMotion.show(RobotAction.ERROR)
-            }
-            when (language?.substringBefore('-')) {
-                "bn" -> "$app খুলছি।"
-                "hi" -> "$app खोल रहा हूँ।"
-                else -> "Opening $app."
-            }
+            service != null && stableObservation(1800) {
+                service.rootInActiveWindow?.packageName?.toString()?.takeIf { it == target.pkg }
+            } != null
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            verified?.complete(false)
-            "Couldn't open $app."
+        } catch (_: RuntimeException) {
+            false
         }
+        if (verified && save) learn(key, target.pkg)
+        RobotMotion.show(if (verified) RobotAction.DONE else RobotAction.ERROR)
+        val reply = when (language?.substringBefore('-')) {
+            "bn" -> if (verified) "$app খুলেছে।" else "$app খুলেছে কি না নিশ্চিত করতে পারিনি।"
+            "hi" -> if (verified) "$app खुल गया।" else "$app खुलने की पुष्टि नहीं हुई।"
+            else -> if (verified) "$app opened." else "I couldn't verify that $app opened."
+        }
+        return LocalResult(reply, verified)
     }
 }

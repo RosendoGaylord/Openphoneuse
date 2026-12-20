@@ -28,23 +28,54 @@ internal object VoicePolicy {
         "সার্চ বার দেখতে পাচ্ছ","सर्च बार दिख रहा है","do you see the search bar" -> "can you see the search bar"
         "open the previous app","go to the previous app","previous app","আগের অ্যাপ খোলো","पिछला ऐप खोलो" -> "the previous app"
         "cancel task","stop task","কাজ বাতিল করো","काम रद्द करो" -> "cancel"
-        else -> word
+        "confirm tap","চাপ নিশ্চিত করো","टैप पक्का करो" -> "confirm tap"
+        "সেটা","ওটাই","वही वाला","वही" -> "that one"
+        "আবার","दोबारा","repeat that" -> "again"
+        "search bar দেখতে পাচ্ছ","search bar दिख रहा है","can you see a search bar" -> "can you see the search bar"
+        "search bar খোলো","search bar खोलो","সার্চ বার খোলো" -> "focus search"
+        "numbers দেখাও","numbers दिखाओ","নাম্বার দেখাও" -> "show numbers"
+        "গ্রিড সরাও","नंबर हटाओ","নম্বর সরাও" -> "hide numbers"
+        "আরও পড়ো","और पढ़ो" -> "read more"
+        "ডিক্টেশন বন্ধ করো","डिक्टेशन बंद करो" -> "stop dictation"
+        "ডিক্টেশন শুরু করো","डिक्टेशन शुरू करो" -> "start dictation"
+        "stop the task","cancel the task","বাতিল করো","रद्द कर दो" -> "cancel"
+        else -> localPick.matchEntire(word)?.let { "click number " + it.groupValues[1] } ?: word
     }
 
-    fun stop(text: String) = clean(text) in setOf("stop", "stop task", "cancel task", "কাজ বাতিল করো", "काम रद्द करो", "থামো", "কাজ বন্ধ করো", "रुको", "काम रोको")
+    private val localPick = Regex("""(?:নম্বর |নাম্বার |नंबर |number )?([\p{Nd}]{1,2}|এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|एक|दो|तीन|चार|पाँच|छह|सात|आठ|नौ)(?: নম্বর| नंबर)? (?:ক্লিক করো|চাপো|टैप करो|क्लिक करो|दबाओ|click করো|click करो)""")
+    fun stop(text: String) = clean(text) in setOf("stop", "stop the task", "cancel the task", "বাতিল করো", "रद्द कर दो", "stop task", "cancel task", "কাজ বাতিল করো", "काम रद्द करो", "থামো", "কাজ বন্ধ করো", "रुको", "काम रोको")
     fun interrupt(text: String) = stop(text) || clean(text) in setOf("interrupt","stop speaking","চুপ করো","चुप रहो")
     fun yes(s: String) = s in setOf("yes","yes please","হ্যাঁ","হ্যা","हाँ","हां")
     fun no(s: String) = s in setOf("no","না","नहीं","cancel")
     fun fresh(age: Long) = age in 0L..45000L
 
-    private val there = Regex("^(?:type (?:there|in it)|write there|ওখানে লেখো|সেখানে লিখো|वहाँ लिखो|वहां लिखो)(?: +(.+))?$", RegexOption.IGNORE_CASE)
+    private val there = Regex("^(?:type (?:there|in it)|write there|ওখানে type করো|वहाँ type करो|ওখানে টাইপ করো|वहाँ टाइप करो|ওখানে লেখো|সেখানে লিখো|वहाँ लिखो|वहां लिखो)(?: +(.+))?$", RegexOption.IGNORE_CASE)
     private val typing = Regex("^(?:type (?:here )?|লেখো |লিখো |लिखो )(.+)$", RegexOption.IGNORE_CASE)
     fun typed(raw: String): String? {
-        val text = raw.trim()
+        val text = raw.trim().replaceFirst(dictationComma, "$1 ")
         val match = there.matchEntire(text) ?: typing.matchEntire(text)
         return match?.groups?.get(1)?.value
     }
-    fun contextualTyping(raw: String) = there.matches(raw.trim())
+    private val dictationComma = Regex("(?i)^(type there|write there|type in it), +")
+    fun contextualTyping(raw: String) = there.matches(raw.trim().replaceFirst(dictationComma, "$1 "))
+
+    private val replaceLast = Regex("^(?:replace last word with|change the last word to|শেষ শব্দ বদলে লেখো|आखिरी शब्द बदलो) +(.+)$", RegexOption.IGNORE_CASE)
+    fun correction(raw: String) = replaceLast.matchEntire(raw.trim())?.groupValues?.get(1)
+    fun correct(old: String, replacement: String): String? {
+        val end = old.trimEnd()
+        if (end.isEmpty() || replacement.isBlank()) return null
+        return end.take(end.indexOfLast { it.isWhitespace() } + 1) + replacement + old.drop(end.length)
+    }
+
+    private val sensitive = Regex(
+        """(?:^|[^\p{L}\p{M}])(?:send|pay|purchase|buy|delete|remove account|place order|transfer|পাঠান|পাঠাও|মুছুন|কিনুন|পেমেন্ট|भेजें|भेजो|हटाएं|खरीदें|भुगतान)(?:$|[^\p{L}\p{M}])""",
+        RegexOption.IGNORE_CASE
+    )
+    fun needsTapConfirmation(label: String) = sensitive.containsMatchIn(label)
+    fun chromeName(key: String) = when (key) {
+        "ক্রোম", "क्रोम" -> "chrome"
+        else -> key
+    }
 
     fun <T> choose(items: List<T>, number: Int?, key: String, label: (T) -> String): T? {
         if (number != null) return items.getOrNull(number - 1)
