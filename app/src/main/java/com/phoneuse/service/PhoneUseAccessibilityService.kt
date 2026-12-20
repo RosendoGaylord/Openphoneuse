@@ -58,7 +58,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         routineWatcher?.stop()
         routineWatcher = RoutineDeviceWatcher(this).also { it.start() }
         refreshIgnoredWindows()
-        connections.incrementAndGet()
+        islandGeneration.value = connections.incrementAndGet()
     }
 
     /**
@@ -371,6 +371,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         private const val SMALL_SYSTEM_WINDOW = 4
 
         /** Times a connection came up (onServiceConnected on any instance); a change means a fresh token. */
+        internal val islandGeneration = MutableStateFlow(0)
         val connections = java.util.concurrent.atomic.AtomicInteger(0)
 
         @Volatile

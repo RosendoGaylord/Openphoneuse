@@ -34,6 +34,7 @@ class LiveVoiceService : Service() {
         const val STOP = "com.phoneuse.END_VOICE"
         private const val CHANNEL = "live_voice"
         private const val ID = 7428
+        internal val islandFailed = MutableStateFlow(false)
         internal val micLevel = MutableStateFlow(0f)
         val phase = MutableStateFlow("")
         val chat = MutableStateFlow<Long?>(null)
@@ -41,6 +42,42 @@ class LiveVoiceService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mini = MiniVoiceOrb()
+    private val islandLost = MutableStateFlow(0)
+
+    private suspend fun watchIsland() {
+        var recoveries = 0
+        combine(AppGraph.uiVisible, PhoneUseAccessibilityService.connected,
+            PhoneUseAccessibilityService.islandGeneration, islandLost) { visible, connected, generation, lost ->
+            Triple(!visible && connected, generation, lost)
+        }.collectLatest { (show, _, _) ->
+            mini.hide()
+            if (!active || !show) {
+                recoveries = 0
+                return@collectLatest
+            }
+            // Give the launcher and the accessibility window token time to settle.
+            for (wait in listOf(100L, 300L, 850L, 1600L)) {
+                delay(wait)
+                if (!active || AppGraph.uiVisible.value || !PhoneUseAccessibilityService.connected.value) return@collectLatest
+                val service = PhoneUseAccessibilityService.instance ?: continue
+                if (!service.isConnectionLive()) continue
+                mini.show(service) {
+                    if (active && !AppGraph.uiVisible.value) {
+                        recoveries += 1
+                        if (recoveries <= 3) islandLost.value += 1
+                        else islandFailed.value = true
+                    }
+                }
+                delay(180)
+                if (mini.attachedTo(PhoneUseAccessibilityService.instance)) {
+                    islandFailed.value = false
+                    return@collectLatest
+                }
+                mini.hide()
+            }
+            islandFailed.value = true
+        }
+    }
     private var mic: VoiceRecognizer? = null
     private var turn: VoiceTurn? = null
     private var active = false
@@ -92,13 +129,8 @@ class LiveVoiceService : Service() {
         active = true
         chat.value = intent.getLongExtra("chat", -1L).takeIf { it > 0 }
         phase.value = "Starting"
-        scope.launch {
-            combine(AppGraph.uiVisible, PhoneUseAccessibilityService.connected) { visible, connected ->
-                connected && !visible
-            }.distinctUntilChanged().collect { show ->
-                if (active && show) mini.show(PhoneUseAccessibilityService.instance) else mini.hide()
-            }
-        }
+        islandFailed.value = false
+        scope.launch { watchIsland() }
         scope.launch {
             tag = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
             val input = VoiceRecognizer(applicationContext, ::heard, {}, {}, {})

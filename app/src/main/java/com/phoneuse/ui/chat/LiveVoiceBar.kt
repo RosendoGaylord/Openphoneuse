@@ -70,6 +70,9 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, lar
             if (missing.isEmpty()) begin() else permissions.launch(missing.toTypedArray())
         }
     }
+    val connected by com.phoneuse.service.PhoneUseAccessibilityService.connected.collectAsState()
+    val failed by LiveVoiceService.islandFailed.collectAsState()
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(
             Modifier.clip(RoundedCornerShape(32.dp))
@@ -90,6 +93,16 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, lar
                 Icon(PuIcons.Close, "Interrupt reply", tint = c.text)
             }
         }
+    }
+    if (active && (!connected || failed)) {
+        androidx.compose.material3.TextButton(onClick = {
+            runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                .onFailure { Toast.makeText(context, "Open Accessibility in phone settings", Toast.LENGTH_SHORT).show() }
+        }) {
+            Text(if (!connected) "Enable Luimas Accessibility for Voice Island"
+                else "Voice Island unavailable · Check Accessibility", color = c.accentText, fontSize = 13.sp)
+        }
+    }
     }
 }
 

@@ -161,9 +161,12 @@ internal class MiniVoiceOrb {
     private var view: VoiceOrb? = null
     private var windows: WindowManager? = null
 
-    fun show(service: PhoneUseAccessibilityService?) {
+    fun attachedTo(service: PhoneUseAccessibilityService?): Boolean =
+        service != null && view?.context === service && view?.isAttachedToWindow == true && view?.isShown == true
+
+    fun show(service: PhoneUseAccessibilityService?, onLost: () -> Unit) {
         if (service == null) return hide()
-        if (view?.context === service && view?.isAttachedToWindow == true) return
+        if (attachedTo(service)) return
         hide()
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val density = service.resources.displayMetrics.density
@@ -180,11 +183,21 @@ internal class MiniVoiceOrb {
         val orb = VoiceOrb(service, island = true).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         if (interactive) enableControls(orb, service, wm, params)
         try {
+            orb.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) {
+                    if (view === v) {
+                        view = null
+                        windows = null
+                        onLost()
+                    }
+                }
+            })
             wm.addView(orb, params)
             windows = wm
             view = orb
-        } catch (_: RuntimeException) {
-            // The service can disconnect while the window is being attached. Notification stays available.
+        } catch (error: RuntimeException) {
+            android.util.Log.w("Luimas", "Voice island attach failed: " + error.javaClass.simpleName)
         }
     }
 
@@ -235,8 +248,10 @@ internal class MiniVoiceOrb {
     }
 
     fun hide() {
-        view?.let { v -> runCatching { windows?.removeViewImmediate(v) } }
+        val previous = view
+        val manager = windows
         view = null
         windows = null
+        previous?.let { v -> runCatching { manager?.removeViewImmediate(v) } }
     }
 }
