@@ -368,6 +368,9 @@ class AgentRunner(
         }
     }
 
+    private data class MissingLaunch(val chat: Long, val time: Long)
+    @Volatile private var missingLaunch: MissingLaunch? = null
+
     private val localPlans by lazy { com.phoneuse.taskmemory.LocalPlans(context, scope) }
 
     private suspend fun runBody(
@@ -403,13 +406,19 @@ class AgentRunner(
             val firstId = conversationId ?: chats.createConversation(Attachment.title(text, attachments, TITLE_CHARS))
             st.conversation = firstId
             _activeConversation.value = firstId
+            val priorLaunch = missingLaunch
+            missingLaunch = null
             var launchKey: String? = null
             val launchMemory = com.phoneuse.taskmemory.LaunchMemory(context)
             // Only direct commands from the user, never suggestions, card buttons or routines.
             if (source == Source.APP && !suggested && routine == null && attachments.isEmpty()) {
-                launchKey = com.phoneuse.taskmemory.OpenCommand.parse(text)
+                val correction = if (priorLaunch != null && priorLaunch.chat == firstId &&
+                    SystemClock.elapsedRealtime() - priorLaunch.time in 0L..90_000L
+                ) com.phoneuse.taskmemory.OpenCommand.spelling(text) else null
+                val command = correction?.let { "open $it" } ?: text
+                launchKey = com.phoneuse.taskmemory.OpenCommand.parse(command)
                 val enabled = settings.memoryEnabled.first()
-                val plan = withContext(Dispatchers.IO) { localPlans.prepare(firstId, text, enabled) }
+                val plan = withContext(Dispatchers.IO) { localPlans.prepare(firstId, command, enabled) }
                 if (plan != null) {
                     st.conversation = storeUserMessage(firstId, text, attachments, false)
                     val save = enabled && settings.autoRemember.first()
@@ -628,9 +637,18 @@ class AgentRunner(
                         finishing = true
                         st.reply = WebSearch.stripMarks(event.summary)
                         st.outcome = RunOutcome.FINISHED
-                        st.stayInApp = event.stayInApp
                         val key = launchKey
                         val pkg = st.runExecutor?.verifiedLaunch
+                        val dispatched = st.runExecutor?.lastDispatchedApp
+                        val foreground = if (dispatched != null) runCatching {
+                            PhoneUseAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+                        }.getOrNull() else null
+                        val launchRequest = source == Source.APP && !suggested && routine == null &&
+                            attachments.isEmpty() && (key != null || com.phoneuse.taskmemory.OpenCommand.spelling(text) != null)
+                        st.stayInApp = event.stayInApp || ReturnPolicy.keepLaunch(launchRequest, dispatched, pkg, foreground)
+                        if (key != null && dispatched == null && pkg == null) {
+                            missingLaunch = MissingLaunch(id, SystemClock.elapsedRealtime())
+                        }
                         if (key != null && pkg != null && memoryOn && settings.autoRemember.first()) {
                             guarded("learn app launch") { launchMemory.learn(key, pkg) }
                         }

@@ -7,6 +7,12 @@ enum class RunOutcome { FINISHED, FAILED, CANCELLED, SERVICE_LOST }
 
 /** Whether the OpenPhoneUse chat comes back to the front when a run ends. */
 object ReturnPolicy {
+    /** A successful app launch is itself the result, even if the model omitted stayInApp. */
+    internal fun keepLaunch(requested: Boolean, dispatched: String?, verified: String?, foreground: String?): Boolean {
+        if (!requested || dispatched == null) return false
+        return (foreground ?: verified) == dispatched
+    }
+
     /**
      * A run sent from the chat ([Source.APP]) or a card button ([Source.CARD]) that operated another app
      * ([usedDevice]: it drove the device and OpenPhoneUse is no longer on screen) returns to the chat however it

@@ -17,12 +17,20 @@ internal object OpenCommand {
         "device settings", "सेटिंग", "सेटिंग्स", "সেটিং", "সেটিংস")
     private val compound = Regex("(^| )(and|then|or|with|from|on|in|to|after|before|और|फिर|আর|তারপর)( |$)")
     fun normalize(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it.category == CharCategory.NON_SPACING_MARK || it.category == CharCategory.COMBINING_SPACING_MARK }
+    /** Only interpret a bare spelling as a correction to a recent unresolved launch. */
+    fun spelling(raw: String): String? {
+        val s = raw.trim().lowercase().trimEnd('.', '?', '!')
+        if (!Regex("[a-z](?:[ .-]+[a-z]){2,23}").matches(s)) return null
+        return s.filter { it in 'a'..'z' }
+    }
+
     fun parse(raw: String): String? {
         if (raw.length > 100) return null
         val s = raw.trim().lowercase().trimEnd('.', '?', '!', '।').replace(Regex("\\s+"), " ")
         val target = (english.matchEntire(s) ?: southAsian.matchEntire(s))?.groupValues?.get(1)
             ?.removeSuffix(" app")?.removeSuffix(" ऐप")?.removeSuffix(" অ্যাপ") ?: return null
         if (target in settings) return "settings"
+        spelling(target)?.let { return it }
         if (target.length !in 2..48 || target.count { it == ' ' } > 4 ||
             compound.containsMatchIn(target) || !Regex("[\\p{L}\\p{M}\\p{N} ]+").matches(target)) return null
         return normalize(target).takeIf { it.length >= 2 }

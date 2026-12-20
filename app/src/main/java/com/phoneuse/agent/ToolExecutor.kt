@@ -274,6 +274,8 @@ class ToolExecutor(
 
     /** The app the last open_app / open_route opened; its settle is short when that app was already in front. */
     private var launchedPackage: String? = null
+    internal var lastDispatchedApp: String? = null
+        private set
     internal var verifiedLaunch: String? = null
         private set
     private var multipleLaunches = false
@@ -617,6 +619,7 @@ class ToolExecutor(
                 val pkg = args.str("package") ?: findPackage(args.str("name") ?: throw ArgException("package or name required"))
                 launchedPackage = pkg
                 if (!device.launchApp(pkg, fresh = args.bool("fresh") == true)) throw StepFail("$tool failed")
+                lastDispatchedApp = pkg
             }
             "open_uri" -> if (!device.openUri(args.requireStr("uri"))) throw StepFail("$tool failed")
             "wait" -> delay(args.requireInt("ms").coerceIn(0, MAX_WAIT_MS).toLong())
