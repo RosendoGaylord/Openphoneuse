@@ -368,7 +368,7 @@ class AgentRunner(
         }
     }
 
-    private val localCommands by lazy { com.phoneuse.taskmemory.LocalCommands(context, scope) }
+    private val localPlans by lazy { com.phoneuse.taskmemory.LocalPlans(context, scope) }
 
     private suspend fun runBody(
         st: RunState,
@@ -407,30 +407,15 @@ class AgentRunner(
             val launchMemory = com.phoneuse.taskmemory.LaunchMemory(context)
             // Only direct commands from the user, never suggestions, card buttons or routines.
             if (source == Source.APP && !suggested && routine == null && attachments.isEmpty()) {
-                val key = com.phoneuse.taskmemory.OpenCommand.parse(text)
-                launchKey = key
-                if (key != null) {
-                    val enabled = settings.memoryEnabled.first()
-                    val target = withContext(Dispatchers.IO) { launchMemory.resolve(key, enabled) }
-                    if (target != null) {
-                        st.conversation = storeUserMessage(firstId, text, attachments, false)
-                        val save = enabled && settings.autoRemember.first()
-                        val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
-                        st.reply = withContext(Dispatchers.IO) { launchMemory.launch(target, key, save, language, scope) }
-                        st.stayInApp = true
-                        finishing = true
-                        st.outcome = RunOutcome.FINISHED
-                        return
-                    }
-                }
-                val task = com.phoneuse.taskmemory.OfflineTaskResolver.resolve(text)
-                if (task != null) {
+                launchKey = com.phoneuse.taskmemory.OpenCommand.parse(text)
+                val enabled = settings.memoryEnabled.first()
+                val plan = withContext(Dispatchers.IO) { localPlans.prepare(firstId, text, enabled) }
+                if (plan != null) {
                     st.conversation = storeUserMessage(firstId, text, attachments, false)
-                    val remember = settings.memoryEnabled.first() && settings.autoRemember.first()
+                    val save = enabled && settings.autoRemember.first()
                     val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
-                    st.reply = withContext(Dispatchers.IO) {
-                        localCommands.execute(task, remember, language)
-                    }
+                    st.reply = withContext(Dispatchers.IO) { localPlans.run(firstId, plan, save, language) }
+                    st.stayInApp = plan.any { it.app != null }
                     finishing = true
                     st.outcome = RunOutcome.FINISHED
                     return

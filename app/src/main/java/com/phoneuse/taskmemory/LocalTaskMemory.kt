@@ -47,10 +47,49 @@ class LocalTaskMemory(context: Context) {
         prefs.edit().putString("entries", arr.toString()).apply()
     }
 
-    fun rows(): List<String> {
-        val commands = entries().map { it.intent.replace('_', ' ') + "  ×" + it.successes }
-        val apps = prefs.all.keys.filter { it.startsWith("open:") }.map { "open " + it.removePrefix("open:") }
-        return (commands + apps).sorted()
+    data class Row(val id: String, val title: String, val count: Int, val alias: String? = null, val failures: Int = 0)
+
+    fun rows(): List<Row> {
+        val all = prefs.all
+        val commands = entries().map { Row(it.intent, it.intent.replace('_', ' '), it.successes) }
+        val apps = all.keys.filter { it.startsWith("open:") }.map {
+            val key = it.removePrefix("open:")
+            Row(it, "open $key", all["count:$key"] as? Int ?: 1)
+        }
+        val plans = all.keys.filter { it.startsWith("plan:") }.map {
+            val name = it.removePrefix("plan:")
+            val alias = all.entries.firstOrNull { e -> e.key.startsWith("alias:") && e.value == name }
+            Row(it, name, all[it] as? Int ?: 0, alias?.key?.removePrefix("alias:"), all["failed:$name"] as? Int ?: 0)
+        }
+        return plans.sortedBy { it.title } + (commands + apps).sortedBy { it.title }
+    }
+
+    fun rename(row: Row, input: String): Boolean {
+        val name = input.trim().lowercase()
+        if (!row.id.startsWith("plan:") || !prefs.contains(row.id)) return false
+        if (name.isNotEmpty() && (!Regex("[\\p{L}\\p{M}\\p{N} ]{2,36}").matches(name) ||
+                (name != row.alias && prefs.contains("alias:$name")))) return false
+        val edit = prefs.edit()
+        row.alias?.let { edit.remove("alias:$it") }
+        if (name.isNotEmpty()) edit.putString("alias:$name", row.title)
+        edit.apply()
+        return true
+    }
+
+    @Synchronized fun remove(row: Row) {
+        when {
+            row.id.startsWith("plan:") -> {
+                val edit = prefs.edit().remove(row.id).remove("failed:${row.title}")
+                if (prefs.getString("lastPlan", null) == row.title) edit.remove("lastPlan")
+                row.alias?.let { edit.remove("alias:$it") }
+                edit.apply()
+            }
+            row.id.startsWith("open:") -> {
+                val key = row.id.removePrefix("open:")
+                prefs.edit().remove(row.id).remove("label:$key").remove("count:$key").apply()
+            }
+            else -> forget(row.id)
+        }
     }
 
     fun observe(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =

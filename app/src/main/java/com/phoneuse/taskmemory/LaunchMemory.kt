@@ -69,20 +69,21 @@ internal class LaunchMemory(private val context: Context) {
         val initials = target.label.filter { it.isUpperCase() }.lowercase()
         if (key != label && !(key.length >= 3 && (label.startsWith(key) || label.endsWith(key))) &&
             !(key.length >= 2 && key == initials)) return
-        prefs.edit().putString("open:$key", pkg).putString("label:$key", label).apply()
+        prefs.edit().putInt("count:$key", prefs.getInt("count:$key", 0) + 1).putString("open:$key", pkg).putString("label:$key", label).apply()
     }
 
-    suspend fun launch(target: Target, key: String, save: Boolean, language: String?, scope: CoroutineScope): String {
+    suspend fun launch(target: Target, key: String, save: Boolean, language: String?, scope: CoroutineScope, verified: kotlinx.coroutines.CompletableDeferred<Boolean>? = null): String {
         val service = PhoneUseAccessibilityService.instance
         val app = target.label
         return try {
             (service ?: context).startActivity(target.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            if (service != null && save) scope.launch(Dispatchers.IO) verify@{
+            if (service != null && (save || verified != null)) scope.launch(Dispatchers.IO) verify@{
                 try {
                     repeat(20) {
                         delay(100)
                         if (service.rootInActiveWindow?.packageName?.toString() == target.pkg) {
-                            learn(key, target.pkg)
+                            if (save) learn(key, target.pkg)
+                            verified?.complete(true)
                             return@verify
                         }
                     }
@@ -97,6 +98,7 @@ internal class LaunchMemory(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            verified?.complete(false)
             "Couldn't open $app."
         }
     }

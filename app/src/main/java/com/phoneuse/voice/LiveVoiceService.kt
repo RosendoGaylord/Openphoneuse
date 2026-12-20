@@ -46,6 +46,7 @@ class LiveVoiceService : Service() {
     private var active = false
     private var tag = ""
     private var misses = 0
+    private var paused = false
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun notification(label: String): Notification {
@@ -74,6 +75,7 @@ class LiveVoiceService : Service() {
             end("Open the app and allow microphone access")
             return START_NOT_STICKY
         }
+        paused = false
         active = true
         chat.value = intent.getLongExtra("chat", -1L).takeIf { it > 0 }
         phase.value = "Starting"
@@ -92,7 +94,7 @@ class LiveVoiceService : Service() {
             launch {
                 input.state.map { it.error }.distinctUntilChanged().collect { error ->
                     if (error != null && active) {
-                        if (error == VoiceError.NO_MATCH && ++misses < 3) {
+                        if (error == VoiceError.NO_MATCH && ++misses < (if (paused) 12 else 3)) {
                             delay(500)
                             listen()
                         } else end(error.message)
@@ -135,14 +137,22 @@ class LiveVoiceService : Service() {
     private fun listen() {
         if (!active) return
         if (AppGraph.runner.running.value || ReadAloud.speaking.value) return end()
-        status("Listening")
+        status(if (paused) "Paused" else "Listening")
         mic?.start(tag, waitSeconds = 10, pauseSeconds = VoiceRecognizer.SERVICE_PAUSE)
     }
 
     private fun heard(words: String) {
         if (!active || turn != null) return
         val text = words.trim()
-        if (isEndVoice(text)) return end()
+        val control = text.lowercase().trimEnd('.', '!', '?', '।')
+        if (isEndVoice(text) || control in setOf("stop", "stop voice", "ভয়েস বন্ধ করো", "आवाज़ बंद करो")) return end()
+        if (control in setOf("wait", "pause", "pause voice", "একটু দাঁড়াও", "रुको")) paused = true
+        if (paused || control in setOf("continue", "resume voice", "আবার শুরু করো", "जारी रखो")) {
+            if (control in setOf("continue", "resume voice", "আবার শুরু করো", "जारी रखो")) paused = false
+            misses = 0
+            scope.launch { delay(180); listen() }
+            return
+        }
         misses = 0
         val next = VoiceTurn { id -> scope.launch { if (active) chat.value = id } }
         turn = next

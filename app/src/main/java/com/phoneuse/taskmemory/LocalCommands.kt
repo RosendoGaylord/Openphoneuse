@@ -34,7 +34,8 @@ internal class LocalCommands(private val context: Context, private val scope: Co
         return pkg to root.windowId
     }
 
-    suspend fun execute(task: OfflineTaskResolver.Match, remember: Boolean, language: String?): String {
+    suspend fun execute(task: OfflineTaskResolver.Match, remember: Boolean, language: String?, verified: CompletableDeferred<Boolean>? = null): String {
+        fun failed(message: String): String { verified?.complete(false); return message }
         fun say(en: String, hi: String, bn: String) = when (language?.substringBefore('-')) {
             "hi" -> hi
             "bn" -> bn
@@ -47,7 +48,7 @@ internal class LocalCommands(private val context: Context, private val scope: Co
             "flashlight_on", "flashlight_off", "flashlight_status" -> "native_flashlight"
             "volume_set" -> "native_audio"
             "brightness_read", "brightness_set" -> "native_brightness"
-            else -> return failure
+            else -> return failed(failure)
         }
         val saved = if (remember) memory.entries().firstOrNull {
             it.intent == intent && it.executor == expected && it.successes > 0
@@ -58,10 +59,10 @@ internal class LocalCommands(private val context: Context, private val scope: Co
             when (executor) {
                 "native_back" -> {
                     val service = PhoneUseAccessibilityService.instance
-                        ?: return say("Enable Accessibility first.", "पहले एक्सेसिबिलिटी चालू करें।", "আগে Accessibility চালু করো।")
+                        ?: return failed(say("Enable Accessibility first.", "पहले एक्सेसिबिलिटी चालू करें।", "আগে Accessibility চালু করো।"))
                     backCheck?.cancel()
-                    val before = if (remember) window(service) else null
-                    if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) return failure
+                    val before = if (remember || verified != null) window(service) else null
+                    if (!service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) return failed(failure)
                     if (before != null) backCheck = scope.launch(Dispatchers.IO) {
                         try {
                             repeat(12) {
@@ -70,7 +71,8 @@ internal class LocalCommands(private val context: Context, private val scope: Co
                                 if (after != null && after != before) {
                                     delay(100)
                                     if (window(service) == after) {
-                                        memory.recordVerifiedSuccess(intent, executor)
+                                        if (remember) memory.recordVerifiedSuccess(intent, executor)
+                                        verified?.complete(true)
                                         return@launch
                                     }
                                 }
@@ -88,10 +90,13 @@ internal class LocalCommands(private val context: Context, private val scope: Co
                     }
                     if (wanted != null) {
                         torchCheck?.cancel()
-                        if (controls.torch(wanted) != TorchResult.DONE) return failure
-                        if (remember) torchCheck = scope.launch(Dispatchers.IO) {
+                        if (controls.torch(wanted) != TorchResult.DONE) return failed(failure)
+                        if (remember || verified != null) torchCheck = scope.launch(Dispatchers.IO) {
                             try {
-                                if (torchState(wanted) == wanted) memory.recordVerifiedSuccess(intent, executor)
+                                if (torchState(wanted) == wanted) {
+                                    if (remember) memory.recordVerifiedSuccess(intent, executor)
+                                    verified?.complete(true)
+                                }
                             } catch (e: CancellationException) { throw e }
                             catch (_: Exception) { /* Never record an unverified action. */ }
                         }
@@ -105,11 +110,11 @@ internal class LocalCommands(private val context: Context, private val scope: Co
                 "native_audio" -> {
                     val stream = VolumeStream.MEDIA
                     val max = controls.maxVolume(stream)
-                    if (max <= 0 || controls.volumeFixed()) return failure
-                    val wanted = ControlsTool.level(task.argument ?: return failure, max)
+                    if (max <= 0 || controls.volumeFixed()) return failed(failure)
+                    val wanted = ControlsTool.level(task.argument ?: return failed(failure), max)
                     controls.setVolume(stream, wanted)
                     val actual = controls.volume(stream)
-                    if (actual != wanted) return failure
+                    if (actual != wanted) return failed(failure)
                     val p = ControlsTool.percentOf(actual, max)
                     say("Media volume is $p%.", "मीडिया वॉल्यूम $p% है।", "মিডিয়া ভলিউম $p%।")
                 }
@@ -117,25 +122,26 @@ internal class LocalCommands(private val context: Context, private val scope: Co
                     val resolver = context.contentResolver
                     val key = Settings.System.SCREEN_BRIGHTNESS
                     if (intent == "brightness_set") {
-                        if (!Settings.System.canWrite(context)) return say(
+                        if (!Settings.System.canWrite(context)) return failed(say(
                             "Allow Modify system settings for this app first.",
                             "पहले इस ऐप को सिस्टम सेटिंग बदलने की अनुमति दें।",
-                            "আগে এই অ্যাপের জন্য Modify system settings অনুমতি দাও।")
-                        val value = (((task.argument ?: return failure) * 255 + 50) / 100).coerceAtLeast(1)
-                        if (!Settings.System.putInt(resolver, key, value)) return failure
-                        if (Settings.System.getInt(resolver, key) != value) return failure
+                            "আগে এই অ্যাপের জন্য Modify system settings অনুমতি দাও।"))
+                        val value = (((task.argument ?: return failed(failure)) * 255 + 50) / 100).coerceAtLeast(1)
+                        if (!Settings.System.putInt(resolver, key, value)) return failed(failure)
+                        if (Settings.System.getInt(resolver, key) != value) return failed(failure)
                     }
                     val p = (Settings.System.getInt(resolver, key) * 100 + 127) / 255
                     say("Brightness setting is $p%.", "ब्राइटनेस सेटिंग $p% है।", "ব্রাইটনেস সেটিং $p%।")
                 }
-                else -> return failure
+                else -> return failed(failure)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            return failure
+            return failed(failure)
         }
         if (remember) memory.recordVerifiedSuccess(intent, executor)
+        verified?.complete(true)
         return answer
     }
 

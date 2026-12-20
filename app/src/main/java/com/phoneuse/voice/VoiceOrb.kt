@@ -9,13 +9,15 @@ import android.graphics.PixelFormat
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.SystemClock
+import android.content.Intent
+import android.view.MotionEvent
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import com.phoneuse.service.PhoneUseAccessibilityService
 import kotlin.math.*
 
-/** Shared renderer for the chat, expanded voice panel and small non-interactive overlay. */
+/** Shared renderer for the chat, expanded voice panel and compact voice overlay. */
 internal class VoiceOrb(context: Context, private val island: Boolean = false) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wave = Path()
@@ -117,21 +119,69 @@ internal class MiniVoiceOrb {
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val density = service.resources.displayMetrics.density
         val size = (36 * density).roundToInt()
+        val interactive = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("interactive", false)
         val params = WindowManager.LayoutParams((104 * density).roundToInt(), size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or (if (interactive) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 y = (6 * density).roundToInt()
                 setTitle("Voice activity")
             }
         val orb = VoiceOrb(service, island = true).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        if (interactive) enableControls(orb, service, wm, params)
         try {
             wm.addView(orb, params)
             windows = wm
             view = orb
         } catch (_: RuntimeException) {
             // The service can disconnect while the window is being attached. Notification stays available.
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun enableControls(orb: View, service: PhoneUseAccessibilityService, wm: WindowManager, params: WindowManager.LayoutParams) {
+        orb.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        orb.contentDescription = "Return to voice chat. Hold to end."
+        orb.setOnClickListener {
+            runCatching { service.startActivity(Intent(service, com.phoneuse.ui.MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+        }
+        orb.setOnLongClickListener {
+            service.stopService(Intent(service, LiveVoiceService::class.java))
+            true
+        }
+        var x = 0f
+        var y = 0f
+        var startX = 0
+        var startY = 0
+        var moved = false
+        val slop = android.view.ViewConfiguration.get(service).scaledTouchSlop
+        orb.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    x = event.rawX
+                    y = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - x
+                    val dy = event.rawY - y
+                    if (moved || abs(dx) > slop || abs(dy) > slop) {
+                        moved = true
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        val bounds = wm.currentWindowMetrics.bounds
+                        val limit = ((bounds.width() - v.width) / 2).coerceAtLeast(0)
+                        params.x = (startX + dx.roundToInt()).coerceIn(-limit, limit)
+                        params.y = (startY + dy.roundToInt()).coerceIn(0, (bounds.height() - v.height).coerceAtLeast(0))
+                        runCatching { wm.updateViewLayout(v, params) }
+                    }
+                }
+            }
+            moved
         }
     }
 

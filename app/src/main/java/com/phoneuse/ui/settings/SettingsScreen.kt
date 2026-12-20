@@ -189,6 +189,10 @@ fun SettingsScreen(
         taskRows = taskMemory.rows()
         onDispose { taskMemory.stopObserving(listener) }
     }
+    val voiceOptions = remember(context) { context.getSharedPreferences("voice_options", android.content.Context.MODE_PRIVATE) }
+    var rate by remember { mutableStateOf(voiceOptions.getFloat("rate", 1f)) }
+    var pitch by remember { mutableStateOf(voiceOptions.getFloat("pitch", 1f)) }
+    var interactive by remember { mutableStateOf(voiceOptions.getBoolean("interactive", false)) }
     var themeDialog by remember { mutableStateOf(false) }
     var deleteAllDialog by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
@@ -342,6 +346,18 @@ fun SettingsScreen(
                 ValueRow(tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
                 ValueRow(tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
                 ValueRow(tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
+                ValueRow("Speech speed", rate.toString() + "×", onClick = {
+                    rate = when (rate) { 1f -> 1.15f; 1.15f -> 1.3f; 1.3f -> .85f; else -> 1f }
+                    voiceOptions.edit().putFloat("rate", rate).apply()
+                })
+                ValueRow("Voice pitch", pitch.toString() + "×", onClick = {
+                    pitch = when (pitch) { 1f -> 1.1f; 1.1f -> 1.2f; 1.2f -> .9f; else -> 1f }
+                    voiceOptions.edit().putFloat("pitch", pitch).apply()
+                })
+                SwitchRow("Interactive voice island", "Tap to return, drag to move, hold to end voice. Applies when the island next appears.", interactive) { enabled ->
+                    interactive = enabled
+                    voiceOptions.edit().putBoolean("interactive", enabled).apply()
+                }
                 com.phoneuse.voice.AlarmVoiceSetting { enabled, change ->
                     SwitchRow(tr("Voice approval for alarms", "알람 음성 승인"),
                         tr("Reads alarms aloud, then listens for “approve alarm” or “cancel” for 5 seconds. Anyone nearby could answer. Requires offline speech and the phone speaker.",
@@ -414,20 +430,56 @@ fun SettingsScreen(
     }
 
     if (showTasks) {
+        var editing by remember { mutableStateOf<com.phoneuse.taskmemory.LocalTaskMemory.Row?>(null) }
+        var alias by remember { mutableStateOf("") }
+        var invalid by remember { mutableStateOf(false) }
+        var deleting by remember { mutableStateOf(false) }
+        val selected = editing
         AlertDialog(
-            onDismissRequest = { showTasks = false },
+            onDismissRequest = { if (selected == null) showTasks = false else editing = null },
             containerColor = c.surface,
-            title = { Text(tr("Local task memory", "기기 작업 기억"), color = c.text) },
+            title = { Text(if (deleting && selected != null) "Forget task?" else "Local task memory", color = c.text) },
             text = {
-                Text(
-                    if (taskRows.isEmpty()) tr("No verified commands saved yet.", "아직 저장된 명령이 없어요.")
-                    else taskRows.joinToString("\n\n"),
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    color = c.text,
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (selected != null) {
+                        Text(selected.title, color = c.text)
+                        if (!deleting) {
+                            androidx.compose.material3.OutlinedTextField(
+                                value = alias, onValueChange = { alias = it; invalid = false },
+                                label = { Text("Shortcut name") }, singleLine = true, isError = invalid,
+                            )
+                            Text(if (invalid) "Use a unique name with 2–36 letters, spaces or digits."
+                                else "Say “Run " + alias.ifBlank { "night mode" } + "”. Clear the name to remove the shortcut.", color = c.text)
+                        }
+                    } else {
+                        if (taskRows.isEmpty()) Text("No verified commands saved yet.", color = c.text)
+                        for (row in taskRows) {
+                            val plan = row.id.startsWith("plan:")
+                            Text(row.alias?.let { "Run $it" } ?: row.title, color = c.text, fontSize = 16.sp)
+                            if (row.alias != null) Text(row.title, color = c.text, fontSize = 13.sp)
+                            Text("Verified ×${row.count}" + if (plan) " · Stopped ×${row.failures}" else "", color = c.text, fontSize = 13.sp)
+                            Row {
+                                if (plan) TextButton(onClick = {
+                                    editing = row; deleting = false; alias = row.alias.orEmpty(); invalid = false
+                                }) { Text("Name shortcut", color = c.accentText) }
+                                TextButton(onClick = { editing = row; deleting = true }) { Text("Forget", color = c.danger) }
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { showTasks = false }) { Text(tr("Close", "닫기"), color = c.text) }
+                TextButton(onClick = {
+                    when {
+                        selected == null -> showTasks = false
+                        deleting -> { taskMemory.remove(selected); editing = null }
+                        taskMemory.rename(selected, alias) -> editing = null
+                        else -> invalid = true
+                    }
+                }) { Text(if (selected == null) "Close" else if (deleting) "Forget" else "Save", color = c.text) }
+            },
+            dismissButton = {
+                if (selected != null) TextButton(onClick = { editing = null }) { Text("Cancel", color = c.text) }
             },
         )
     }
@@ -539,6 +591,7 @@ fun SettingsScreen(
                 deleteAllDialog = false
                 scope.launch {
                     val line = onDeleteAll()
+                    taskMemory.clear()
                     Toast.makeText(context, line, Toast.LENGTH_SHORT).show()
                 }
             },

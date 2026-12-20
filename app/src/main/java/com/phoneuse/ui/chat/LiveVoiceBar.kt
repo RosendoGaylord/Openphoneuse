@@ -102,7 +102,12 @@ internal fun VoicePanel(phase: String, minimize: () -> Unit) {
                 AndroidView(factory = { VoiceOrb(it) }, modifier = Modifier.sizeIn(maxWidth = 390.dp, maxHeight = 390.dp)
                     .fillMaxSize().aspectRatio(1f))
             }
-            Text(label, color = tint, fontSize = 22.sp)
+            Text(if (label == "Paused") "Paused · listening for Continue" else label, color = tint, fontSize = 18.sp)
+            if (speaking) {
+                androidx.compose.material3.TextButton(onClick = { com.phoneuse.app.ReadAloud.stop() }) {
+                    Text("Interrupt reply", color = Color.White)
+                }
+            }
             Spacer(Modifier.height(26.dp))
             Text("End voice", Modifier.clip(RoundedCornerShape(32.dp)).background(Color(0xFF50232F))
                 .clickable(role = Role.Button) { context.stopService(Intent(context, LiveVoiceService::class.java)) }

@@ -18,6 +18,8 @@ object ReadAloud {
     private const val UTTERANCE = "phoneuse-reply"
 
     private var tts: TextToSpeech? = null
+    private var rate = 1f
+    private var pitch = 1f
     private var ready = false
     private var pending: Pair<String, Locale>? = null
 
@@ -35,6 +37,9 @@ object ReadAloud {
     /** Reads [text] (Markdown marks dropped) in [language] (a BCP-47 tag; null = the device language). */
     @Synchronized
     fun speak(context: Context, text: String, language: String? = null) {
+        val options = context.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
+        rate = options.getFloat("rate", 1f)
+        pitch = options.getFloat("pitch", 1f)
         val plain = plain(text)
         if (plain.isBlank()) return
         val locale = language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
@@ -96,6 +101,8 @@ object ReadAloud {
 
     private fun say(engine: TextToSpeech, text: String, locale: Locale) {
         if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
+        engine.setSpeechRate(rate)
+        engine.setPitch(pitch)
         // Long answers go in pieces the engine accepts; the first flushes whatever was being read.
         val max = TextToSpeech.getMaxSpeechInputLength() - 1
         val parts = text.chunked(max)
