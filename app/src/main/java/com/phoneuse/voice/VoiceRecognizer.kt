@@ -3,6 +3,8 @@ package com.phoneuse.voice
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -43,7 +45,7 @@ class VoiceRecognizer(
     private var session = 0
 
     /** Which recognizer this device offers; [VoiceEngine.Dialog] means the caller shows the system dialog. */
-    val engine: VoiceEngine by lazy { detectEngine(context) }
+    val engine: VoiceEngine get() = preferredEngine()
 
     /**
      * Opens the mic. It waits [waitSeconds] for the first words and [pauseSeconds] after the last ones, however
@@ -60,11 +62,13 @@ class VoiceRecognizer(
     }
 
     private fun begin(start: VoiceStart) {
-        val engine = engine
+        val engine = preferredEngine()
         if (engine == VoiceEngine.Dialog) {
             emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
             return
         }
+        val offline = engine == VoiceEngine.OnDevice
+        val effectiveStart = if (offline) start.copy(languageTag = offlineLanguage(start.languageTag)) else start
         val id = ++session
         main.removeCallbacksAndMessages(null)
         dictation?.close()
@@ -78,15 +82,15 @@ class VoiceRecognizer(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, start.languageTag)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, start.languageTag)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, effectiveStart.languageTag)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, effectiveStart.languageTag)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         // A draft input asks the service to listen on through pauses. No other request carries a length or a
         // silence extra: without a segmented session they put Google's service into a mode whose final is empty.
-        val segmented = asksForSegments(Build.VERSION.SDK_INT, start.pauseSeconds, engine)
+        val segmented = asksForSegments(Build.VERSION.SDK_INT, effectiveStart.pauseSeconds, engine)
         if (segmented) intent.withSegmentedSession()
         // A start that fails is reported through the listener, like any other recognizer error.
-        val started = DictationSession(r, intent, start, segmented, Listener(id, start))
+        val started = DictationSession(r, intent, effectiveStart, segmented, Listener(id, effectiveStart, offline))
         dictation = started
         started.listen()
     }
@@ -183,7 +187,7 @@ class VoiceRecognizer(
         _state.value = _state.value.reduce(event)
     }
 
-    private inner class Listener(private val id: Int, private val start: VoiceStart) : RecognitionListener {
+    private inner class Listener(private val id: Int, private val start: VoiceStart, private val offline: Boolean) : RecognitionListener {
         private var nextAudioReport = 0L
 
         private fun reportAudioActivity() {
@@ -235,6 +239,10 @@ class VoiceRecognizer(
                 // speech service down under this one. A kept recognizer then fails every start until it is made anew.
                 releaseRecognizer()
                 begin(retry)
+            } else if (!offline && voiceErrorOf(error) in listOf(VoiceError.NETWORK, VoiceError.LANGUAGE, VoiceError.UNAVAILABLE) && onDeviceAvailable() && _state.value.partial.isBlank()) {
+                releaseRecognizer()
+                forceOfflineNext = true
+                begin(start)
             } else {
                 val heard = _state.value.partial
                 session++
@@ -247,6 +255,25 @@ class VoiceRecognizer(
         private fun texts(bundle: Bundle?): List<String> =
             bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
     }
+
+    private var forceOfflineNext = false
+
+    private fun onDeviceAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+
+    private fun preferredEngine(): VoiceEngine {
+        val connected = runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork ?: return@runCatching false
+            cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }.getOrDefault(false)
+        if ((forceOfflineNext || !connected) && onDeviceAvailable()) return VoiceEngine.OnDevice
+        forceOfflineNext = false
+        return detectEngine(context)
+    }
+
+    /** Offline dictation supports English (India) and Hindi (India) only. */
+    private fun offlineLanguage(tag: String): String = if (tag.startsWith("hi", ignoreCase = true)) "hi-IN" else "en-IN"
 
     companion object {
         private const val TAG = "VoiceRecognizer"
