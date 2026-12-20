@@ -198,6 +198,9 @@ fun SettingsScreen(
     var styleDialog by remember { mutableStateOf(false) }
     var aboutDialog by remember { mutableStateOf(false) }
     var choice by rememberSaveable { mutableStateOf<Choice?>(null) }
+    var phoneIndexOpen by rememberSaveable { mutableStateOf(false) }
+    val phoneCatalog by com.phoneuse.taskmemory.PhoneIndex.catalog.collectAsState()
+    val scanFailed by com.phoneuse.taskmemory.PhoneIndex.error.collectAsState()
     var permissionsOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
@@ -220,6 +223,7 @@ fun SettingsScreen(
     val readAloud by settings.readAloud.collectAsState(false)
     val screenContent by settings.screenContent.collectAsState(ScreenContent.ALL)
 
+    if (phoneIndexOpen) PhoneIndexDialog(resumeTick) { phoneIndexOpen = false }
     if (permissionsOpen) {
         BackHandler { permissionsOpen = false }
         PermissionsPage(permissions, onBack = { permissionsOpen = false }, modifier = modifier)
@@ -301,6 +305,9 @@ fun SettingsScreen(
             Section(tr("Connections", "연결"))
             Group {
                 SubRow(tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
+                SubRow("Phone & apps",
+                    if (scanFailed) "Tap to retry scan" else phoneCatalog?.let { "${it.packages.size} apps · Voice names and device features" } ?: "Scanning…",
+                    onClick = { phoneIndexOpen = true })
                 val missing = permissions.count { !it.granted }
                 ValueRow(
                     tr("Phone permissions", "폰 권한"),

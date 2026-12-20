@@ -57,12 +57,11 @@ internal class LaunchMemory(private val context: Context) {
 
     fun resolve(key: String, memoryOn: Boolean): Target? {
         if (key == "settings") return settings()
-        val pm = context.packageManager
-        val matches = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .filter { it.activityInfo.exported && it.activityInfo.enabled && OpenCommand.normalize(it.loadLabel(pm).toString()) == key }
-            .map { it.activityInfo.packageName }.distinct()
+        val index = PhoneIndex.scan(context) ?: return null
+        val matches = index.matches(key)
         if (matches.size > 1) return null
         matches.singleOrNull()?.let { return installed(it) }
+        PhoneIndex.customTarget(context, key, index)?.let { return installed(it) }
         if (!memoryOn) return null
         val saved = prefs.getString("open:$key", null) ?: return null
         val target = installed(saved) ?: return null
