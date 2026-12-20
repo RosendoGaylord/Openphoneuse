@@ -60,7 +60,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
             canvas.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = resources.displayMetrics.density
-            paint.color = 0x858f9df5
+            paint.color = 0x858f9df5.toInt()
             canvas.drawRoundRect(1f, 1f, w-1, h-1, h / 2, h / 2, paint)
             paint.color = when {
                 still -> 0xffabbad4.toInt()
