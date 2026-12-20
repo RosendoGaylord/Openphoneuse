@@ -29,6 +29,7 @@ internal class DictationSession(
         pauseMs = start.pauseSeconds * 1_000L,
         limitAt = start.deadlineMs,
         segmented = segmented,
+        adaptive = start.adaptive,
     )
 
     fun listen() = flow.listen()

@@ -13,6 +13,7 @@ import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ReadAloud
 import com.phoneuse.app.Source
 import com.phoneuse.app.voiceLanguageNow
+import com.phoneuse.app.dictationWaitNow
 import com.phoneuse.ui.MainActivity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -82,6 +83,7 @@ class LiveVoiceService : Service() {
     private var turn: VoiceTurn? = null
     private var active = false
     private var tag = ""
+    private var commandPause = 3
     private var misses = 0
     private var paused = false
     private var sleeping = false
@@ -132,6 +134,8 @@ class LiveVoiceService : Service() {
         islandFailed.value = false
         scope.launch { watchIsland() }
         scope.launch {
+            commandPause = AppGraph.dictationWaitNow()
+            if (!active) return@launch
             tag = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
             val input = VoiceRecognizer(applicationContext, ::heard, {}, {}, {})
             mic = input
@@ -207,7 +211,8 @@ class LiveVoiceService : Service() {
         }
         status(if (paused) "Paused" else "Listening")
         val slow = options.getBoolean("slow",false)
-        mic?.start(tag, waitSeconds = if(slow) 22 else 10, pauseSeconds = if(slow) 2 else VoiceRecognizer.SERVICE_PAUSE)
+        if (paused) mic?.start(tag, if (slow) 22 else 10, VoiceRecognizer.SERVICE_PAUSE)
+        else mic?.startCommand(tag, if (slow) 22 else 10, if (slow) maxOf(6, commandPause) else commandPause)
     }
 
     private fun heard(words: String) {

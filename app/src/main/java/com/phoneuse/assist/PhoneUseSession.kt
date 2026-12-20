@@ -347,7 +347,7 @@ private fun AssistSheet(
                 val language = AppGraph.voiceLanguageNow()
                 val wait = savedWait.await()
                 if (!inputChosen && windowInfo.isWindowFocused && mayListen()) {
-                    voice.start(speechLanguageTag(language, Locale.getDefault()), wait, VoiceRecognizer.SERVICE_PAUSE)
+                    voice.startCommand(speechLanguageTag(language, Locale.getDefault()), wait, wait)
                 }
             }
             suggestions = AssistSuggestions.NONE

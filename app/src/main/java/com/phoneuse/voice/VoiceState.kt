@@ -128,6 +128,7 @@ internal data class VoiceStart(
     val pauseSeconds: Int,
     val deadlineMs: Long,
     private val reconnected: Boolean = false,
+    val adaptive: Boolean = false,
 ) {
     fun reconnectAfter(error: Int, state: VoiceState): VoiceStart? =
         if (shouldReconnect(error, state.partial, reconnected, state.listening)) copy(reconnected = true) else null

@@ -26,6 +26,7 @@ internal class DictationFlow(
     private val pauseMs: Long = waitMs,
     private val limitAt: Long = host.now() + MAX_SESSION_MS,
     private val segmented: Boolean = false,
+    private val adaptive: Boolean = false,
 ) {
     interface Host {
         fun now(): Long
@@ -60,7 +61,7 @@ internal class DictationFlow(
         fun error(code: Int)
     }
 
-    private val window = DictationWindow(waitMs, pauseMs, host.now())
+    private val window = DictationWindow(waitMs, pauseMs, host.now(), adaptive)
 
     /** The utterance whose callbacks count. Callbacks of older ones are ignored. */
     private var turn = 0
@@ -167,7 +168,7 @@ internal class DictationFlow(
         val now = host.now()
         window.endOfSpeech(now)
         if (stopping) return
-        val pause = minOf(pauseMs, untilLimit(now))
+        val pause = minOf(window.pauseFor(window.text), untilLimit(now))
         host.after(
             when {
                 // Words are in flight, so only the pause after them is left to wait.
@@ -214,6 +215,11 @@ internal class DictationFlow(
     fun error(id: Int, code: Int) {
         if (!hears(id)) return
         val kind = voiceErrorOf(code)
+        if (adaptive && (window.hasUnconfirmedWords || (window.hasConfirmedWords &&
+                kind != VoiceError.NO_MATCH && kind != VoiceError.BUSY))) {
+            fail(code)
+            return
+        }
         when {
             kind == VoiceError.NO_MATCH -> complete(null)
             // The service was not ready for another utterance yet. Ask again while the wait lasts.
@@ -250,6 +256,10 @@ internal class DictationFlow(
         val now = host.now()
         open = false
         host.clearTimer()
+        if (adaptive && words == null && window.hasUnconfirmedWords) {
+            fail(7) // No final transcript. Return the draft to the caller instead.
+            return
+        }
         window.complete(words, now)
         val remaining = remaining(now)
         // Opening the mic again for the last moment of the wait would only start it and stop it.
@@ -278,7 +288,12 @@ internal class DictationFlow(
         if (stopping || closed) return
         // The pause ran out after an end of speech. A service that was asked to listen on has had the whole pause
         // to return those words, so nothing more is waited for. At the session's limit the words in flight are.
-        if (segmented && ended && host.now() < limitAt) speaking = false
+        if (adaptive && host.now() >= limitAt && speaking) {
+            close()
+            host.error(7)
+            return
+        }
+        if (segmented && ended && host.now() < limitAt && !(adaptive && window.hasUnconfirmedWords)) speaking = false
         host.endOfSpeech()
         stop()
     }

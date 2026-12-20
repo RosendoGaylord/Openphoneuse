@@ -84,8 +84,10 @@ internal class VoiceRobot {
         line(44f,14f,44f,7f,4f,ink)
         dot(44f,7f,4.6f,ink)
         dot(44f,7f,2.6f+level,light)
-        box(15f,22f,58f,15f,6f,ink)
-        box(17f,24f,54f,11f,4f,light)
+        val listen = if (!quiet && !working && !speech) level.coerceIn(0f, 1f) else 0f
+        val lift = 4f * listen
+        box(15f-lift,22f-lift,58f+2f*lift,15f+lift,6f,ink)
+        box(17f-lift,24f-lift,54f+2f*lift,11f+lift,4f,light)
         box(19f,10f,50f,37f,15f,ink)
         p.shader=shell
         drawRoundRect(21f,12f,67f,45f,13f,13f,p)
@@ -98,7 +100,7 @@ internal class VoiceRobot {
             val y = if(typing) 29f else 26.5f
             if (blink || (pressed && i==1)) line(x-2.6f,y,x+2.6f,y,2.4f,light)
             else {
-                box(x-3f,y-4.4f,6f,8.8f,3f,light)
+                box(x-3f,y-4.4f-listen,6f,8.8f+2f*listen,3f,light)
                 dot(x-1f,y-2f,1.2f,snow)
             }
             dot(30f+28f*i,33f,1.7f,0xffff97bc.toInt())

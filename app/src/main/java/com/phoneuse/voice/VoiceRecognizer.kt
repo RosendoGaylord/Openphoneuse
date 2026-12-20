@@ -43,6 +43,7 @@ class VoiceRecognizer(
 
     /** Bumped by every start and cancel, so callbacks from an older session are ignored. */
     private var session = 0
+    private var adaptiveCommand = false
 
     /** Which recognizer this device offers; [VoiceEngine.Dialog] means the caller shows the system dialog. */
     val engine: VoiceEngine get() = engines().first()
@@ -61,6 +62,11 @@ class VoiceRecognizer(
         begin(VoiceStart(languageTag, waitSeconds, pauseSeconds, deadlineMs))
     }
 
+    internal fun startCommand(tag: String, waitSeconds: Int, pauseSeconds: Int) {
+        val deadline = SystemClock.uptimeMillis() + DictationFlow.MAX_SESSION_MS
+        begin(VoiceStart(tag, waitSeconds, pauseSeconds, deadline, adaptive = true))
+    }
+
     internal fun listenLocally(tag: String) {
         val deadline = SystemClock.uptimeMillis() + DictationFlow.MAX_SESSION_MS
         begin(VoiceStart(tag,12,SERVICE_PAUSE,deadline),listOf(VoiceEngine.OnDevice))
@@ -71,6 +77,7 @@ class VoiceRecognizer(
         val id = ++session
         main.removeCallbacksAndMessages(null)
         dictation?.close()
+        adaptiveCommand = start.adaptive
         emit(VoiceEvent.Start)
         val offline = engine == VoiceEngine.OnDevice
         val effectiveStart = if (offline) start.copy(languageTag = offlineLanguage(start.languageTag)) else start
@@ -179,6 +186,18 @@ class VoiceRecognizer(
     }
 
     private fun finish(results: List<String>, timedOut: Boolean = false) {
+        // Never execute a preview on a provider timeout or an unfinished conjunction.
+        if (adaptiveCommand && (timedOut || results.none { it.isNotBlank() } ||
+                unfinishedCommand(results.firstOrNull().orEmpty()))) {
+            val draft = finalText(_state.value, results)
+            session++
+            main.removeCallbacksAndMessages(null)
+            dictation?.close()
+            if (timedOut) releaseRecognizer()
+            emit(VoiceEvent.Failed(VoiceError.NO_MATCH))
+            if (draft != null) onInterrupted(draft)
+            return
+        }
         val text = finalText(_state.value, results)
         session++
         main.removeCallbacksAndMessages(null)
@@ -241,7 +260,7 @@ class VoiceRecognizer(
         override fun onError(error: Int) = current {
             val retry = start.reconnectAfter(error, _state.value)
             // A manual stop that ends in "no match" still has whatever was heard.
-            if (_state.value.partial.isNotBlank() && voiceErrorOf(error) == VoiceError.NO_MATCH) {
+            if (!start.adaptive && _state.value.partial.isNotBlank() && voiceErrorOf(error) == VoiceError.NO_MATCH) {
                 finish(emptyList())
             } else if (retry != null) {
                 // Destroying another recognizer of this app (the assistant's voice sheet has its own) can shut the

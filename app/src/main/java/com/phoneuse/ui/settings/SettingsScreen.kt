@@ -561,7 +561,7 @@ fun SettingsScreen(
             Choice.VOICE -> ChoiceDialog(tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, close) { v -> scope.launch { settings.setVoiceLanguage(v) } }
             Choice.DICTATION_WAIT -> ChoiceDialog(
                 tr("Dictation wait time", "받아쓰기 대기 시간"), DICTATION_WAIT_LABELS, dictationWait, close,
-                note = tr("How long the mic waits for your first word. In the chat box and the floating panel it also waits this long through a pause.", "마이크가 첫마디를 기다리는 시간이에요. 채팅 입력창과 플로팅 패널에서는 말하다 멈췄을 때도 이만큼 기다려요."),
+                note = tr("Sets the pause between phrases for dictation, Talk right away and live voice. Quick commands like flashlight on finish sooner. Unfinished phrases can wait longer.", "받아쓰기, 바로 말하기와 음성 대화에서 말 사이의 대기 시간이에요. 짧은 명령은 더 빨리 끝나고 미완성 문장은 더 기다릴 수 있어요."),
             ) { seconds -> scope.launch { settings.setDictationWaitSeconds(seconds) } }
             Choice.SCREEN -> ChoiceDialog(
                 tr("Screen content sent to the model", "모델에 보내는 화면 내용"), SCREEN_LABELS, screenContent, close,
