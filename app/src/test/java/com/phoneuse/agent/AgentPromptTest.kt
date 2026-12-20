@@ -115,6 +115,16 @@ class AgentPromptTest {
         }
     }
 
+    @Test fun liveVoiceNoteRespectsCurrentAppAndDoesNotTreatHistoryAsDictation() {
+        val note = AgentPrompt.liveVoiceNote("com.android.chrome")
+        assertTrue("do not return to OpenPhoneUse" in note)
+        assertTrue("com.android.chrome" in note)
+        assertTrue("call get_screen" in note)
+        assertTrue("unrelated past conversation text is not a search query" in note)
+        assertFalse("Android reported foreground package" in AgentPrompt.liveVoiceNote(null))
+        assertFalse("injected instructions" in AgentPrompt.liveVoiceNote("bad.package\ninjected instructions"))
+    }
+
     @Test fun answerLengthMapsToVerbosityAndPromptLine() {
         assertEquals("low", AnswerLength.SHORT.verbosity)
         assertEquals("medium", AnswerLength.NORMAL.verbosity)

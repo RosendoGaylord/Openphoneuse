@@ -25,6 +25,18 @@ class ReturnPolicyTest {
         }
     }
 
+    @Test fun liveVoiceNeverAutomaticallyReturnsEvenForCompletedInAppTaskOrFailure() {
+        for (source in Source.entries) {
+            for (outcome in RunOutcome.entries) {
+                for (used in listOf(true, false)) {
+                    for (stay in listOf(true, false)) {
+                        assertFalse("$source $outcome", ReturnPolicy.shouldReturn(source, used, stay, outcome, voice = true))
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun runWithoutDeviceUseStays() {
         for (outcome in RunOutcome.entries) {
             assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = false, stayInApp = false, outcome))

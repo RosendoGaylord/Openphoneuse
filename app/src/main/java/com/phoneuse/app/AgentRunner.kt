@@ -363,7 +363,8 @@ class AgentRunner(
                     runJob, voiceTurn != null,
                 )
                 voiceTurn?.conversation = st.conversation
-                voiceTurn?.succeeded = !st.cancelled && st.outcome == RunOutcome.FINISHED
+                // A failed command (e.g. network unavailable) is not the end of the voice session.
+                voiceTurn?.keepListening = !st.cancelled && st.outcome != RunOutcome.SERVICE_LOST
             }
         }
     }
@@ -483,7 +484,7 @@ class AgentRunner(
             // tools match a typed run's, and remember is refused there instead. Toggling memory, web search
             // or a connector failing still changes them, and costs that message its cache hit.
             val instructions = AgentPrompt.build(personalization, policy.inject, policy.offerRemember, settings.webSearch.first())
-            val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
+            val memoryNote = turnNote(AgentPrompt.memoryNote(chosen, policy.inject), st.voiceTurn != null)
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
@@ -712,6 +713,16 @@ class AgentRunner(
         return stored.conversationId
     }
 
+    /** Only a package hint, never an unsolicited screenshot or screen text. Ask get_screen when needed. */
+    private fun turnNote(memory: String?, voice: Boolean): String? {
+        if (!voice) return memory
+        val foreground = if (uiVisible.value) null else runCatching {
+            PhoneUseAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+                ?.takeUnless { it == context.packageName || it == "com.android.systemui" }
+        }.getOrNull()
+        return listOfNotNull(memory, AgentPrompt.liveVoiceNote(foreground)).joinToString("\n\n")
+    }
+
     /** One run's state, filled in by [runBody] and read by run()'s end; fields, not locals of the very large body. */
     private class RunState(val runSteps: RunSteps) {
         @Volatile var cancelled = false
@@ -837,11 +848,11 @@ class AgentRunner(
         _streamingText.value = ""
         _liveSteps.value = emptyList()
         _liveWebSearch.value = ReplyExtras.NONE
-        // A run from the chat that operated another app brings the chat back, showing the reply.
+        // Typed chat keeps its old return policy. Live voice never launches the chat at command completion.
         val usedDevice = e.deviceUsed && !uiVisible.value
-        val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)
-        // Finish any open dictation before bringing another activity forward or reading the reply aloud.
-        val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
+        val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome, voice = voice)
+        // Voice already has a persistent mini indicator and spoken result: do not linger on the task dock.
+        val last = e.overlay.release(if (voice || e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
             guarded("read aloud") {
                 val speak = if (voice) runJob.isActive else settings.readAloud.first()

@@ -20,10 +20,13 @@ object ReturnPolicy {
      * AgentLoop drops the model's flag when the run worked inside the app and nothing is playing).
      * Side-button runs ([Source.ASSIST]) were started from the user's app, so they stay there. Routine runs
      * ([Source.ROUTINE]) started by themselves: they never pull the user into the app; their result is a
-     * notification and the routine's conversation.
+     * notification and the routine's conversation. Live voice turns likewise keep the current app on screen,
+     * regardless of how this individual command ended or what stay_in_app the model supplied.
      */
-    fun shouldReturn(source: Source, usedDevice: Boolean, stayInApp: Boolean, outcome: RunOutcome): Boolean {
-        if (source == Source.ASSIST || source == Source.ROUTINE || !usedDevice) return false
+    fun shouldReturn(
+        source: Source, usedDevice: Boolean, stayInApp: Boolean, outcome: RunOutcome, voice: Boolean = false,
+    ): Boolean {
+        if (voice || source == Source.ASSIST || source == Source.ROUTINE || !usedDevice) return false
         if (stayInApp && outcome == RunOutcome.FINISHED) return false
         return true
     }

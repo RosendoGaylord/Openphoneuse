@@ -26,7 +26,7 @@ class VoiceTurn(val onChat: (Long?) -> Unit) {
             field = value
             onChat(value)
         }
-    @Volatile var succeeded = false
+    @Volatile var keepListening = false
 }
 
 class LiveVoiceService : Service() {
@@ -214,6 +214,16 @@ class LiveVoiceService : Service() {
             return
         }
         misses = 0
+        if (Spoken.returnToChat(text)) {
+            desk.reset()
+            val opened = runCatching {
+                val origin = PhoneUseAccessibilityService.instance ?: this
+                val id = chat.value
+                if (id != null) MainActivity.open(origin, id)
+                else origin.startActivity(Intent(origin, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }.isSuccess
+            return reply(if (opened) "Opening OpenPhoneUse." else "Couldn't open OpenPhoneUse.")
+        }
         scope.launch {
             val answer = try { desk.handle(text) } catch(e:CancellationException) { throw e }
             catch (_:RuntimeException) { desk.reset(); "Couldn't access that control." }
@@ -233,7 +243,7 @@ class LiveVoiceService : Service() {
             if (!active) return@launch
             chat.value = next.conversation
             turn = null
-            if (!next.succeeded || next.conversation == null) {
+            if (!next.keepListening || next.conversation == null) {
                 withTimeoutOrNull(30_000) { ReadAloud.speaking.first { !it } }
                 end()
             } else afterSpeech()
