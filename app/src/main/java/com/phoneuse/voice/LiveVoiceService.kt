@@ -47,8 +47,8 @@ class LiveVoiceService : Service() {
     private suspend fun watchIsland() {
         var recoveries = 0
         combine(AppGraph.uiVisible, PhoneUseAccessibilityService.connected,
-            PhoneUseAccessibilityService.islandGeneration, islandLost) { visible, connected, generation, lost ->
-            Triple(!visible && connected, generation, lost)
+            PhoneUseAccessibilityService.islandGeneration, islandLost, RobotMotion.taskVisible) { visible, connected, generation, lost, task ->
+            Triple(!visible && connected && !task, generation, lost)
         }.collectLatest { (show, _, _) ->
             mini.hide()
             if (!active || !show) {

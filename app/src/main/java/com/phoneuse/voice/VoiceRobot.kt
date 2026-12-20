@@ -13,8 +13,9 @@ internal enum class RobotAction { FIND, TYPE, UP, DOWN, TAP, REST }
 internal object RobotMotion {
     private data class Cue(val action: RobotAction, val time: Long)
     @Volatile private var cue = Cue(RobotAction.REST, 0L)
+    val taskVisible = kotlinx.coroutines.flow.MutableStateFlow(false)
     fun show(action: RobotAction) {
-        if (LiveVoiceService.phase.value.isNotEmpty()) cue = Cue(action, SystemClock.uptimeMillis())
+        if (taskVisible.value || LiveVoiceService.phase.value.isNotEmpty()) cue = Cue(action, SystemClock.uptimeMillis())
     }
     fun reset() { cue = Cue(RobotAction.REST, 0L) }
     fun current(): RobotAction {

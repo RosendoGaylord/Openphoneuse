@@ -1,5 +1,23 @@
 package com.phoneuse.overlay
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.phoneuse.voice.RobotMotion
+import com.phoneuse.voice.VoiceOrb
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -113,20 +131,23 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
      * Adds the overlay's windows. Throws when the system refuses them (BadTokenException while the service is
      * between connections); then nothing stays added and a later show() tries again.
      */
-    fun show(conversationId: Long? = null) = onMain {
+    fun show(conversationId: Long? = null, robotTask: Boolean = false) = onMain {
         if (shown || isClosed) return@onMain
         shown = true
         closing = false
         owner.resume()
         try {
-            addWindows(conversationId)
+            if (robotTask) RobotMotion.taskVisible.value = true
+            addWindows(conversationId, robotTask)
         } catch (e: RuntimeException) {
             hide()
             throw e
         }
     }
 
-    private fun addWindows(conversationId: Long?) {
+    private var compactDock = false
+
+    private fun addWindows(conversationId: Long?, robotTask: Boolean) {
         val bp = fullScreenParams(touchable = true)
         val blockerView = View(service).apply { setOnTouchListener { _, _ -> true } }
         wm.addView(blockerView, bp)
@@ -144,14 +165,15 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         border = borderView
         borderParams = gp
 
+        compactDock = robotTask && state.value.card == null
         val dp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            if (compactDock) WindowManager.LayoutParams.WRAP_CONTENT else WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             DOCK_BASE_FLAGS or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = dockGravity
+            gravity = if (compactDock) Gravity.TOP or Gravity.CENTER_HORIZONTAL else dockGravity
             @Suppress("DEPRECATION") // the replacement (setFitInsetsTypes) does not cover IME resizing on API 30
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             title = "Luimas dock"
@@ -162,8 +184,33 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             val s by state.collectAsState()
             val clears by focusClears.collectAsState()
             val handoff = s.card as? DockCard.HandOff
-            SideEffect { setHandoff(handoff?.id) }
-            DockContent(
+            var details by remember { mutableStateOf(false) }
+            val compact = robotTask && !details && s.card == null
+            SideEffect { setDockMode(handoff?.id, compact) }
+            if (compact) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AndroidView(
+                        factory = { context ->
+                            VoiceOrb(context, island = true, task = true).apply {
+                                contentDescription = "Luimas is working. Show task controls"
+                                setOnClickListener { details = true }
+                            }
+                        },
+                        modifier = Modifier.size(74.dp, 58.dp),
+                    )
+                    Box(
+                        modifier = Modifier.size(48.dp)
+                            .semantics { contentDescription = "Stop task" }
+                            .clickable(role = Role.Button) { onStop() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(32.dp).background(Color(0xFF991F38), CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(12.dp).background(Color.White, RoundedCornerShape(3.dp)))
+                        }
+                    }
+                }
+            } else DockContent(
                 state = s,
                 draft = draft.value,
                 onDraftChange = { draft.value = it },
@@ -181,8 +228,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                     if (handoff != null && state.value.card == handoff) moveHandoff()
                 },
                 handoffSize = handoffSize,
-                collapsed = dockCollapsed,
-                onCollapse = { dockCollapsed = it },
+                collapsed = !robotTask && dockCollapsed,
+                onCollapse = { if (robotTask) details = !it else dockCollapsed = it },
                 atTop = dockAtTop,
                 onMovePanel = {
                     if (shown && !closing && state.value.card !is DockCard.HandOff && handoffId == null) {
@@ -208,6 +255,10 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     fun hide() = onMain {
         if (!shown) return@onMain
         shown = false
+        if (RobotMotion.taskVisible.value) {
+            RobotMotion.reset()
+            RobotMotion.taskVisible.value = false
+        }
         displayManager.unregisterDisplayListener(displayListener)
         for (v in listOfNotNull(dock, border, blocker)) runCatching { wm.removeView(v) }
         dock = null
@@ -399,9 +450,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         applyState()
     }
 
-    private fun setHandoff(id: Long?) {
-        if (!shown || handoffId == id) return
+    private fun setDockMode(id: Long?, compact: Boolean) {
+        if (!shown || (handoffId == id && compactDock == compact)) return
         val params = dockParams ?: return
+        compactDock = compact
+        if (compact) inputFocusable = false
         handoffId = id
         handoffAtBottom = false
         movedFrom = null
@@ -409,8 +462,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         handoffSize = null
         params.y = 0
         params.x = 0
-        params.width = if (id == null) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
-        params.gravity = if (id == null) dockGravity else Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        params.width = if (id == null && !compact) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
+        params.gravity = if (id == null && !compact) dockGravity else Gravity.TOP or Gravity.CENTER_HORIZONTAL
         // Handoff positions use display coordinates. Apply the safe insets once, in positionHandoff.
         params.flags = withFlag(params.flags, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, id != null)
         params.fitInsetsTypes = if (id == null) dockFitInsets else 0

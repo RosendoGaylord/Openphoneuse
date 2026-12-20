@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
  * The overlay side of one run. Nothing is shown and no touches are blocked until [engage]; once engaged,
  * [release] always gives touches back and hides the overlay, whatever happened.
  */
-internal class OverlaySession(private val onStop: () -> Unit, private val onSteer: (String) -> Boolean) {
+internal class OverlaySession(private val onStop: () -> Unit, private val robotTask: Boolean = false, private val onSteer: (String) -> Boolean) {
     @Volatile
     private var overlay: OverlayManager? = null
 
@@ -85,7 +85,7 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
         manager.state.value = AgentUiState(AgentPhase.THINKING, listOf(firstLine), null)
         manager.setBlocking(true)
         return try {
-            manager.show(conversationId)
+            manager.show(conversationId, robotTask)
             true
         } catch (e: RuntimeException) {
             Log.w("Luimas", "overlay refused (attempt ${attempt + 1})", e)

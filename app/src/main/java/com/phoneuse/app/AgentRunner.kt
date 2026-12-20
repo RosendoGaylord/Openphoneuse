@@ -282,7 +282,8 @@ class AgentRunner(
             finishing = false
             runSource = source
             _currentTask.value = text.trim()
-            val o = OverlaySession(onStop = { stop() }, onSteer = { steer(it) })
+            val o = OverlaySession(onStop = { stop() }, onSteer = { steer(it) },
+                robotTask = source == Source.ASSIST || voiceTurn != null)
             overlay = o
             session = o
             // Lazy: the job is published before it can run, so stop() can never miss it.
@@ -852,7 +853,7 @@ class AgentRunner(
         val usedDevice = e.deviceUsed && !uiVisible.value
         val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome, voice = voice)
         // Voice already has a persistent mini indicator and spoken result: do not linger on the task dock.
-        val last = e.overlay.release(if (voice || e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
+        val last = e.overlay.release(if (voice || e.source == Source.ASSIST || e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
             guarded("read aloud") {
                 val speak = if (voice) runJob.isActive else settings.readAloud.first()

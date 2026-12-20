@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /** Shared renderer for the chat, expanded voice panel and compact voice overlay. */
-internal class VoiceOrb(context: Context, private val island: Boolean = false) : View(context) {
+internal class VoiceOrb(context: Context, private val island: Boolean = false, private val task: Boolean = false) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wave = Path()
     private val robot = if (island) VoiceRobot() else null
@@ -66,7 +66,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false) :
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width == 0 || height == 0) return
-        val phase = LiveVoiceService.phase.value
+        val phase = if (task) "Working" else LiveVoiceService.phase.value
         if (phase.isEmpty() && island) return
         val still = phase.isEmpty() || phase == "Paused" || phase.startsWith("Standby")
         val animate = !still && ValueAnimator.areAnimatorsEnabled()
