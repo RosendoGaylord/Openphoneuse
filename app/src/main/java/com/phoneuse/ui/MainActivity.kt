@@ -427,7 +427,7 @@ private fun AppRoot(
         try {
             AppGraph.connectors.store.load()
         } catch (e: Exception) {
-            android.util.Log.w("PhoneUse", "loading connectors failed", e)
+            android.util.Log.w("Luimas", "loading connectors failed", e)
         }
     }
     val connectorsSummary = (listOfNotNull("Google".takeIf { connectorGoogle?.connected == true }) + connectorServers.filter { it.enabled }.map { it.name })

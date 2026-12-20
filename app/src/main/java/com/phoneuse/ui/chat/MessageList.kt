@@ -161,7 +161,7 @@ fun MessageList(
 
 fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(ClipboardManager::class.java) ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("OpenPhoneUse", text))
+    cm.setPrimaryClip(ClipData.newPlainText("Luimas", text))
     // Android 13+ shows its own confirmation.
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, tr("Copied", "복사했어요"), Toast.LENGTH_SHORT).show()
 }

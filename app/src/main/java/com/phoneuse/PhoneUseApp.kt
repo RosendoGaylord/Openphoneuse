@@ -12,7 +12,7 @@ class PhoneUseApp : Application() {
         updateLanguage(resources.configuration)
         // OSM tile policy: identify the app; keep tiles in the cache dir (no storage permission needed).
         Configuration.getInstance().apply {
-            userAgentValue = "PhoneUse/${BuildConfig.VERSION_NAME}"
+            userAgentValue = "Luimas/${BuildConfig.VERSION_NAME}"
             osmdroidBasePath = File(cacheDir, "osmdroid")
             osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
         }

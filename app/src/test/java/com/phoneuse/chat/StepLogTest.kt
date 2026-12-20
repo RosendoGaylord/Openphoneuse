@@ -21,7 +21,7 @@ class StepLogTest {
     }
 
     @Test fun theModelsSentenceFollowsTheAppsOwnLinesAndIsMarkedAsTheModels() {
-        val own = "OpenPhoneUse tapped the screen. OpenPhoneUse couldn't confirm the outcome."
+        val own = "Luimas tapped the screen. Luimas couldn't confirm the outcome."
         val step = StepLog("Tap Send", own, "The message was sent.")
         Lang.korean = false
         assertEquals("$own\nThe assistant saw: The message was sent.", step.detailText)

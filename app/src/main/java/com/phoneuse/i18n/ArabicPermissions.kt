@@ -4,8 +4,8 @@ package com.phoneuse.i18n
 internal val arabicPermissions: Map<String, String> = mapOf(
     "Accessibility service" to "خدمة إمكانية الوصول",
     "Reads the screen and taps for you" to "تقرأ الشاشة وتنقر نيابةً عنك",
-    "If OpenPhoneUse is greyed out in the list: Settings › Apps › OpenPhoneUse › top-right ⋮ › Allow restricted settings, then turn it on again." to
-        "إذا ظهر OpenPhoneUse باهتاً في القائمة: الإعدادات › التطبيقات › OpenPhoneUse › القائمة ⋮ في أعلى الشاشة › السماح بالإعدادات المقيّدة، ثم فعّله مرة أخرى.",
+    "If Luimas is greyed out in the list: Settings › Apps › Luimas › top-right ⋮ › Allow restricted settings, then turn it on again." to
+        "إذا ظهر Luimas باهتاً في القائمة: الإعدادات › التطبيقات › Luimas › القائمة ⋮ في أعلى الشاشة › السماح بالإعدادات المقيّدة، ثم فعّله مرة أخرى.",
     "All files access" to "الوصول إلى جميع الملفات",
     "Tidies your Downloads and Photos folders" to "ينظّم مجلدي التنزيلات والصور",
     "Notifications" to "الإشعارات",
@@ -22,8 +22,8 @@ internal val arabicPermissions: Map<String, String> = mapOf(
     "Long tasks won't be cut off midway" to "لن تنقطع المهام الطويلة في المنتصف",
     "Couldn't open the settings screen" to "تعذّر فتح شاشة الإعدادات",
     // ui/cards/PermissionCardView.kt
-    "Turn on OpenPhoneUse in Settings. When you come back, I'll pick up where I left off." to
-        "فعّل OpenPhoneUse من الإعدادات. عندما تعود سأُكمل ما كنت أفعله.",
+    "Turn on Luimas in Settings. When you come back, I'll pick up where I left off." to
+        "فعّل Luimas من الإعدادات. عندما تعود سأُكمل ما كنت أفعله.",
     "Once you allow it, I'll pick up where I left off. I only use it when needed." to
         "بعد أن تسمح بها سأُكمل ما كنت أفعله. أستخدمها عند الحاجة فقط.",
     "Allow permission" to "السماح بالصلاحية",

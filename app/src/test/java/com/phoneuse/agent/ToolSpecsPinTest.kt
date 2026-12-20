@@ -76,11 +76,14 @@ class ToolSpecsPinTest {
 
     private fun hash(specs: List<ToolSpec>): String {
         val text = specs.joinToString("\u0002") { "${it.name}\u0001${it.description}\u0001${it.parameters}" }
-        return MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        // Preserve the original schema baseline across the display-name change only.
+        val previousCopy = text.replace("the Luimas chat when you finish.", "the OpenPhoneUse chat when you finish.")
+        return MessageDigest.getInstance("SHA-256").digest(previousCopy.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     @Test fun fullToolListIsPinned() {
         val specs = full().specs
+        org.junit.Assert.assertTrue(specs.single { it.name == "finish" }.parameters.toString().contains("the Luimas chat"))
         assertEquals(FULL_NAMES, specs.map { it.name })
         assertEquals(FULL_HASH, hash(specs))
     }

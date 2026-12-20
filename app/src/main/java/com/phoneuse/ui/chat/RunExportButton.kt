@@ -51,7 +51,7 @@ internal fun RunExportButton(messages: List<ChatMessage>, reply: ChatMessage) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { pending = preview; save.launch("OpenPhoneUse-${reply.id}.txt") }) { Text(tr("Save", "저장")) }
+            TextButton(onClick = { pending = preview; save.launch("Luimas-${reply.id}.txt") }) { Text(tr("Save", "저장")) }
         },
         dismissButton = { TextButton(onClick = { open = false; include = false }) { Text(tr("Cancel", "취소")) } },
     )

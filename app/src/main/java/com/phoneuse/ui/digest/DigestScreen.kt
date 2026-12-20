@@ -254,7 +254,7 @@ private fun AccessCard(onOpen: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(tr("Notification access is needed", "알림 읽기 권한이 필요해요"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text)
-        Text(tr("Turn on OpenPhoneUse in Settings and I'll group your incoming notifications. They stay on your phone for 7 days.", "설정에서 OpenPhoneUse를 켜면 받은 알림을 묶어 보여줘요. 알림은 폰 안에만 7일 동안 둬요."), fontSize = 13.sp, color = c.textSub)
+        Text(tr("Turn on Luimas in Settings and I'll group your incoming notifications. They stay on your phone for 7 days.", "설정에서 Luimas를 켜면 받은 알림을 묶어 보여줘요. 알림은 폰 안에만 7일 동안 둬요."), fontSize = 13.sp, color = c.textSub)
         PuButton(tr("Allow access", "권한 허용"), onOpen, Modifier.fillMaxWidth().padding(top = 10.dp), height = 44.dp, radius = 12.dp, fontSize = 14)
     }
 }

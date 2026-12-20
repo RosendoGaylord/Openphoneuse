@@ -1,7 +1,7 @@
 package com.phoneuse.agent
 
 /**
- * Where one agent step's time went, logged to logcat ("PhoneUse") to find what makes screen control slow.
+ * Where one agent step's time went, logged to logcat ("Luimas") to find what makes screen control slow.
  * Model: [firstByteMs] (response headers), [firstOutputMs] (first output item or text) and [modelMs] (whole
  * call, retries included). Tools: [toolMs] for the step's tool calls, of which [settleMs] was spent waiting for
  * the UI to settle ([settle] says how the last wait ended) and [readMs] reading and compressing the screen.

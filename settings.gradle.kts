@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "PhoneUse"
+rootProject.name = "Luimas"
 include(":app")

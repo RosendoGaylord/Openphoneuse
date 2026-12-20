@@ -1022,7 +1022,7 @@ class AgentRunner(
     }
 
     private companion object {
-        const val TAG = "PhoneUse"
+        const val TAG = "Luimas"
         const val PROGRESS_FIRST_MS = 2_500L
         const val PROGRESS_EVERY_MS = 1_000L
         const val RESULT_LINGER_MS = 2000L

@@ -17,14 +17,14 @@ class ScreenAwake(context: Context) {
     private val waking by lazy {
         power.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
-            "OpenPhoneUse:run",
+            "Luimas:run",
         ).apply { setReferenceCounted(false) }
     }
 
     /** For runs nobody started just now (routines): keeps a lit screen on, never turns a dark one on. */
     @Suppress("DEPRECATION")
     private val keeping by lazy {
-        power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "OpenPhoneUse:routine").apply { setReferenceCounted(false) }
+        power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "Luimas:routine").apply { setReferenceCounted(false) }
     }
 
     /** Holds the screen on; [wakeUp] also turns it on when it is off. */

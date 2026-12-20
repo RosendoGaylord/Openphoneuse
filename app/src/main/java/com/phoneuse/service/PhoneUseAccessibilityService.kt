@@ -355,7 +355,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        const val TAG = "PhoneUse"
+        const val TAG = "Luimas"
         const val ACTION_DUMP = "com.phoneuse.DEBUG_DUMP"
         const val ACTION_TAP = "com.phoneuse.DEBUG_TAP"
         const val ACTION_OVERLAY = "com.phoneuse.DEBUG_OVERLAY"

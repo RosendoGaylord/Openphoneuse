@@ -165,7 +165,7 @@ class McpOAuth(
     /** RFC 7591 registration of a public client (PKCE, no secret unless the server insists). */
     suspend fun register(endpoint: String, redirectUri: String): Pair<String, String?> {
         val body = buildJsonObject {
-            put("client_name", "OpenPhoneUse")
+            put("client_name", "Luimas")
             putJsonArray("redirect_uris") { add(redirectUri) }
             putJsonArray("grant_types") {
                 add("authorization_code")

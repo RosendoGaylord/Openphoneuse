@@ -11,6 +11,6 @@ class ArabicTest {
         assertEquals("الإعدادات", ArabicStrings.translate("Settings"))
         assertEquals("ثانيتان", ArabicStrings.translate("2 seconds"))
         assertEquals("999999999999 seconds", ArabicStrings.translate("999999999999 seconds"))
-        assertEquals("OpenPhoneUse", ArabicStrings.translate("OpenPhoneUse"))
+        assertEquals("Luimas", ArabicStrings.translate("Luimas"))
     }
 }

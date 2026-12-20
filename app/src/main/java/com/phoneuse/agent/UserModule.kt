@@ -31,7 +31,7 @@ internal class UserModule(private val gate: UserGate) : ToolModule {
     }
 
     private companion object {
-        private val LOG: java.util.logging.Logger = java.util.logging.Logger.getLogger("PhoneUse")
+        private val LOG: java.util.logging.Logger = java.util.logging.Logger.getLogger("Luimas")
         private val USER_TEXT = setOf("ask_user")
 
         val SPECS: List<ToolSpec> = listOf(

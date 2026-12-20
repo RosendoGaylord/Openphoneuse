@@ -35,7 +35,7 @@ internal class StepProgress(private val emit: suspend (AgentEvent) -> Unit) {
 
     private fun detail(id: Int, fact: ActionFact): AgentEvent.StepDetail {
         val direct = if (fact.repeatKey != null && fact.repeatKey == previousTap) fact.detail() + " " + tr(
-            "OpenPhoneUse tried the same control again.", "OpenPhoneUse가 같은 항목을 다시 조작했어요.",
+            "Luimas tried the same control again.", "Luimas가 같은 항목을 다시 조작했어요.",
         ) else fact.detail()
         return AgentEvent.StepDetail(id, direct, fact.uncertain)
     }

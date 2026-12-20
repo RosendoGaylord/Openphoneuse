@@ -121,7 +121,7 @@ class AndroidCalendarSource(private val context: Context, private val zone: () -
                 },
             )
         } catch (e: Exception) {
-            android.util.Log.w("PhoneUse", "reminder insert failed: ${e.javaClass.simpleName}")
+            android.util.Log.w("Luimas", "reminder insert failed: ${e.javaClass.simpleName}")
         }
         return id
     }

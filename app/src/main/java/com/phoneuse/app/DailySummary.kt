@@ -93,7 +93,7 @@ object DailySummary {
 }
 
 /**
- * Settings "방해하지 않는 시간": inside the quiet hours OpenPhoneUse's notifications go to a low-importance channel,
+ * Settings "방해하지 않는 시간": inside the quiet hours Luimas's notifications go to a low-importance channel,
  * so they arrive without sound or vibration (a channel's importance is what the platform honours).
  */
 object QuietChannel {

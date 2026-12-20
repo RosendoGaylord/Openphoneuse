@@ -135,7 +135,7 @@ fun rememberCardActionRunner(onPrompt: (String) -> Unit): (CardAction) -> Unit {
         { action ->
             runCardAction(context, action, onRequestPermission = { request ->
                 if (PermissionFlow.settingsPage(request) == PermissionFlow.SettingsPage.NOTIFICATION_LISTENER) {
-                    Toast.makeText(context, tr("Turn on OpenPhoneUse in the list", "목록에서 OpenPhoneUse를 켜 주세요"), Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, tr("Turn on Luimas in the list", "목록에서 Luimas를 켜 주세요"), Toast.LENGTH_LONG).show()
                     try {
                         pendingAccess = request.label
                         settingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

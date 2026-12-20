@@ -106,7 +106,7 @@ class PlanAuthTest {
         val first = query(PlanConfig.authorizeUrl(null, "urn:uuid:h", "http://127.0.0.1:1455/auth/callback", Pkce.generate(), "s", "n"))
         assertTrue(PlanConfig.authorizeUrl(null, "h", "r", Pkce.generate(), "s", "n").startsWith("https://auth.openai.com/api/accounts/authorize?"))
         assertEquals("dynamic_agent_client", first["client_id"])
-        assertEquals("OpenPhoneUse", first["agent_name_hint"])
+        assertEquals("Luimas", first["agent_name_hint"])
         assertEquals("urn:uuid:h", first["ext_agent_host_id"])
         assertEquals("openid profile email offline_access resource.invoke chatgpt.tokens.use.direct", first["scope"])
         assertEquals("https://api.openai.com/v1", first["resource"])
@@ -713,7 +713,7 @@ class PlanAuthTest {
         val tokens = PlanLogin(http, store, tokenClient(), port = 0).login { url ->
             val q = query(url)
             assertEquals("dynamic_agent_client", q["client_id"])
-            assertEquals("OpenPhoneUse", q["agent_name_hint"])
+            assertEquals("Luimas", q["agent_name_hint"])
             server.enqueue(tokenAnswer(q.getValue("nonce")!!, aud = "oaiapp_2", sub = "user-2"))
             back(q, "CODE", "oaiapp_2")
         }

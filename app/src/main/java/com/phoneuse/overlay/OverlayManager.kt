@@ -154,7 +154,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             gravity = dockGravity
             @Suppress("DEPRECATION") // the replacement (setFitInsetsTypes) does not cover IME resizing on API 30
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            title = "PhoneUse dock"
+            title = "Luimas dock"
         }
         val draft = PanelDraft(conversationId)
         panelDraft = draft
@@ -545,7 +545,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             PixelFormat.TRANSLUCENT,
         ).apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            title = if (touchable) "PhoneUse blocker" else "PhoneUse border"
+            title = if (touchable) "Luimas blocker" else "Luimas border"
         }
 
     private fun composeView(content: @androidx.compose.runtime.Composable () -> Unit): ComposeView =
@@ -568,7 +568,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     private companion object {
         /** A run never holds the screen on longer than this, even if the overlay is never hidden. */
-        const val TAG = "PhoneUse"
+        const val TAG = "Luimas"
         const val APPLY_DELAY_MS = 32L
         /** The longest a gesture waits for the blocker to stop taking touches (a frame that never comes). */
         const val APPLIED_TIMEOUT_MS = 400L

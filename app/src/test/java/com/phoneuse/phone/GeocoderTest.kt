@@ -27,7 +27,7 @@ class GeocoderTest {
 
     private fun geocoder(language: () -> String = { "ko" }) = Geocoder(
         OkHttpClient(),
-        userAgent = "PhoneUse/1.2.3",
+        userAgent = "Luimas/1.2.3",
         baseUrl = server.url("/").toString().trimEnd('/'),
         now = { now },
         sleep = { slept += it; now += it },
@@ -54,7 +54,7 @@ class GeocoderTest {
         val places = g.search("강남역", nearLat = 37.5, nearLng = 127.03)
 
         val req = server.takeRequest(1, TimeUnit.SECONDS)!!
-        assertEquals("PhoneUse/1.2.3", req.getHeader("User-Agent"))
+        assertEquals("Luimas/1.2.3", req.getHeader("User-Agent"))
         val url = req.requestUrl!!
         assertEquals("/search", url.encodedPath)
         assertEquals("jsonv2", url.queryParameter("format"))
@@ -119,7 +119,7 @@ class GeocoderTest {
         assertEquals("서울특별시 강남구 역삼동", g.reverse(37.5, 127.03))
         val req = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("/reverse", req.requestUrl!!.encodedPath)
-        assertEquals("PhoneUse/1.2.3", req.getHeader("User-Agent"))
+        assertEquals("Luimas/1.2.3", req.getHeader("User-Agent"))
         assertEquals("37.5", req.requestUrl!!.queryParameter("lat"))
         assertEquals("127.03", req.requestUrl!!.queryParameter("lon"))
         assertEquals("jsonv2", req.requestUrl!!.queryParameter("format"))
@@ -167,7 +167,7 @@ class GeocoderTest {
         val g = geocoder()
         assertEquals(BBox(49.674, 61.061, -14.015, 2.091), g.bounds(" 영국 "))
         val req = server.takeRequest(1, TimeUnit.SECONDS)!!
-        assertEquals("PhoneUse/1.2.3", req.getHeader("User-Agent"))
+        assertEquals("Luimas/1.2.3", req.getHeader("User-Agent"))
         assertEquals("/search", req.requestUrl!!.encodedPath)
         assertEquals("영국", req.requestUrl!!.queryParameter("q"))
         assertEquals("jsonv2", req.requestUrl!!.queryParameter("format"))
