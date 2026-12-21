@@ -160,7 +160,7 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
             bounds = bounds,
             clickable = n.isClickable,
             longClickable = n.isLongClickable,
-            editable = n.isEditable,
+            editable = n.isEditable || AndroidTextEntry.customEditor(service, n),
             scrollable = n.isScrollable,
             checkable = n.isCheckable,
             checked = n.isChecked,

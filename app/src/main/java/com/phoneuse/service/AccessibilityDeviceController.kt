@@ -12,7 +12,6 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
@@ -20,6 +19,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import com.phoneuse.assist.VoiceBridge
 import com.phoneuse.agent.QuickSettle
 import com.phoneuse.agent.AppInfo
 import com.phoneuse.agent.DeviceController
@@ -442,26 +442,15 @@ class AccessibilityDeviceController(
     override suspend fun setText(node: UiNode, text: String): Boolean {
         RobotMotion.show(RobotAction.TYPE)
         val s = service()
-        val reader = AccessibilityTreeReader(s)
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        val session = VoiceBridge.sessions
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return false
+        if (!node.editable || node.password || live.windowId != node.windowId ||
+            node.viewId != live.viewIdResourceName || live.className?.toString() != node.className ||
+            (node.focused && !live.isFocused) || live.text?.toString() != node.text) return false
+        val original = if (live.isShowingHintText) "" else node.text.orEmpty()
+        return AndroidTextEntry.replace(s, live, original, text) {
+            PhoneUseAccessibilityService.instance === s && VoiceBridge.sessions == session
         }
-        val live = reader.resolve(node)
-        if (live != null && live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
-        // Fallback: tap the field and type into whatever took input focus, if it is safe to.
-        val d = displayBounds(s)
-        val b = node.bounds.clippedTo(d.width(), d.height())
-        if (!tap(b.centerX, b.centerY)) return false
-        delay(200)
-        val focused = s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        val ownWindow = focused.packageName?.toString() == AccessibilityTreeReader.OWN_PACKAGE
-        if (focused.isPassword || !focused.isEditable || ownWindow) return false
-        // Only the field that was tapped: a missed tap leaves focus where it was, and that field's text must not
-        // be replaced.
-        val fr = Rect()
-        focused.getBoundsInScreen(fr)
-        if (!Bounds(fr.left, fr.top, fr.right, fr.bottom).intersects(node.bounds)) return false
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     override suspend fun imeEnter(node: UiNode): Boolean {

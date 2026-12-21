@@ -423,6 +423,30 @@ class ToolExecutorTest {
         assertEquals(RiskCategory.SEND, gate2.confirms.single().first)
     }
 
+    @Test fun manualTypingRequestDoesNotOpenTheHandoffPanel() = runTest {
+        val (dev, gate, ex) = setup()
+        val result = ex.execute(call("hand_to_user", """{"reason":"Please type the email into Word."}"""), screenOf(base))
+        assertTrue(result.output.contains("type_text"))
+        assertTrue(gate.handoffs.isEmpty())
+        assertTrue(dev.setTextNodes.isEmpty())
+    }
+
+    @Test fun protectedHandoffStillWorks() = runTest {
+        val (_, gate, ex) = setup()
+        ex.execute(call("hand_to_user", """{"reason":"Enter your OTP"}"""), screenOf(base))
+        assertEquals(listOf("Enter your OTP"), gate.handoffs)
+    }
+
+    @Test fun unverifiedTypingDoesNotSubmit() = runTest {
+        val field = ScreenSnapshot("com.app", 1080, 2400, listOf(button("Search", 100, editable = true).copy(hint = "Search")))
+        val (dev, _, ex) = setup(field)
+        dev.failAll = true
+        val result = ex.execute(call("type_text", """{"index":1,"text":"hello","submit":true}"""), screenOf(field))
+        assertEquals(ActionFact.Unknown, result.fact)
+        assertEquals(1, dev.setTextNodes.size)
+        assertFalse(dev.calls.contains("imeEnter()"))
+    }
+
     @Test fun passwordFieldRefused() = runTest {
         val pw = ScreenSnapshot("com.app", 1080, 2400, listOf(button("PW", 100, password = true, editable = true)))
         val (dev, _, ex) = setup(pw)

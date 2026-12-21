@@ -5,7 +5,7 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 ## Read this first
 
 - Continue **Luimas** on `feature/local-task-memory` → `main`. Pre-roadmap source checkpoint [e3913c3](https://github.com/RosendoGaylord/Openphoneuse/commit/e3913c397e2e6488d2826ec9080717015c0b18c2). PR #4 was open at handover. Check the current head once before editing. Preserve newer user changes. If merged, follow the merged code. Do not reset to this snapshot.
-- **Next step** — owner confirmed Kokoro Voice Studio on CI #38. This batch follows robot-sizing commit `c7b45dc1f73912a21795c57cfec991757c8a88e8` and adds Mithi Tiny. Owner checks CI manually. After pushing, stop; do not look at status until requested.
+- **Next step** — check hands-free typing in a blank Word document on the OnePlus 12R. Owner checks CI manually. After pushing, share the matching Actions link and stop.
 - Product name **Luimas**. Repo and Kotlin namespace still use Openphoneuse / `com.phoneuse`. Keep identifiers, saved data and auth integration compatible. This is separate from CineTor, which is a test target only.
 - Goal — a conversational, hands-free Android assistant for people who may be unable to touch the screen. Complete supported actions, speak the result, stay in the target app and listen for the next instruction. Keep typing available. Primary tester uses Android on a OnePlus 12R. Consider slower phones too.
 
@@ -17,6 +17,13 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 4. **Hard stop after triggering CI.** Find the matching run URL once, send the direct link ending in `#artifacts` and stop the turn. If the run is not listed yet, give the [branch Actions link](https://github.com/RosendoGaylord/Openphoneuse/actions?query=branch%3Afeature%2Flocal-task-memory) and stop. No polling, waiting loops, repeated fetches, automatic retries, follow-up commits or starting the next phase. Let the owner check progress, download, install and test manually.
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
+
+## Hands-free document entry
+
+- Based on PR #4 at `9300e365b7400754e4dfae1de7b78cf34680fb35`. The agent and local voice edits share `service/AndroidTextEntry.kt` and `VerifiedEdit.kt`. Try accessibility text replacement, focus if needed, guarded paste and Android 13+ accessibility IME commit. The current keyboard stays selected. Password, OTP and payment fields stay protected. The handoff guard uses reason and field labels, so unusual wording can be missed.
+- Paste requires an advertised action and a readable, restorable plain clip. A temporary sensitive clip is restored only while still owned. Where clipboard access is denied, try the IME. Insertion needs an empty or fully selected field. A custom editor needs a focused node, matching active IME and readable empty surrounding text. If the editor changes, content is partial or a dispatched edit cannot be verified, stop without another write or submit.
+- Local check against Android API 35 stubs with Kotlin and JUnit passed 12 tests covering the fallback sequence, partial and uncertain edits, multilingual text and handoff policy. Three additional ToolExecutor integration tests, full Android compilation and lint are for CI. No physical Word test yet.
+- Phone check — try a short Bengali and English draft in a blank Word document without sending. Check for exactly one copy, no manual prompt, and unchanged clipboard. Compare a normal text field and a protected test field without entering real credentials. If Word fails, note whether the keyboard was visible and whether any text appeared. Previous Mithi validation remains open.
 
 ## Voice Studio preview follow-up
 

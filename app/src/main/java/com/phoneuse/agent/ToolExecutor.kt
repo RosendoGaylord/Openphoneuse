@@ -571,7 +571,10 @@ class ToolExecutor(
                 ) {
                     return null
                 }
-                if (!device.setText(node, text)) throw StepFail("$tool failed")
+                if (!device.setText(node, text)) throw StepFail(
+                    "Text entry unverified. Inspect the result. Do not repeat, submit or request manual typing.",
+                    ActionFact.Unknown,
+                )
                 if (args.bool("submit") == true) {
                     onPartial(ActionFact.Dispatched(tool, canObserve = false))
                     if (!device.imeEnter(node)) throw StepFail("$tool failed", ActionFact.TextSubmitFailed)
@@ -740,7 +743,7 @@ class ToolExecutor(
      */
     private fun isPasswordField(node: UiNode): Boolean {
         val hay = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ").lowercase()
-        return PASSWORD_FIELD.containsMatchIn(hay)
+        return TextEntryPolicy.password(hay)
     }
 
     /** Whether [args] of screen tool [name] point at an element number or a screen position. */
@@ -765,7 +768,7 @@ class ToolExecutor(
      */
     private fun isSensitiveField(node: UiNode): Boolean {
         val hay = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ").lowercase()
-        return SENSITIVE_FIELD.containsMatchIn(hay)
+        return TextEntryPolicy.sensitive(hay)
     }
 
     private fun isSearchField(node: UiNode): Boolean {
@@ -1372,10 +1375,6 @@ class ToolExecutor(
         private const val SEND_SHOWN_CHARS = 2_000
         private const val CONTEXT_PREVIEW_CHARS = 80
         private const val LABEL_PREVIEW_CHARS = 120
-        /** A field named as a password or PIN; "암호화폐" (crypto) is not one. */
-        private val PASSWORD_FIELD = Regex(
-            """비밀\s*번호|암호(?!화)|패스워드|(?<![a-z])(password|passcode|passwd|pwd|pin)(?![a-z])""",
-        )
         private val SPOT_KEYS = listOf("index", "x", "y", "x1", "y1")
         private const val UNSEEN = "you have not seen the screen yet, so element numbers and positions are guesses; choose on the screen below."
 
@@ -1458,9 +1457,6 @@ class ToolExecutor(
         )
         private val BULK_WORDS_EN = Regex("""(?<![a-z])(?:all|every|everything|each)(?![a-z])""")
 
-        private val SENSITIVE_FIELD = Regex(
-            """카드\s*번호|주민\s*(등록)?\s*번호|보안\s*코드|외국인\s*등록\s*번호|(?<![a-z])(cvc|cvv|card[\s_-]*(number|no)|security[\s_-]*code|ssn)(?![a-z])""",
-        )
         private val SEARCH_MARKERS = listOf("검색", "찾기", "search", "query", "url_bar", "location_bar", "omnibox")
         private const val MAX_WAIT_MS = 5000
         private const val DEFAULT_SWIPE_MS = 300

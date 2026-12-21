@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.*
 import android.view.*
 import android.view.accessibility.AccessibilityNodeInfo as Node
+import com.phoneuse.service.AndroidTextEntry
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.taskmemory.stableObservation
 import com.phoneuse.taskmemory.OpenCommand
@@ -563,11 +564,12 @@ internal class VoiceDesk(private val ctx:Context) {
             if (!followSearch) return say("Search selected.", "সার্চ বার বেছে নিয়েছি।", "सर्च बार चुना।")
             selected = focused
         }
-        val fields=nodes.filter { it.isEditable && it.isEnabled }
+        val fields = nodes.filter { it.isEnabled && (it.isEditable ||
+            (typed != null && AndroidTextEntry.customEditor(service, it))) }
         val field = selected ?: fields.singleOrNull { it.isFocused } ?: fields.singleOrNull()
-        if(field==null || !field.refresh() || field.isPassword) { fieldId=null; return "Select a text field first." }
+        if(field==null || !field.refresh() || AndroidTextEntry.protectedField(field)) { fieldId=null; return "Select a text field first." }
         if (!activeWindow() || field.packageName?.toString() != pkg || field.windowId != root.windowId ||
-            !field.isVisibleToUser || !field.isEditable || !field.isEnabled ||
+            !field.isVisibleToUser || (!field.isEditable && !AndroidTextEntry.customEditor(service, field)) || !field.isEnabled ||
             (!field.isFocused && (fieldId != null || correction != null || typed == null))) {
             fieldId = null
             fieldContext = null
@@ -612,25 +614,18 @@ internal class VoiceDesk(private val ctx:Context) {
         RobotMotion.show(RobotAction.TYPE)
         val target = identityOf(field)
         if (value == old) return "No change needed."
-        val ok=field.performAction(Node.ACTION_SET_TEXT,Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value) })
-        if (!ok) return "Couldn't edit."
-        repeat(6) { attempt ->
-            if (attempt > 0) delay(55)
-            if (!field.refresh() || field.isPassword || !field.isVisibleToUser || !field.isEditable || !field.isEnabled ||
-                field.packageName?.toString() != pkg || identityOf(field) != target || !activeWindow()) {
-                fieldId = null
-                fieldContext = null
-                return "Field changed."
-            }
-            val actual = if (field.isShowingHintText) "" else field.text?.toString().orEmpty()
-            if (actual == value) {
-                submitted = null
-                fieldContext = identityOf(field)
-                fieldTime = SystemClock.elapsedRealtime()
-                RobotMotion.show(RobotAction.DONE)
-                return say("Updated.", "লেখা বদলেছি।", "लिख दिया।")
-            }
+        val verified = AndroidTextEntry.replace(service, field, old, value) {
+            PhoneUseAccessibilityService.instance === service && identityOf(field) == target
         }
+        if (verified && activeWindow() && field.refresh() && identityOf(field) == target) {
+            submitted = null
+            fieldContext = target
+            fieldTime = SystemClock.elapsedRealtime()
+            RobotMotion.show(RobotAction.DONE)
+            return say("Updated.", "লেখা বদলেছি।", "लिख दिया।")
+        }
+        fieldId = null
+        fieldContext = null
         RobotMotion.show(RobotAction.ERROR)
         return "I couldn't verify the edit."
     }
