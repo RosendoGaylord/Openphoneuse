@@ -45,6 +45,10 @@ internal object MithiSpeech {
     private var web: WebView? = null
     private var port: WebMessagePort? = null
     private var hostReady = false
+    private val _status = MutableStateFlow("")
+    val status = _status.asStateFlow()
+    private var stage = "Starting WebView"
+    private var muted = false
     private val _actualThreads = MutableStateFlow(0)
     val actualThreads = _actualThreads.asStateFlow()
     @Volatile private var active: Reading? = null
@@ -95,8 +99,11 @@ internal object MithiSpeech {
             active?.cancel()
             runCatching { send(JSONObject().put("type", "stop")) }
             active = request
+            muted = app.getSystemService(android.media.AudioManager::class.java)?.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0
+            stage = "Starting WebView"
+            _status.value = if (muted) "Media volume is zero. Turn it up to hear the sample." else "Starting offline voice…"
             handler.removeCallbacks(idleRelease)
-            armTimeout(65_000L)
+            armTimeout(20_000L)
             try {
                 if (web == null) open(app)
                 if (hostReady) begin(request)
@@ -114,6 +121,7 @@ internal object MithiSpeech {
         active?.cancel()
         handler.post {
             if (generation.get() != id) return@post
+            if (active != null) _status.value = "Stopped"
             active = null
             handler.removeCallbacks(timeout)
             runCatching { send(JSONObject().put("type", "stop")) }
@@ -169,6 +177,9 @@ internal object MithiSpeech {
 
     private fun begin(request: Reading) {
         if (active !== request || request.id != generation.get()) return
+        stage = if (_actualThreads.value == 0) "Loading voice pack" else "Generating speech"
+        if (!muted) _status.value = "$stage…"
+        armTimeout(35_000L)
         send(JSONObject().put("type", "synth").put("id", request.id).put("text", request.text)
             .put("lang", request.lang).put("voice", request.voice).put("threads", request.threads)
             .put("speed", request.speed.toDouble()))
@@ -180,6 +191,7 @@ internal object MithiSpeech {
 
     private fun fail(request: Reading) {
         if (active !== request) return
+        _status.value = "$stage failed. Tap Preview to retry."
         val result = if (request.frames == 0L) KokoroSpeech.Result.FALLBACK else KokoroSpeech.Result.FAILED
         destroy()
         if (generation.get() == request.id) request.complete(result)
@@ -187,6 +199,7 @@ internal object MithiSpeech {
 
     private fun finish(request: Reading, result: KokoroSpeech.Result) {
         if (active !== request) return
+        _status.value = if (muted) "Media volume was zero. Turn it up and retry." else "Playback finished"
         active = null
         handler.removeCallbacks(timeout)
         scheduleRelease()
@@ -201,7 +214,12 @@ internal object MithiSpeech {
                     hostReady = true
                     active?.let { begin(it) }
                 }
-                "ready" -> _actualThreads.value = m.optInt("threads", 0)
+                "loading" -> if (active != null && !muted) _status.value = "Loading local voice files…"
+                "ready" -> {
+                    _actualThreads.value = m.optInt("threads", 0)
+                    stage = "Generating speech"
+                    if (active != null && !muted) _status.value = "Generating speech…"
+                }
                 "pcm" -> {
                     val request = active ?: return
                     if (m.optLong("id") != request.id || request.id != generation.get() || request.cancelled) return
@@ -210,6 +228,7 @@ internal object MithiSpeech {
                     val bytes = Base64.decode(value, Base64.DEFAULT)
                     check(bytes.isNotEmpty() && bytes.size <= 32768 && bytes.size % 2 == 0)
                     if (!request.started) {
+                        stage = "Audio playback"
                         request.started = true
                         audioWorker.execute { play(request) }
                     }
@@ -261,6 +280,7 @@ internal object MithiSpeech {
                     check(n >= 0 && n % 2 == 0)
                     if (n > 0) {
                         offset += n
+                        if (request.frames == 0L && !muted && generation.get() == request.id) _status.value = "Playing · " + request.voice.replaceFirstChar { it.uppercase() }
                         request.frames += n / 2
                         lastProgress = System.nanoTime()
                     } else {
@@ -272,6 +292,7 @@ internal object MithiSpeech {
             val deadline = System.nanoTime() + 5_000_000_000L
             while (!request.cancelled && (track.playbackHeadPosition.toLong() and 0xffffffffL) < request.frames &&
                 System.nanoTime() < deadline) Thread.sleep(15)
+            check(request.cancelled || (track.playbackHeadPosition.toLong() and 0xffffffffL) >= request.frames)
             result = if (request.frames > 0) KokoroSpeech.Result.DONE else KokoroSpeech.Result.FALLBACK
         } catch (_: Exception) {
             result = if (request.frames > 0) KokoroSpeech.Result.FAILED else KokoroSpeech.Result.FALLBACK

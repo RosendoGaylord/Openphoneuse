@@ -8,6 +8,7 @@ function start(threads) {
   worker = new Worker(new URL("./worker.mjs", import.meta.url), {type:"module"});
   worker.onerror = () => { send({type:"error",id:active?.id}); active=null; dispose(); };
   worker.onmessage = ({data:m}) => {
+    if(m.type === "progress") { send({type:"loading"}); return; }
     if(m.type === "ready") {
       ready = true;
       send({type:"ready",threads:m.threads});

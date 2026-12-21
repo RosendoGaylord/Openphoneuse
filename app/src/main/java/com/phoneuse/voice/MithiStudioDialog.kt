@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -32,7 +32,7 @@ import com.phoneuse.app.ReadAloud
 import com.phoneuse.ui.theme.pu
 
 @Composable
-internal fun MithiStudioDialog(close: () -> Unit) {
+internal fun MithiOptions(onPreview: () -> Unit) {
     val context = LocalContext.current
     val c = pu
     val pack by MithiPack.state.collectAsState()
@@ -47,98 +47,90 @@ internal fun MithiStudioDialog(close: () -> Unit) {
     LaunchedEffect(Unit) { MithiPack.refresh(context) }
     LaunchedEffect(speaking) { if (!speaking) preview = null }
     val installed = pack.phase != MithiPack.Phase.REMOVING && MithiPack.ready(context)
-    fun dismiss() {
-        if (preview != null) ReadAloud.stop()
-        close()
-    }
-
-    AlertDialog(
-        onDismissRequest = { dismiss() },
-        containerColor = c.surface,
-        title = { Text("Mithi Tiny", color = c.text) },
-        text = {
-            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Offline speech in 11 Indian languages. 43.1 MB including the model, text processing and inference runtime.",
-                    fontSize = 13.sp, color = c.textSub)
-                Text("Kokoro keeps priority for English when selected. Other supported languages use Mithi automatically after you select a voice.",
-                    fontSize = 12.sp, color = c.textSub)
-                when (pack.phase) {
-                    MithiPack.Phase.DOWNLOADING -> {
-                        LinearProgressIndicator(progress = { pack.percent / 100f }, modifier = Modifier.fillMaxWidth())
-                        Text("Downloading · ${pack.percent}%", color = c.text)
-                        TextButton(onClick = { MithiPack.cancel() }) { Text("Cancel") }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(if (installed) "11 languages · Installed" else "11 languages · 43.1 MB", color = c.textSub)
+        Text("Choose a voice for replies. English uses Kokoro when selected.", color = c.textSub, fontSize = 13.sp)
+        val status by MithiSpeech.status.collectAsState()
+        if (status.isNotEmpty() && installed) {
+            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                color = c.text.copy(alpha = .07f), modifier = Modifier.fillMaxWidth()) {
+                Text(status, Modifier.padding(14.dp), color = c.text, fontSize = 14.sp)
+            }
+        }
+        when (pack.phase) {
+            MithiPack.Phase.DOWNLOADING -> {
+                LinearProgressIndicator(progress = { pack.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                Text("Downloading · ${pack.percent}%", color = c.text)
+                TextButton(onClick = { MithiPack.cancel() }) { Text("Cancel") }
+            }
+            MithiPack.Phase.REMOVING -> Text("Removing voice pack…", color = c.textSub)
+            else -> {
+                pack.error?.let { Text(it, color = c.textSub, fontSize = 13.sp) }
+                if (!installed) {
+                    Button(onClick = { MithiPack.download(context) }) { Text("Download voice pack") }
+                } else {
+                    Text("Reply voice", color = c.text, fontSize = 16.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = chosen == null, onClick = {
+                            MithiPack.select(context, null)
+                            chosen = null
+                            preview = null
+                        })
+                        Text("Use System / Kokoro", color = c.text)
                     }
-                    MithiPack.Phase.REMOVING -> Text("Removing voice pack…", color = c.textSub)
-                    else -> {
-                        pack.error?.let { Text(it, color = c.textSub, fontSize = 13.sp) }
-                        if (!installed) {
-                            Button(onClick = { MithiPack.download(context) }) { Text("Download voice pack") }
-                        } else {
-                            Text("Voice", color = c.text, fontSize = 16.sp)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = chosen == null, onClick = {
-                                    MithiPack.select(context, null)
-                                    chosen = null
-                                    preview = null
-                                })
-                                Text("Use System / Kokoro", color = c.text)
-                            }
-                            OutlinedButton(onClick = { menu = true }) {
-                                Text("Preview: " + MithiPolicy.languages.first { it.code == lang }.label)
-                            }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                MithiPolicy.languages.forEach { language ->
-                                    DropdownMenuItem(text = { Text(language.label) }, onClick = {
-                                        if (preview != null) ReadAloud.stop()
-                                        preview = null
-                                        lang = language.code
-                                        menu = false
-                                    })
-                                }
-                            }
-                            MithiPolicy.voices.forEach { (id, label) ->
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = chosen == id, onClick = {
-                                        MithiPack.select(context, id)
-                                        chosen = id
-                                        preview = null
-                                    })
-                                    Text(label, Modifier.weight(1f), color = c.text)
-                                    TextButton(onClick = {
-                                        if (preview == id && speaking) {
-                                            ReadAloud.stop()
-                                            preview = null
-                                        } else {
-                                            preview = id
-                                            ReadAloud.previewMithi(context, id, lang)
-                                        }
-                                    }) { Text(if (preview == id && speaking) "Stop" else "Preview") }
-                                }
-                            }
-                            Text("Performance mode", color = c.text, fontSize = 16.sp)
-                            MithiPolicy.modes.forEach { (count, label) ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = threads == count, onClick = {
-                                        threads = count
-                                        preview = null
-                                        MithiPack.setThreads(context, count)
-                                    })
-                                    Text("$label · up to $count threads", color = c.text)
-                                }
-                            }
-                            Text(if (actualThreads > 0) "Runtime: $actualThreads threads." else
-                                "Actual thread count depends on Android WebView support. First speech loads the model; warm replies reuse it.",
-                                fontSize = 12.sp, color = c.textSub)
-                            TextButton(onClick = { confirmDelete = true }) { Text("Delete Mithi pack") }
+                    OutlinedButton(onClick = { menu = true }) {
+                        Text("Sample language · " + MithiPolicy.languages.first { it.code == lang }.label)
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        MithiPolicy.languages.forEach { language ->
+                            DropdownMenuItem(text = { Text(language.label) }, onClick = {
+                                if (preview != null) ReadAloud.stop()
+                                preview = null
+                                lang = language.code
+                                menu = false
+                            })
                         }
                     }
+                    MithiPolicy.voices.forEach { (id, label) ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = chosen == id, onClick = {
+                                MithiPack.select(context, id)
+                                chosen = id
+                                preview = null
+                            })
+                            Text(label, Modifier.weight(1f), color = c.text)
+                            TextButton(onClick = {
+                                if (preview == id && speaking) {
+                                    ReadAloud.stop()
+                                    preview = null
+                                } else {
+                                    onPreview()
+                                    preview = id
+                                    ReadAloud.previewMithi(context, id, lang)
+                                }
+                            }) { Text(if (preview == id && speaking) "Stop" else "Preview") }
+                        }
+                    }
+                    Text("Performance mode", color = c.text, fontSize = 16.sp)
+                    MithiPolicy.modes.forEach { (count, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = threads == count, onClick = {
+                                threads = count
+                                preview = null
+                                MithiPack.setThreads(context, count)
+                            })
+                            Text("$label · up to $count threads", color = c.text)
+                        }
+                    }
+                    Text(if (actualThreads > 0) "Runtime: $actualThreads threads." else
+                        "Actual thread count depends on Android WebView support. First speech loads the model; warm replies reuse it.",
+                        fontSize = 12.sp, color = c.textSub)
+                    TextButton(onClick = { confirmDelete = true }) { Text("Delete Mithi pack") }
                 }
-                Text("Mithi Tiny by Oomni · Apache 2.0. Model inference stays on this device.", fontSize = 12.sp, color = c.textSub)
             }
-        },
-        confirmButton = { TextButton(onClick = { dismiss() }) { Text("Back") } },
-    )
+        }
+
+    }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },

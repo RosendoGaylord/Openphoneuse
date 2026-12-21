@@ -18,7 +18,11 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
 
-## Mithi Tiny local voice — current batch
+## Voice Studio preview follow-up
+
+Build #40 (95766a69) passed CI but the owner heard no Mithi preview on Android. Single full-window studio with two tabs. Skip redundant Hindi warm-up, propagate decoder initialization errors and show loading, media mute, playback and failure stages. Verify Bengali preview before selection, then Hindi, stop, retry and Kokoro. Exact handset failure remains unconfirmed. Owner checks CI manually.
+
+## Mithi Tiny local voice — previous batch
 
 - Existing English Kokoro and system engine untouched as options. Mithi Tiny by Oomni offers Satvik and Charvi for Hindi, Bengali, English, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. Settings → Display and voice → Voice Studio → Mithi Tiny. Choose a preview language, select a speaker independently of Kokoro, choose requested Light/Balanced/Fast (3/5/8 threads), delete or cancel the pack. Kokoro has priority in English when selected; other supported scripts route to Mithi; unselected, unavailable, or pre-audio failures use System speech.
 - Actual optional pack size 43,134,066 bytes (9.9 MB are the original compressed model weights; the browser ONNX format, Python text frontend, eSpeak and WASM inference runtime require more). Explicit download of 29 pinned SHA-256 resources into app-private no-backup staging, atomic installation; no pack bundled in APK. Direct upstream download and licenses/credits are recorded in Mithi-NOTICE.txt and pack-manifest.tsv.
