@@ -54,7 +54,7 @@ internal suspend fun SettingsStore.chosenBackend(planAuth: ModelAuth): ModelBack
     AuthMode.CHATGPT -> if (SettingsPlanStore(this).load() != null) ModelBackend.OpenAi(mode, planAuth, lightModel.first()) else null
     AuthMode.API_KEY -> apiKey.first().takeIf { it.isNotBlank() }?.let { ModelBackend.OpenAi(mode, ApiKeyAuth(it), lightModel.first()) }
     AuthMode.CLAUDE -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { ModelBackend.Claude(it, lightModel.first()) }
-    AuthMode.GROK, AuthMode.GEMINI -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { key ->
+    AuthMode.GROK, AuthMode.GEMINI, AuthMode.DEEPSEEK_WEB -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { key ->
         ModelBackend.Chat(mode, ModelProviders.endpoint(mode)!!, key)
     }
     // A local server may take no key; a server and a model are what it needs.

@@ -2,6 +2,10 @@
 
 Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openphoneuse) · [PR #4](https://github.com/RosendoGaylord/Openphoneuse/pull/4) · [Verified baseline #30](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50683213548#artifacts)
 
+## Experimental branch note
+
+**`feature/deepseek-web-android` only:** this independent Android experiment starts from verified PR #4 head `71daa249e0976ad2ab252cc8ad2e4169f44e1f56` (CI #35). See [DeepSeek Web Android](docs/DEEPSEEK_WEB_ANDROID.md) for the test plan and architecture. Keep this separate from the active local-task-memory PR and main; no merge or release without the owner's approval. This branch uses its own push CI and needs a handset test. The working agreement below still applies.
+
 ## Read this first
 
 - Continue **Luimas** on `feature/local-task-memory` → `main`. Pre-roadmap source checkpoint [e3913c3](https://github.com/RosendoGaylord/Openphoneuse/commit/e3913c397e2e6488d2826ec9080717015c0b18c2). PR #4 was open at handover. Check the current head once before editing. Preserve newer user changes. If merged, follow the merged code. Do not reset to this snapshot.

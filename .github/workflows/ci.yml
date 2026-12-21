@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/deepseek-web-android]
   pull_request:
 
 concurrency:
@@ -23,6 +23,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      - name: DeepSeek Web adapter checks
+        working-directory: tools/deepseek-web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+          git diff --exit-code -- ../../app/src/main/assets/deepseek-web/bridge.js
 
       # Also checks that gradle-wrapper.jar is an official Gradle release.
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0.6.5.0.6.5.0

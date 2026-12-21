@@ -1,0 +1,12 @@
+{
+  "name": "luimas-deepseek-web-adapter",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild bridge.mjs --bundle --format=iife --platform=browser --target=chrome100 --minify --legal-comments=none --outfile=../../app/src/main/assets/deepseek-web/bridge.js",
+    "test": "node --test bridge.test.mjs"
+  },
+  "dependencies": { "ds2api": "1.0.1" },
+  "devDependencies": { "esbuild": "0.25.12" }
+}

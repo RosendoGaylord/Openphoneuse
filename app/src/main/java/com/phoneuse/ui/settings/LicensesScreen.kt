@@ -52,11 +52,23 @@ internal fun LicensesPage(onBack: () -> Unit, modifier: Modifier) {
     var notices by remember { mutableStateOf<LicenseNotices?>(null) }
     LaunchedEffect(Unit) {
         notices = withContext(Dispatchers.IO) {
-            try {
+            val android = try {
                 Licenses.parse(context.resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { it.readText() })
             } catch (e: Exception) {
                 LicenseNotices(emptyList(), emptyList())
             }
+            // The Gradle catalog does not cover the bundled JavaScript dependencies.
+            val bundled = listOf("ds2api" to "1.0.1", "ts-pattern" to "5.9.2").mapNotNull { (name, version) ->
+                runCatching {
+                    val id = "$name-MIT"
+                    val notice = context.assets.open("deepseek-web/$name-LICENSE.txt").bufferedReader().use { it.readText() }
+                    LicensedLibrary(name, version, "", listOf(id)) to LicenseText(id, "$name — MIT License", "https://opensource.org/license/mit", notice)
+                }.getOrNull()
+            }
+            LicenseNotices(
+                (android.libraries + bundled.map { it.first }).sortedBy { it.name.lowercase() },
+                (android.texts + bundled.map { it.second }).sortedBy { it.name.lowercase() },
+            )
         }
     }
     var opened by remember { mutableStateOf<String?>(null) }

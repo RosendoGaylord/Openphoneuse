@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
 /** The model provider; [COMPATIBLE] is any OpenAI-compatible server at a base URL (see [CompatibleEndpoints]). */
-enum class AuthMode { CHATGPT, API_KEY, CLAUDE, GROK, GEMINI, COMPATIBLE }
+enum class AuthMode { CHATGPT, API_KEY, CLAUDE, GROK, GEMINI, COMPATIBLE, DEEPSEEK_WEB }
 
 enum class ReasoningEffort { LOW, MEDIUM, HIGH }
 

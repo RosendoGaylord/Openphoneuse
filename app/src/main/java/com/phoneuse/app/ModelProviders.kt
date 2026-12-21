@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.phoneuse.i18n.tr
 import com.phoneuse.model.ChatCompletionsClient
 import com.phoneuse.model.ClaudeClient
+import com.phoneuse.model.DeepSeekWeb
 
 /** What each [AuthMode] (the model provider) brings: where its key and chosen model are kept, its model ids. */
 object ModelProviders {
@@ -12,6 +13,7 @@ object ModelProviders {
     const val KEY_XAI = "xai_api_key"
     const val KEY_GEMINI = "gemini_api_key"
     const val KEY_COMPATIBLE = "compatible_api_key"
+    const val KEY_DEEPSEEK_WEB = "deepseek_web_token"
 
     /** Fallbacks until the user picks from the provider's own list. */
     const val GROK_DEFAULT = "grok-4"
@@ -24,6 +26,7 @@ object ModelProviders {
     fun endpoint(mode: AuthMode): ChatCompletionsClient.Endpoint? = when (mode) {
         AuthMode.GROK -> ChatCompletionsClient.Endpoint(XAI_BASE_URL, tr("Check your xAI API key", "xAI API 키를 확인해 주세요"))
         AuthMode.GEMINI -> ChatCompletionsClient.Endpoint(GEMINI_BASE_URL, tr("Check your Gemini API key", "Gemini API 키를 확인해 주세요"))
+        AuthMode.DEEPSEEK_WEB -> ChatCompletionsClient.Endpoint(DeepSeekWeb.BASE_URL, "Check your DeepSeek Web session token")
         else -> null
     }
 
@@ -39,6 +42,7 @@ object ModelProviders {
         AuthMode.GROK -> KEY_XAI
         AuthMode.GEMINI -> KEY_GEMINI
         AuthMode.COMPATIBLE -> KEY_COMPATIBLE
+        AuthMode.DEEPSEEK_WEB -> KEY_DEEPSEEK_WEB
     }
 
     /** Both OpenAI modes share one chosen model; each other provider keeps its own. */
@@ -48,6 +52,7 @@ object ModelProviders {
         AuthMode.GROK -> MODEL_GROK
         AuthMode.GEMINI -> MODEL_GEMINI
         AuthMode.COMPATIBLE -> MODEL_COMPATIBLE
+        AuthMode.DEEPSEEK_WEB -> MODEL_DEEPSEEK_WEB
     }
 
     fun defaultModel(mode: AuthMode): String = when (mode) {
@@ -57,6 +62,7 @@ object ModelProviders {
         AuthMode.GEMINI -> GEMINI_DEFAULT
         // No id fits every server: the one model a server lists, or the one the user picks (see [upgrades]).
         AuthMode.COMPATIBLE -> ""
+        AuthMode.DEEPSEEK_WEB -> DeepSeekWeb.DEFAULT_MODEL
     }
 
     /** [defaultModel], or the newer one of its family the provider's own list showed last (see [ModelUpgrade]). */
@@ -67,7 +73,7 @@ object ModelProviders {
     fun lightModel(mode: AuthMode): String? = when (mode) {
         AuthMode.CHATGPT, AuthMode.API_KEY -> SettingsStore.ROUTINE_LIGHT_MODEL
         AuthMode.CLAUDE -> ClaudeClient.LIGHT_MODEL
-        AuthMode.GROK, AuthMode.GEMINI, AuthMode.COMPATIBLE -> null
+        AuthMode.GROK, AuthMode.GEMINI, AuthMode.COMPATIBLE, AuthMode.DEEPSEEK_WEB -> null
     }
 
     /** [lightModel], or the newer one of its family the provider's own list showed last. */
@@ -92,6 +98,7 @@ object ModelProviders {
         AuthMode.CHATGPT, AuthMode.API_KEY -> MODEL_PRESETS
         AuthMode.CLAUDE -> ClaudeClient.MODELS
         AuthMode.GROK, AuthMode.GEMINI, AuthMode.COMPATIBLE -> emptyList()
+        AuthMode.DEEPSEEK_WEB -> listOf(DeepSeekWeb.DEFAULT_MODEL, "deepseek-reasoner")
     }
 
     /** Fast mode is OpenAI's priority tier: the ChatGPT plan and an API key can ask for it, other providers have none. */
@@ -111,6 +118,7 @@ object ModelProviders {
         AuthMode.CLAUDE -> "sk-ant-…"
         AuthMode.GROK -> "xai-…"
         AuthMode.GEMINI -> "AIza…"
+        AuthMode.DEEPSEEK_WEB -> "DeepSeek Web session token"
         else -> "sk-…"
     }
 
@@ -120,6 +128,7 @@ object ModelProviders {
         AuthMode.CLAUDE -> "Claude"
         AuthMode.GROK -> "Grok"
         AuthMode.GEMINI -> "Gemini"
+        AuthMode.DEEPSEEK_WEB -> "DeepSeek Web (experimental)"
         AuthMode.COMPATIBLE -> tr("OpenAI-compatible", "OpenAI 호환")
     }
 
@@ -132,7 +141,7 @@ object ModelProviders {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             when (mode) {
                 AuthMode.CLAUDE -> ClaudeClient.listModels(ClaudeClient.sdkClient(apiKey))
-                AuthMode.GROK, AuthMode.GEMINI -> ChatCompletionsClient.listModels(endpoint(mode)!!, apiKey, http).filter(::chatCapable)
+                AuthMode.GROK, AuthMode.GEMINI, AuthMode.DEEPSEEK_WEB -> ChatCompletionsClient.listModels(endpoint(mode)!!, apiKey, http).filter(::chatCapable)
                 AuthMode.COMPATIBLE -> ChatCompletionsClient.listModels(compatibleEndpoint(baseUrl), apiKey, http).filter(::chatCapable)
                 // [apiKey] is the plan sign-in's access token: the account's own catalog, in the server's order.
                 AuthMode.CHATGPT -> com.phoneuse.auth.PlanModels.list(http, apiKey)
@@ -163,6 +172,7 @@ object ModelProviders {
     private val MODEL_GROK = stringPreferencesKey("model_grok")
     private val MODEL_GEMINI = stringPreferencesKey("model_gemini")
     private val MODEL_COMPATIBLE = stringPreferencesKey("model_compatible")
+    private val MODEL_DEEPSEEK_WEB = stringPreferencesKey("model_deepseek_web")
 
     /** Where the newer default and light model found in [mode]'s own list are kept. */
     fun autoPref(mode: AuthMode): Preferences.Key<String> = stringPreferencesKey("auto_model_" + mode.name.lowercase())

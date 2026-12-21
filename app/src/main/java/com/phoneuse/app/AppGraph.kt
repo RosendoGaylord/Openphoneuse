@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import com.phoneuse.model.DeepSeekWebInterceptor
 import java.util.concurrent.TimeUnit
 
 /** Process-wide singletons, initialised once from PhoneUseApp.onCreate. */
@@ -104,6 +105,7 @@ object AppGraph {
             settings.controlSpeed.catch { emit(ControlSpeed.NORMAL) }.collect { SettleSpeed.scale = it.waitScale }
         }
         http = OkHttpClient.Builder()
+            .addInterceptor(DeepSeekWebInterceptor(app))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

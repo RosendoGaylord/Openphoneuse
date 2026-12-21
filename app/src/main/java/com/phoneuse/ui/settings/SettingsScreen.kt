@@ -127,6 +127,7 @@ data class AccountInfo(
             AuthMode.API_KEY -> if (hasApiKey) tr("Using API key", "API 키 사용 중") else tr("Enter an API key", "API 키를 넣어 주세요")
             AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI -> ModelProviders.label(mode) + " · " +
                 if (hasApiKey) tr("Using API key", "API 키 사용 중") else tr("Enter an API key", "API 키를 넣어 주세요")
+            AuthMode.DEEPSEEK_WEB -> ModelProviders.label(mode) + " · " + if (hasApiKey) "Web token saved" else "Enter a Web token"
             AuthMode.COMPATIBLE -> ModelProviders.label(mode) + " · " + when {
                 compatibleBaseUrl.isBlank() -> tr("Enter the server address", "서버 주소를 넣어 주세요")
                 !hasModel -> tr("Choose a model", "모델을 골라 주세요")
@@ -885,6 +886,7 @@ private fun AccountCard(
                     account.mode,
                     choose,
                 )
+                Segmented(listOf(AuthMode.DEEPSEEK_WEB to ModelProviders.label(AuthMode.DEEPSEEK_WEB)), account.mode, choose)
             }
         }
         when (account.mode) {
@@ -974,11 +976,19 @@ private fun AccountCard(
                 error?.let { Text(it, fontSize = 12.5.sp, color = c.danger) }
             }
             AuthMode.COMPATIBLE -> CompatibleServerFields(settings, account, scope, onAccountChanged)
-            AuthMode.API_KEY, AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI -> {
+            AuthMode.API_KEY, AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI, AuthMode.DEEPSEEK_WEB -> {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val title = if (account.mode == AuthMode.API_KEY) tr("OpenAI API key", "OpenAI API 키") else ModelProviders.label(account.mode) + tr(" API key", " API 키")
+                    val title = when (account.mode) {
+                        AuthMode.API_KEY -> tr("OpenAI API key", "OpenAI API 키")
+                        AuthMode.DEEPSEEK_WEB -> "DeepSeek Web session token"
+                        else -> ModelProviders.label(account.mode) + tr(" API key", " API 키")
+                    }
                     Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
                     Text(tr("The key is stored encrypted on this device.", "키는 기기 안에 암호화해서 저장해요."), fontSize = 12.5.sp, color = c.textSub)
+                    if (account.mode == AuthMode.DEEPSEEK_WEB) Text(
+                        "Experimental unofficial integration. Sign in yourself in DeepSeek Web, then enter only your authorized Web token here. No Termux or password login. The model runs online; your token and requests go to DeepSeek.",
+                        fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
+                    )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val fieldShape = RoundedCornerShape(14.dp)
@@ -1005,7 +1015,14 @@ private fun AccountCard(
                     }
                     PuButton(if (keySaved) tr("Saved", "저장됨") else tr("Save", "저장"), {
                         scope.launch {
-                            val entered = keyText.trim()
+                            val raw = keyText.trim()
+                            val entered = if (account.mode == AuthMode.DEEPSEEK_WEB && raw.isNotEmpty()) {
+                                com.phoneuse.model.DeepSeekWeb.normalizeToken(raw) ?: run {
+                                    android.widget.Toast.makeText(context, "Enter a valid DeepSeek Web token", android.widget.Toast.LENGTH_SHORT).show()
+                                    return@launch
+                                }
+                            } else raw
+                            if (account.mode == AuthMode.DEEPSEEK_WEB) keyText = entered
                             settings.setProviderKey(account.mode, entered)
                             keySaved = settings.providerKey(account.mode).first() == entered && keyText.trim() == entered
                             if (!keySaved) android.widget.Toast.makeText(context,
