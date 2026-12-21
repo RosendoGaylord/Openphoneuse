@@ -133,7 +133,8 @@ class CardJsonTest {
         assertTrue(events.none { it is AgentEvent.Card })
         assertEquals(AgentEvent.Finished("사거리 약국이 가장 가까워요"), events.last())
         val output = model.inputs[1].filterIsInstance<InputItem.FunctionOutput>().single().output
-        assertTrue(output, output.startsWith("카드 오류: "))
+        assertEquals("""{"status":"CARD_ERROR"}""", output.substringBefore('\n'))
+        assertEquals(direct.output, output.substringAfter('\n'))
     }
 
     @Test fun validCardIsEmittedAsCardEvent() = runTest {
