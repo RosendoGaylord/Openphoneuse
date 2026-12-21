@@ -221,7 +221,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                             }
                         }
                     }
-                    VoiceCaptionBubble(words.live(stage))
+                    val recognition by com.phoneuse.voice.SpeechReports.shared.snapshot.collectAsState()
+                    VoiceCaptionBubble(words.live(stage), badge = recognition.badge(stage))
                 }
             } else DockContent(
                 state = s,

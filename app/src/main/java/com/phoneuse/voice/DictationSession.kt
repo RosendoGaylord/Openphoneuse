@@ -21,6 +21,7 @@ internal class DictationSession(
     start: VoiceStart,
     segmented: Boolean,
     private val listener: RecognitionListener,
+    private val report: Any? = null,
 ) {
     private val timer = Handler(Looper.getMainLooper())
     private val flow = DictationFlow(
@@ -87,12 +88,26 @@ internal class DictationSession(
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = flow.endOfSpeech(turn)
         override fun onError(error: Int) = flow.error(turn, error)
-        override fun onResults(results: Bundle?) = flow.results(turn, best(results))
+        override fun onLanguageDetection(results: Bundle) {
+            if (android.os.Build.VERSION.SDK_INT >= 34 && flow.hears(turn)) {
+                SpeechReports.shared.language(report, results.getString(SpeechRecognizer.DETECTED_LANGUAGE))
+            }
+        }
+        private fun scored(bundle: Bundle?): String? {
+            val candidates = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return null
+            val index = candidates.indexOfFirst { it.isNotBlank() }
+            if (index < 0) return null
+            if (flow.hears(turn)) {
+                SpeechReports.shared.score(report, bundle.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.getOrNull(index))
+            }
+            return candidates[index]
+        }
+        override fun onResults(results: Bundle?) = flow.results(turn, scored(results))
         override fun onPartialResults(partialResults: Bundle?) {
             best(partialResults)?.let { flow.partial(turn, it) }
         }
         override fun onSegmentResults(segmentResults: Bundle) {
-            best(segmentResults)?.let { flow.segment(turn, it) }
+            scored(segmentResults)?.let { flow.segment(turn, it) }
         }
         override fun onEndOfSegmentedSession() = flow.endOfSegments(turn)
         override fun onEvent(eventType: Int, params: Bundle?) = Unit

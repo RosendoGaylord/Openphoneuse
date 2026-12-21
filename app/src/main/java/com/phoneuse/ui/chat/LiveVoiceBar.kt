@@ -96,7 +96,11 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, lar
             }
         }
     }
-    VoiceCaptionBubble(if (active && caption.text.isNotBlank() && !phase.startsWith("Standby") && phase != "Paused") caption.text else null)
+    val recognition by com.phoneuse.voice.SpeechReports.shared.snapshot.collectAsState()
+    VoiceCaptionBubble(
+        if (active && caption.text.isNotBlank() && !phase.startsWith("Standby") && phase != "Paused") caption.text else null,
+        badge = if (active) recognition.badge(state) else null,
+    )
     if (active && (!connected || failed)) {
         androidx.compose.material3.TextButton(onClick = {
             runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }

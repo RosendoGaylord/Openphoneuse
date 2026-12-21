@@ -246,6 +246,7 @@ class LiveVoiceService : Service() {
         if (AppGraph.runner.running.value || ReadAloud.speaking.value) return end()
         clearMonitor()
         caption.value = VoiceCaption()
+        AppGraph.voiceLanguage.value?.let { tag = speechLanguageTag(it, Locale.getDefault()) }
         if (sleeping) {
             status("Standby · $wake")
             mic?.listenLocally(tag)

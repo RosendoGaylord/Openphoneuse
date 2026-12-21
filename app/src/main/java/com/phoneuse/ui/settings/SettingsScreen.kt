@@ -1,5 +1,10 @@
 package com.phoneuse.ui.settings
 
+import com.phoneuse.voice.SpeechReports
+import com.phoneuse.voice.SpeechInfo
+import com.phoneuse.voice.checkVoicePack
+import com.phoneuse.voice.speechLanguageTag
+import com.phoneuse.voice.speechLocale
 import com.phoneuse.understand.UnderstandScheduler
 import com.phoneuse.understand.UnderstandText
 import com.phoneuse.i18n.tr
@@ -194,6 +199,8 @@ fun SettingsScreen(
     var rate by remember { mutableStateOf(voiceOptions.getFloat("rate", 1f)) }
     var pitch by remember { mutableStateOf(voiceOptions.getFloat("pitch", 1f)) }
     var interactive by remember { mutableStateOf(voiceOptions.getBoolean("interactive", true)) }
+    var recognitionOpen by rememberSaveable { mutableStateOf(false) }
+    var deviceOnly by remember { mutableStateOf(voiceOptions.getBoolean(SpeechReports.DEVICE_ONLY, false)) }
     var handsFree by rememberSaveable { mutableStateOf(false) }
     var voiceStudio by rememberSaveable { mutableStateOf(false) }
     var themeDialog by remember { mutableStateOf(false) }
@@ -355,6 +362,10 @@ fun SettingsScreen(
                 ValueRow(PuIcons.Lines, tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
                 ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
                 ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
+                SubRow(PuIcons.Mic, "Speech recognition",
+                    speechLocale(speechLanguageTag(voice, java.util.Locale.getDefault())) +
+                        if (deviceOnly) " · On-device only" else " · Automatic",
+                    onClick = { recognitionOpen = true })
                 ValueRow(PuIcons.Calendar, tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
                 ValueRow(PuIcons.Bolt, "Speech speed", rate.toString() + "×", onClick = {
                     rate = when (rate) { 1f -> 1.15f; 1.15f -> 1.3f; 1.3f -> .85f; else -> 1f }
@@ -499,6 +510,15 @@ fun SettingsScreen(
             },
         )
     }
+    if (recognitionOpen) RecognitionDialog(
+        selected = speechLanguageTag(voice, java.util.Locale.getDefault()), deviceOnly = deviceOnly,
+        onMode = {
+            deviceOnly = it
+            voiceOptions.edit().putBoolean(SpeechReports.DEVICE_ONLY, it).apply()
+        },
+        changeLanguage = { recognitionOpen = false; choice = Choice.VOICE },
+        close = { recognitionOpen = false },
+    )
     if (handsFree) HandsFreeDialog { handsFree = false }
     if (voiceStudio) com.phoneuse.voice.VoiceStudioDialog { voiceStudio = false }
     if (themeDialog) {
@@ -565,7 +585,10 @@ fun SettingsScreen(
             ) { v -> scope.launch { settings.setQuietHours(v) } }
             Choice.FONT -> ChoiceDialog(tr("Text size", "글자 크기"), FONT_LABELS, fontSize, close) { v -> scope.launch { settings.setFontSize(v) } }
             Choice.UNFOLDED -> ChoiceDialog(tr("On the unfolded screen", "펼친 화면에서"), UNFOLDED_LABELS, unfolded, close) { v -> scope.launch { settings.setUnfoldedLayout(v) } }
-            Choice.VOICE -> ChoiceDialog(tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, close) { v -> scope.launch { settings.setVoiceLanguage(v) } }
+            Choice.VOICE -> ChoiceDialog(
+                tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, close,
+                note = "Applies to the next voice command. For a fixed language, turn off Automatic speech language in Hands-free.",
+            ) { v -> scope.launch { settings.setVoiceLanguage(v) } }
             Choice.DICTATION_WAIT -> ChoiceDialog(
                 tr("Dictation wait time", "받아쓰기 대기 시간"), DICTATION_WAIT_LABELS, dictationWait, close,
                 note = tr("Sets the pause between phrases for dictation, Talk right away and live voice. Quick commands like flashlight on finish sooner. Unfinished phrases can wait longer.", "받아쓰기, 바로 말하기와 음성 대화에서 말 사이의 대기 시간이에요. 짧은 명령은 더 빨리 끝나고 미완성 문장은 더 기다릴 수 있어요."),
@@ -1381,6 +1404,64 @@ private fun PermissionRow(p: PermissionStatus, first: Boolean, onOpen: () -> Uni
                 color = c.text2,
             )
         }
+    }
+}
+
+@Composable
+private fun RecognitionDialog(
+    selected: String,
+    deviceOnly: Boolean,
+    onMode: (Boolean) -> Unit,
+    changeLanguage: () -> Unit,
+    close: () -> Unit,
+) {
+    val c = pu
+    val context = LocalContext.current
+    val report by SpeechReports.shared.snapshot.collectAsState()
+    val phase by com.phoneuse.voice.LiveVoiceService.phase.collectAsState()
+    val idle = report.active == null && phase.isEmpty()
+    var pack by remember(selected) { mutableStateOf<String?>(null) }
+    LaunchedEffect(selected, idle) {
+        if (idle) pack = checkVoicePack(context, selected)
+    }
+    AlertDialog(
+        onDismissRequest = close, containerColor = c.surface,
+        title = { Text("Speech recognition", color = c.text) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Selected language", color = c.textSub, fontSize = 13.sp)
+                Text(speechLocale(selected), color = c.accentText, fontWeight = FontWeight.SemiBold)
+                SwitchRow(PuIcons.Mic, "On-device only",
+                    "Use the phone’s speech pack for live voice and in-app dictation. No online speech fallback. AI commands may still use the internet.",
+                    deviceOnly, first = true, enabled = android.os.Build.VERSION.SDK_INT >= 31, onChange = onMode)
+                Text("Offline pack · " + (pack ?: if (idle) "Checking…" else "End voice to check availability."),
+                    color = c.textSub, fontSize = 13.sp)
+                report.active?.let { RecognitionDetails("Current request", it) }
+                report.last?.let { RecognitionDetails("Last recognition", it) }
+                if (report.active == null && report.last == null) {
+                    Text("Use the microphone for a command to see the recognizer and its results here.", color = c.text)
+                }
+                Text("Online describes phone connectivity when listening started. The provider may process speech locally. Detection and confidence depend on the provider.",
+                    color = c.textSub, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = changeLanguage) { Text("Change language", color = c.accentText) } },
+        dismissButton = { TextButton(onClick = close) { Text("Close", color = c.text) } },
+    )
+}
+
+@Composable
+private fun RecognitionDetails(title: String, info: SpeechInfo) {
+    val c = pu
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, fontSize = 14.sp, color = c.accentText, fontWeight = FontWeight.SemiBold)
+        Text(info.provider + " · " + info.mode, color = c.text, fontSize = 14.sp)
+        Text("Requested · " + speechLocale(info.requested), color = c.text, fontSize = 14.sp)
+        Text("Detected · " + (info.detected?.let(::speechLocale) ?: "Not reported"), color = c.text, fontSize = 14.sp)
+        Text("Last phrase confidence · " + (info.confidence?.let { "$it%" } ?: "Not reported"),
+            color = c.text, fontSize = 14.sp)
+        Text("Auto-switch · " + if (info.switching) "Requested" else "Off", color = c.textSub, fontSize = 13.sp)
+        info.error?.let { Text(it.message, color = c.text, fontSize = 13.sp) }
     }
 }
 

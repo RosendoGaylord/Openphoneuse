@@ -38,17 +38,17 @@ internal class MiniVoiceCaption(
 
     fun start() {
         updates = CoroutineScope(Dispatchers.Main.immediate).launch {
-            combine(LiveVoiceService.phase, LiveVoiceService.caption) { phase, caption ->
-                caption.live(phase)
-            }.collectLatest { text ->
+            combine(LiveVoiceService.phase, LiveVoiceService.caption, SpeechReports.shared.snapshot) { phase, caption, info ->
+                caption.live(phase) to info.badge(phase)
+            }.collectLatest { (text, badge) ->
                 // Don't let a caption/layout fault terminate the live voice process.
                 try {
-                    render(text)
+                    render(text, badge)
                 } catch (_: RuntimeException) {
                     failed = true
                     removeLabel()
                 }
-                if (text == "Listening…") {
+                if (text == "Listening…" && badge == null) {
                     delay(1_800L)
                     val current = label
                     if (current != null && current.visibility == View.VISIBLE) {
@@ -64,7 +64,7 @@ internal class MiniVoiceCaption(
         }
     }
 
-    private fun render(text: String?) {
+    private fun render(text: String?, badge: String?) {
         val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
         if (text.isNullOrBlank() || locked) {
             label?.apply {
@@ -91,7 +91,11 @@ internal class MiniVoiceCaption(
             visibility = View.INVISIBLE
         }.also { label = it }
         view.animate().cancel()
-        view.text = text
+        view.maxLines = if (badge == null) 2 else 4
+        view.text = if (badge == null) text else android.text.SpannableString("$badge\n$text").apply {
+            setSpan(android.text.style.RelativeSizeSpan(0.90f), 0, badge.length, 0)
+            setSpan(android.text.style.ForegroundColorSpan(0xffaff3dc.toInt()), 0, badge.length, 0)
+        }
         val first = params == null
         val p = params ?: WindowManager.LayoutParams(
             dp(200), WindowManager.LayoutParams.WRAP_CONTENT,
