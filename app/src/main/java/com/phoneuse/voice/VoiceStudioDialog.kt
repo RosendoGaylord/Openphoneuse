@@ -116,6 +116,25 @@ private fun KokoroOptions(onPreview: () -> Unit) {
                 if (!installed) {
                     Button(onClick = { KokoroPack.download(context) }) { Text("Download voice pack") }
                 } else {
+                    var mode by remember { mutableStateOf(KokoroSpeech.mode(context)) }
+                    val status by KokoroSpeech.status.collectAsState()
+                    Text("Kokoro processing", color = c.text)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        listOf("CPU", "NNAPI", "Auto").forEach { option ->
+                            TextButton(enabled = !speaking, onClick = {
+                                KokoroSpeech.select(context, option)
+                                mode = option
+                            }) {
+                                Text(if (mode == option) "✓ $option" else option)
+                            }
+                        }
+                    }
+                    Text(when (mode) {
+                        "Auto" -> "First use compares warm synthesis times. Tap Auto again to retest."
+                        "NNAPI" -> "Experimental · Android chooses GPU, NPU or CPU. CPU fallback enabled."
+                        else -> "Default · 4 CPU threads"
+                    }, color = c.textSub, fontSize = 12.sp)
+                    if (status.isNotEmpty()) Text(status, color = c.textSub, fontSize = 12.sp)
                     KokoroPolicy.voices.forEach { voice ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = selected == voice.id, onClick = {

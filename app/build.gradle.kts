@@ -76,7 +76,7 @@ android {
 
 // Pin the native runtime; no model is bundled in the APK. Cache outside app/build so clean is safe.
 val sherpaAar = rootProject.layout.projectDirectory.file(".gradle/voice-runtime/sherpa-onnx-2.0.4.aar")
-val sherpaDigest = "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087"
+val sherpaDigest = "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc"
 fun runtimeDigest(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().buffered().use { input ->
@@ -98,13 +98,13 @@ val prepareKokoroRuntime = tasks.register("prepareKokoroRuntime") {
         output.parentFile.mkdirs()
         val temporary = File(output.parentFile, output.name + ".part")
         try {
-            val connection = URI.create("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar").toURL().openConnection()
+            val connection = URI.create("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar").toURL().openConnection()
             connection.connectTimeout = 30_000
             connection.readTimeout = 60_000
             connection.getInputStream().use { input ->
                 temporary.outputStream().use { dest -> input.copyTo(dest) }
             }
-            check(temporary.length() == 42076452L && runtimeDigest(temporary) == sherpaDigest) {
+            check(temporary.length() == 58117176L && runtimeDigest(temporary) == sherpaDigest) {
                 "Kokoro runtime checksum mismatch"
             }
             Files.move(temporary.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
