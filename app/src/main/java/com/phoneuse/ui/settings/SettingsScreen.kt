@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -229,6 +230,8 @@ fun SettingsScreen(
     val fontSize by settings.fontSize.collectAsState(FontSize.DEFAULT)
     val unfolded by settings.unfoldedLayout.collectAsState(UnfoldedLayout.SIDE_BY_SIDE)
     val voice by settings.voiceLanguage.collectAsState(SettingsStore.DEFAULT_VOICE_LANGUAGE)
+    val deviceLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val selectedVoiceTag = speechLanguageTag(voice, deviceLocale)
     val dictationWait by settings.dictationWaitSeconds.collectAsState(SettingsStore.DEFAULT_DICTATION_WAIT_SECONDS)
     val readAloud by settings.readAloud.collectAsState(false)
     val screenContent by settings.screenContent.collectAsState(ScreenContent.ALL)
@@ -363,7 +366,7 @@ fun SettingsScreen(
                 ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
                 ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
                 SubRow(PuIcons.Mic, "Speech recognition",
-                    speechLocale(speechLanguageTag(voice, java.util.Locale.getDefault())) +
+                    speechLocale(selectedVoiceTag) +
                         if (deviceOnly) " · On-device only" else " · Automatic",
                     onClick = { recognitionOpen = true })
                 ValueRow(PuIcons.Calendar, tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
@@ -511,7 +514,7 @@ fun SettingsScreen(
         )
     }
     if (recognitionOpen) RecognitionDialog(
-        selected = speechLanguageTag(voice, java.util.Locale.getDefault()), deviceOnly = deviceOnly,
+        selected = selectedVoiceTag, deviceOnly = deviceOnly,
         onMode = {
             deviceOnly = it
             voiceOptions.edit().putBoolean(SpeechReports.DEVICE_ONLY, it).apply()
