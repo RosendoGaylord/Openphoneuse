@@ -5,7 +5,7 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 ## Read this first
 
 - Continue **Luimas** on `feature/local-task-memory` → `main`. Pre-roadmap source checkpoint [e3913c3](https://github.com/RosendoGaylord/Openphoneuse/commit/e3913c397e2e6488d2826ec9080717015c0b18c2). PR #4 was open at handover. Check the current head once before editing. Preserve newer user changes. If merged, follow the merged code. Do not reset to this snapshot.
-- **Next step** — previous CI #37 succeeded at `66280e9acfca4f9420fb21e73e5ecdbab277b84a` ([APK](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50765633205#artifacts)). New batch: offline Voice Studio. Owner checks CI manually. After pushing, stop; do not look at status until requested.
+- **Next step** — CI #38 succeeded at `eecf4615af43a26cdf2df077fd9c0a9cac6e9da0` ([APK](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50769667534#artifacts)); owner confirmed Kokoro works on device. New batch: smaller floating and compact task robots. Owner checks CI manually. After pushing, stop; do not look at status until requested.
 - Product name **Luimas**. Repo and Kotlin namespace still use Openphoneuse / `com.phoneuse`. Keep identifiers, saved data and auth integration compatible. This is separate from CineTor, which is a test target only.
 - Goal — a conversational, hands-free Android assistant for people who may be unable to touch the screen. Complete supported actions, speak the result, stay in the target app and listen for the next instruction. Keep typing available. Primary tester uses Android on a OnePlus 12R. Consider slower phones too.
 
@@ -18,7 +18,14 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
 
-## Offline Voice Studio — current batch
+## Compact robot sizing — current batch
+
+- Verified baseline: Build #38; owner confirmed the English natural voice feature works.
+- Persistent floating robot: 78×60 dp → 68×52 dp (default), 106×82 dp → 94×72 dp (large setting). Compact task robot: 74×58 dp → 66×50 dp. Actual overlay bounds shrink with the artwork; caption dimensions and placement, robot drag/tap/long-press logic and 48 dp task stop target are unchanged.
+- Device check: default and large settings, open voice, drag to all edges, tap to return, hold to end, run a task and check the Stop button and caption.
+- Hindi/Bengali TTS research only (no model or runtime changes in this batch): [Mithi Tiny](https://huggingface.co/Oomni/mithi-tiny) supports both languages with two speakers (9.9 MB weights); [Mithi v1 Edge](https://huggingface.co/Oomni/mithi-v1-edge) has ten and 46 MB including tokenizer; both Apache 2.0 and require a verified compatible mobile inference implementation. [Indic Tiny TTS Bengali](https://huggingface.co/sulabhkatiyar/indic-tiny-tts-bengali) and [Hindi](https://huggingface.co/sulabhkatiyar/indic-tiny-tts-hindi) each have two speakers, ~90 MB ONNX, CC BY 4.0; [Geode Bengali conversion](https://huggingface.co/Maximilian228/Geode-TTS-Indic) targets sherpa-onnx Matcha runtime, promising for reusing the existing AAR. Owner should compare demos first. No Android latency/quality claim until tested.
+
+## Offline Voice Studio — previous batch
 
 - Based on verified CI #37 (same PR #4). Android TTS remains default; Settings → Display and voice → Voice Studio offers an optional Kokoro 82M INT8 English pack and four voices (Heart, Bella, Adam, Michael).
 - The pinned sherpa-onnx 2.0.4 AAR is prepared by Gradle (SHA-256 verified); the runtime increases APK size, the 132.4 MB model is not bundled. Pinned archive is verified before extracting only four known files in private no-backup storage. Download is explicit, cancellable, and removable; requires about 450 MB free for staging. Inference stays local, uses one worker, four CPU threads, a reused engine and short audio chunks. Native load failures before audio and non-English text fall back to Android TTS. Rate is shared; pitch is system-only. Preview doesn't change the selected voice.

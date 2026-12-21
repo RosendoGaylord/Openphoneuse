@@ -207,7 +207,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                                     setOnClickListener { details = true }
                                 }
                             },
-                            modifier = Modifier.size(74.dp, 58.dp),
+                            modifier = Modifier.size(66.dp, 50.dp),
                         )
                         Box(
                             modifier = Modifier.size(48.dp)

@@ -188,9 +188,10 @@ internal class MiniVoiceOrb {
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val density = service.resources.displayMetrics.density
         val large = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("largeRobot", false)
-        val size = ((if (large) 82 else 60) * density).roundToInt()
+        // Keep both sizes easy to touch while taking up less of the target app.
+        val size = ((if (large) 72 else 52) * density).roundToInt()
         val interactive = service.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("interactive", true)
-        val params = WindowManager.LayoutParams(((if (large) 106 else 78) * density).roundToInt(), size,
+        val params = WindowManager.LayoutParams(((if (large) 94 else 68) * density).roundToInt(), size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or (if (interactive) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
             PixelFormat.TRANSLUCENT).apply {
