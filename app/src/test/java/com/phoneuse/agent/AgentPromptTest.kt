@@ -11,6 +11,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentPromptTest {
+    @Test fun modelKnowsEveryToolStatus() {
+        for (code in ToolStatus.entries) assertTrue(code.name, code.name in AgentPrompt.INSTRUCTIONS)
+    }
+
     @Test fun indianExamplesAndMixedLanguageGuidance() {
         val prompt = AgentPrompt.INSTRUCTIONS
         for (term in listOf("Banglish", "Hinglish", "₹ (INR)", "Flipkart", "Amazon India", "wireless earbuds")) {
@@ -117,7 +121,7 @@ class AgentPromptTest {
         for (rule in listOf(
             "Never type passwords", "user_authorized=true only", "Never guess who receives", "stay_in_app=true only",
             "Call ask_user only when truly blocked", "Risky actions (sending, paying, deleting, security changes) are confirmed by the app automatically",
-            "Never ask to confirm something the user already asked for", "Messages that start with \"사용자 추가 지시\"",
+            "Never ask to confirm something the user already asked for", "User messages that start with \"User instruction: \"",
             "Never for a task you carried out inside an app",
         )) {
             assertTrue(rule, rule in i)

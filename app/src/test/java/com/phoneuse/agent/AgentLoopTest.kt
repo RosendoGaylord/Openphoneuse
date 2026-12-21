@@ -70,6 +70,13 @@ private class FakeModelClient(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentLoopTest {
+    @Test fun modelGetsCardErrorBeforeLocalizedDetails() = runTest {
+        val model = FakeModelClient(listOf(turn(call("show_card", """{"card":{"kind":"invalid"}}""")), finish()))
+        rig(model).loop.run(emptyList(), "t", observeFirst = false).toList()
+        val out = model.inputs[1].filterIsInstance<InputItem.FunctionOutput>().single().output
+        assertEquals("""{"status":"CARD_ERROR"}""", out.substringBefore('\n'))
+    }
+
     private fun button(text: String, y: Int) = UiNode(
         windowId = 0, path = listOf(y), className = "android.widget.Button", text = text,
         contentDescription = null, hint = null, viewId = null,

@@ -45,6 +45,7 @@ data class ToolResult(
     val forgotten: ForgottenMemory? = null,
     val fact: ActionFact = ActionFact.Unknown,
     val plan: PlanRevision? = null,
+    val modelStatus: ToolStatus? = null,
 )
 
 /** Malformed or missing arguments; reported as "ERROR: invalid arguments: ...". */

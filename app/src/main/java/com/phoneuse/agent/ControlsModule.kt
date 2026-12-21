@@ -60,7 +60,7 @@ internal class ControlsModule(private val controls: ControlsTool?) : ToolModule 
     /** Binder calls, and media_control waits a moment for the player. */
     private suspend fun io(block: () -> PhoneReply): PhoneReply = withContext(Dispatchers.IO) { block() }
 
-    private fun reply(r: PhoneReply) = ToolResult(r.text, null, null, null, fact = r.actionFact())
+    private fun reply(r: PhoneReply) = ToolResult(r.text, null, null, null, fact = r.actionFact(), modelStatus = r.statusForModel())
 
     private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 

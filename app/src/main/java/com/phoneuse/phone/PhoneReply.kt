@@ -4,9 +4,10 @@ import com.phoneuse.cards.CardSpec
 import com.phoneuse.i18n.tr
 
 /** A phone tool's user-facing fact. Only these templates, counts and levels may reach the chat. */
-class PhoneOutcome private constructor(val text: String, val unverified: Boolean = false) {
+class PhoneOutcome private constructor(val text: String, val unverified: Boolean = false, val verificationFailed: Boolean = false) {
     companion object {
         val alarmRequested get() = PhoneOutcome(tr("Luimas asked the clock app to set the alarm.", "시계 앱에 알람 설정을 요청했어요."), true)
+        val alarmVerificationFailed get() = PhoneOutcome(alarmRequested.text, unverified = true, verificationFailed = true)
         val alarmVerified get() = PhoneOutcome(tr("The phone showed an alarm at the requested time.", "요청한 시각에 울릴 알람을 확인했어요."))
         val timerRequested get() = PhoneOutcome(tr("Luimas asked the clock app to start the timer.", "시계 앱에 타이머 시작을 요청했어요."), true)
         val callRequested get() = PhoneOutcome(tr("Luimas asked the phone to place the call.", "휴대폰에 통화 시작을 요청했어요."), true)

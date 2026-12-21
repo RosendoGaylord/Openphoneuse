@@ -84,7 +84,7 @@ internal class RoutineModule(private val access: RoutineAccess?) : ToolModule {
                     "[루틴 저장]을 눌러야 저장돼요.$need 짧게 안내하고 finish 하세요.",
             ),
             null, null, null,
-            card = card,
+            card = card, modelStatus = ToolStatus.USER_INPUT_REQUIRED,
             fact = ActionFact.Returned,
         )
     }

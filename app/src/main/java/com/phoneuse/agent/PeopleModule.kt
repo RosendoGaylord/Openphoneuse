@@ -60,14 +60,14 @@ internal class PeopleModule(
             return fail("invalid arguments: ${e.message}")
         }
         return when (reply) {
-            is PhoneReply.Ok -> ToolResult(reply.text, null, null, null, card = reply.card, fact = reply.actionFact())
+            is PhoneReply.Ok -> ToolResult(reply.text, null, null, null, card = reply.card, fact = reply.actionFact(), modelStatus = reply.statusForModel())
             is PhoneReply.PermissionNeeded -> ToolResult(
                 PermissionNote.text(reply.text),
                 null, null, null,
                 card = if (asked.add(reply.label)) PermissionCard(reply.label, reply.permissions) else null,
                 fact = ActionFact.Permission,
             )
-            is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(reply.text, null, null, null, fact = reply.actionFact())
+            is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(reply.text, null, null, null, fact = reply.actionFact(), modelStatus = reply.statusForModel())
         }
     }
 

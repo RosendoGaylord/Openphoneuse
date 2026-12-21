@@ -58,9 +58,9 @@ internal class ReplyModule(private val lastLocation: () -> LatLng? = { null }) :
         return when (val parsed = CardJson.parse(element)) {
             is CardParse.Ok -> ToolResult(
                 "OK: 카드를 보여줬어요. 답에는 핵심 요약과 추천 하나를 이유와 함께 2~4문장으로 쓰고, 카드 항목을 다시 다 늘어놓지는 마세요.",
-                null, null, null, card = measured(parsed.card),
+                null, null, null, card = measured(parsed.card), modelStatus = ToolStatus.SUCCESS,
             )
-            is CardParse.Error -> ToolResult(CardJson.ERROR_PREFIX + parsed.reason, null, null, null)
+            is CardParse.Error -> ToolResult(CardJson.ERROR_PREFIX + parsed.reason, null, null, null, modelStatus = ToolStatus.CARD_ERROR)
         }
     }
 
