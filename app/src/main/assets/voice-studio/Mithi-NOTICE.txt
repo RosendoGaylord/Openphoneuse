@@ -1,0 +1,20 @@
+Mithi Tiny (Oomni), Apache License 2.0
+Model revision b56ed156bbcbd059bc70985542c01c16ed1d06ef
+https://huggingface.co/Oomni/mithi-tiny/tree/b56ed156bbcbd059bc70985542c01c16ed1d06ef
+Original browser engine and text front end: Oomni/mithi-tiny-demo (Apache-2.0)
+https://huggingface.co/spaces/Oomni/mithi-tiny-demo/tree/3638bcfb4a32ba0c0953e0fae7bfbfcb48b8c587
+The modified worker is included as source in Luimas; runtime files are downloaded from their original providers only after the user requests the pack.
+
+Acknowledgements from the model authors:
+Maya2-native by Maya Research (Apache-2.0)
+Kokoro-82M by hexgrad (Apache-2.0)
+indic-bert by AI4Bharat (MIT)
+Maya text normalizer and Misaki (Apache-2.0)
+ONNX Runtime Web 1.20.1 (MIT): https://github.com/microsoft/onnxruntime/tree/v1.20.1
+Pyodide 0.26.4 (MPL-2.0): https://github.com/pyodide/pyodide/tree/0.26.4
+Python and its standard library: https://docs.python.org/3.12/license.html
+regex 2024.4.16: https://pypi.org/project/regex/2024.4.16/
+eSpeak NG Emscripten (GPL-3.0, separate upstream runtime downloaded directly):
+https://github.com/echogarden-project/espeak-ng-emscripten
+https://github.com/espeak-ng/espeak-ng
+The downloaded eSpeak runtime includes its upstream COPYING file. The complete list of source URLs, exact revisions, byte counts and SHA-256 hashes is in assets/mithi/pack-manifest.tsv.

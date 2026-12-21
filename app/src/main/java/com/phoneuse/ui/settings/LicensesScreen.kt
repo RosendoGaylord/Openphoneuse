@@ -64,10 +64,13 @@ internal fun LicensesPage(onBack: () -> Unit, modifier: Modifier) {
                         LicensedLibrary("sherpa-onnx", "2.0.4", "k2-fsa", listOf("voice-apache")),
                         LicensedLibrary("Kokoro 82M (optional download)", "1.0 INT8", "hexgrad", listOf("voice-apache")),
                         LicensedLibrary("ONNX Runtime", "", "Microsoft", listOf("voice-onnx")),
+                        LicensedLibrary("Mithi Tiny (optional download)", "", "Oomni", listOf("voice-mithi")),
+                        LicensedLibrary("ONNX Runtime Web (optional download)", "1.20.1", "Microsoft", listOf("voice-onnx")),
                     )).sortedBy { it.name.lowercase() },
                     base.texts + listOf(
                         LicenseText("voice-apache", "Offline voice: Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0", asset("NOTICE.txt") + "\n\n" + asset("Apache-2.0.txt")),
                         LicenseText("voice-onnx", "ONNX Runtime: MIT License", "https://github.com/microsoft/onnxruntime/blob/main/LICENSE", asset("ONNX-Runtime-MIT.txt")),
+                        LicenseText("voice-mithi", "Mithi Tiny and optional runtime notices", "https://huggingface.co/Oomni/mithi-tiny", asset("Mithi-NOTICE.txt") + "\n\n" + asset("Apache-2.0.txt")),
                     ),
                 )
             } catch (e: Exception) {

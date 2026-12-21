@@ -30,6 +30,11 @@ import com.phoneuse.ui.theme.pu
 
 @Composable
 internal fun VoiceStudioDialog(close: () -> Unit) {
+    var mithiStudio by remember { mutableStateOf(false) }
+    if (mithiStudio) {
+        MithiStudioDialog { mithiStudio = false }
+        return
+    }
     val context = LocalContext.current
     val c = pu
     val pack by KokoroPack.state.collectAsState()
@@ -55,6 +60,10 @@ internal fun VoiceStudioDialog(close: () -> Unit) {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Choose how Luimas speaks. System voice remains available without a model.", color = c.textSub, fontSize = 13.sp)
+                Button(onClick = {
+                    if (preview != null) ReadAloud.stop()
+                    mithiStudio = true
+                }, modifier = Modifier.fillMaxWidth()) { Text("Mithi Tiny · 11 languages") }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = selected == KokoroPolicy.SYSTEM || !installed, enabled = !pack.busy, onClick = {
                         KokoroPack.select(context, KokoroPolicy.SYSTEM)
@@ -62,12 +71,12 @@ internal fun VoiceStudioDialog(close: () -> Unit) {
                         preview = null
                     })
                     Column {
-                        Text("System voice", color = c.text)
-                        Text("Android text-to-speech", color = c.textSub, fontSize = 12.sp)
+                        Text("System voice for English", color = c.text)
+                        Text("Android TTS or Mithi when selected", color = c.textSub, fontSize = 12.sp)
                     }
                 }
                 Text("Kokoro 82M · Offline natural voices", color = c.text, fontSize = 16.sp)
-                Text("English (US) · 4 voices · one 132.4 MB download. Other languages use System voice. Speech speed works with both engines; pitch is System only.",
+                Text("English (US) · 4 voices · one 132.4 MB download. Other languages use Mithi when selected, otherwise System. Speech speed works with either engine; pitch is System only.",
                     color = c.textSub, fontSize = 12.sp)
                 when (pack.phase) {
                     KokoroPack.Phase.DOWNLOADING -> {
@@ -119,7 +128,7 @@ internal fun VoiceStudioDialog(close: () -> Unit) {
             onDismissRequest = { confirmDelete = false },
             containerColor = c.surface,
             title = { Text("Delete voice pack?", color = c.text) },
-            text = { Text("Luimas will switch to System voice. You can download the pack again.", color = c.textSub) },
+            text = { Text("English will use Mithi if enabled, otherwise System voice. You can download the pack again.", color = c.textSub) },
             confirmButton = {
                 TextButton(onClick = {
                     selected = KokoroPolicy.SYSTEM

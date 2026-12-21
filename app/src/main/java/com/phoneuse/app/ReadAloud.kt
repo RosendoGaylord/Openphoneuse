@@ -7,6 +7,9 @@ import android.widget.Toast
 import com.phoneuse.voice.KokoroPack
 import com.phoneuse.voice.KokoroPolicy
 import com.phoneuse.voice.KokoroSpeech
+import com.phoneuse.voice.MithiPack
+import com.phoneuse.voice.MithiPolicy
+import com.phoneuse.voice.MithiSpeech
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -52,7 +55,13 @@ object ReadAloud {
         start(context, "Hello, I'm Luimas. This is how your new natural voice sounds. How can I help you today?", "en-US", voice)
     }
 
-    private fun start(context: Context, text: String, language: String?, preview: Int?) {
+    @Synchronized
+    fun previewMithi(context: Context, voice: String, language: String) {
+        val sample = MithiPolicy.languages.firstOrNull { it.code == language } ?: return
+        start(context, sample.sample, language, null, voice)
+    }
+
+    private fun start(context: Context, text: String, language: String?, preview: Int?, mithiPreview: String? = null) {
         val app = context.applicationContext
         val options = context.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
         rate = options.getFloat("rate", 1f)
@@ -64,15 +73,21 @@ object ReadAloud {
         val locale = language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
         _speaking.value = true
         val voice = preview ?: KokoroPack.selected(app)
-        if (KokoroSpeech.speak(app, plain, locale, voice, rate) { result ->
+        val mithiVoice = mithiPreview ?: MithiPack.selected(app)
+        val detected = MithiPolicy.language(plain, locale)
+        val useMithi = mithiPreview != null || (preview == null && mithiVoice != null && detected != null &&
+            (detected != "en" || voice == KokoroPolicy.SYSTEM || !KokoroPack.ready(app)))
+        val isPreview = preview != null || mithiPreview != null
+        val fallbackLocale = if (useMithi && detected != null) Locale.forLanguageTag(detected) else locale
+        fun completed(result: KokoroSpeech.Result) {
                 Handler(Looper.getMainLooper()).post {
                     synchronized(ReadAloud) {
                         if (request == id) {
-                            if (result == KokoroSpeech.Result.FALLBACK && preview == null) {
-                                speakSystem(app, plain, locale)
+                            if (result == KokoroSpeech.Result.FALLBACK && !isPreview) {
+                                speakSystem(app, plain, fallbackLocale)
                             } else {
                                 _speaking.value = false
-                                if (preview != null && result != KokoroSpeech.Result.DONE) {
+                                if (isPreview && result != KokoroSpeech.Result.DONE) {
                                     Toast.makeText(app, "Natural voice is unavailable. Try reinstalling the voice pack.", Toast.LENGTH_LONG).show()
                                 }
                             }
@@ -80,13 +95,18 @@ object ReadAloud {
                         }
                     }
                 }
-            }) return
-        if (preview != null) {
+        }
+        if (useMithi && mithiVoice != null && detected != null &&
+            MithiSpeech.speak(app, plain, detected, mithiVoice, rate, ::completed)) return
+        if (mithiPreview == null &&
+            KokoroSpeech.speak(app, plain, if (detected == "en" && mithiVoice != null) Locale.US else locale,
+                voice, rate, ::completed)) return
+        if (isPreview) {
             _speaking.value = false
             Toast.makeText(app, "Download the natural voice pack first.", Toast.LENGTH_SHORT).show()
             return
         }
-        speakSystem(app, plain, locale)
+        speakSystem(app, plain, fallbackLocale)
     }
 
     private fun speakSystem(context: Context, plain: String, locale: Locale) {
@@ -107,6 +127,7 @@ object ReadAloud {
     fun stop() {
         request++
         KokoroSpeech.stop()
+        MithiSpeech.stop()
         pending = null
         lastChunk = null
         tts?.stop()
