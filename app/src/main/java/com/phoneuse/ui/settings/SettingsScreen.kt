@@ -195,6 +195,7 @@ fun SettingsScreen(
     var pitch by remember { mutableStateOf(voiceOptions.getFloat("pitch", 1f)) }
     var interactive by remember { mutableStateOf(voiceOptions.getBoolean("interactive", true)) }
     var handsFree by rememberSaveable { mutableStateOf(false) }
+    var voiceStudio by rememberSaveable { mutableStateOf(false) }
     var themeDialog by remember { mutableStateOf(false) }
     var deleteAllDialog by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
@@ -363,6 +364,7 @@ fun SettingsScreen(
                     pitch = when (pitch) { 1f -> 1.1f; 1.1f -> 1.2f; 1.2f -> .9f; else -> 1f }
                     voiceOptions.edit().putFloat("pitch", pitch).apply()
                 })
+                SubRow(PuIcons.Mic, "Voice Studio", "System voice or optional offline natural voices", onClick = { voiceStudio = true })
                 SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
                 SwitchRow(PuIcons.Screen, "Interactive voice robot", "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.", interactive) { enabled ->
                     interactive = enabled
@@ -498,6 +500,7 @@ fun SettingsScreen(
         )
     }
     if (handsFree) HandsFreeDialog { handsFree = false }
+    if (voiceStudio) com.phoneuse.voice.VoiceStudioDialog { voiceStudio = false }
     if (themeDialog) {
         AlertDialog(
             onDismissRequest = { themeDialog = false },

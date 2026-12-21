@@ -1,0 +1,10 @@
+Optional offline voice synthesis
+Kokoro 82M (hexgrad), Apache License 2.0
+https://huggingface.co/hexgrad/Kokoro-82M
+Model conversion and runtime: sherpa-onnx v2.0.4 (k2-fsa), Apache License 2.0
+https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4
+ONNX Runtime (Microsoft), MIT License
+https://github.com/microsoft/onnxruntime
+Pinned model artifact: kokoro-int8-multi-lang-v1_0.tar.bz2
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
+The model is downloaded only when requested by the user. The sherpa native runtime is bundled in the application.

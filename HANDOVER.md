@@ -5,7 +5,7 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 ## Read this first
 
 - Continue **Luimas** on `feature/local-task-memory` → `main`. Pre-roadmap source checkpoint [e3913c3](https://github.com/RosendoGaylord/Openphoneuse/commit/e3913c397e2e6488d2826ec9080717015c0b18c2). PR #4 was open at handover. Check the current head once before editing. Preserve newer user changes. If merged, follow the merged code. Do not reset to this snapshot.
-- **Next step** — Build #30 succeeded at 2b4df2431abdec66d2b11cc13c2a2795655499ac. This batch extends the newer [fff1e348](https://github.com/RosendoGaylord/Openphoneuse/commit/fff1e3485e4a8a21689e06bf3d937b58e4b7ae42) on the same PR. Wait for owner feedback on the new CI run and handset test. Do not poll or push again.
+- **Next step** — previous CI #37 succeeded at `66280e9acfca4f9420fb21e73e5ecdbab277b84a` ([APK](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50765633205#artifacts)). New batch: offline Voice Studio. Owner checks CI manually. After pushing, stop; do not look at status until requested.
 - Product name **Luimas**. Repo and Kotlin namespace still use Openphoneuse / `com.phoneuse`. Keep identifiers, saved data and auth integration compatible. This is separate from CineTor, which is a test target only.
 - Goal — a conversational, hands-free Android assistant for people who may be unable to touch the screen. Complete supported actions, speak the result, stay in the target app and listen for the next instruction. Keep typing available. Primary tester uses Android on a OnePlus 12R. Consider slower phones too.
 
@@ -18,7 +18,15 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
 
-## Live voice transcript bubble — current batch
+## Offline Voice Studio — current batch
+
+- Based on verified CI #37 (same PR #4). Android TTS remains default; Settings → Display and voice → Voice Studio offers an optional Kokoro 82M INT8 English pack and four voices (Heart, Bella, Adam, Michael).
+- The pinned sherpa-onnx 2.0.4 AAR is prepared by Gradle (SHA-256 verified); the runtime increases APK size, the 132.4 MB model is not bundled. Pinned archive is verified before extracting only four known files in private no-backup storage. Download is explicit, cancellable, and removable; requires about 450 MB free for staging. Inference stays local, uses one worker, four CPU threads, a reused engine and short audio chunks. Native load failures before audio and non-English text fall back to Android TTS. Rate is shared; pitch is system-only. Preview doesn't change the selected voice.
+- Local artifact checks: both downloaded upstream artifacts matched their published SHA-256; archive file names verified. JVM tests added for language, speaker IDs, chunking and safe archive paths. Android compilation/lint are CI's job; actual synthesis quality, device latency and memory use remain unverified.
+- Handset test: install APK, leave System selected, use normal voice, explicitly download pack (try cancel/retry), preview all four, select one and use live voice with flashlight/battery, switch to airplane mode for an offline preview, test English and non-English responses, long speech, interruption and switching back to System, then delete and verify fallback. Check cold/warm latency on OnePlus 12R. No Web2API changes.
+- Local developers: `./gradlew :app:prepareKokoroRuntime` prepares the checksum-pinned AAR; build normally afterward. No personal files or tokens are involved.
+
+## Live voice transcript bubble — previous batch
 
 - Based on PR #4 head `71daa249e0976ad2ab252cc8ad2e4169f44e1f56`, verified CI #35. DeepSeek Web2API is intentionally not merged from its separate experiment. No adapter, token import or additional provider is in this build.
 - The persistent robot now displays a two-line, read-only caption below itself (above near the bottom); the separate window is non-touchable, follows drag, and is removed with the robot. The compact task robot and in-app voice bar use the same short caption treatment.

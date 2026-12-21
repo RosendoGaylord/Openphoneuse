@@ -52,10 +52,26 @@ internal fun LicensesPage(onBack: () -> Unit, modifier: Modifier) {
     var notices by remember { mutableStateOf<LicenseNotices?>(null) }
     LaunchedEffect(Unit) {
         notices = withContext(Dispatchers.IO) {
-            try {
+            val base = try {
                 Licenses.parse(context.resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { it.readText() })
             } catch (e: Exception) {
                 LicenseNotices(emptyList(), emptyList())
+            }
+            fun asset(name: String) = context.assets.open("voice-studio/$name").bufferedReader().use { it.readText() }
+            try {
+                LicenseNotices(
+                    (base.libraries + listOf(
+                        LicensedLibrary("sherpa-onnx", "2.0.4", "k2-fsa", listOf("voice-apache")),
+                        LicensedLibrary("Kokoro 82M (optional download)", "1.0 INT8", "hexgrad", listOf("voice-apache")),
+                        LicensedLibrary("ONNX Runtime", "", "Microsoft", listOf("voice-onnx")),
+                    )).sortedBy { it.name.lowercase() },
+                    base.texts + listOf(
+                        LicenseText("voice-apache", "Offline voice: Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0", asset("NOTICE.txt") + "\n\n" + asset("Apache-2.0.txt")),
+                        LicenseText("voice-onnx", "ONNX Runtime: MIT License", "https://github.com/microsoft/onnxruntime/blob/main/LICENSE", asset("ONNX-Runtime-MIT.txt")),
+                    ),
+                )
+            } catch (e: Exception) {
+                base
             }
         }
     }

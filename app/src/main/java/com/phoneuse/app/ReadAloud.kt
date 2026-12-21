@@ -1,6 +1,12 @@
 package com.phoneuse.app
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import com.phoneuse.voice.KokoroPack
+import com.phoneuse.voice.KokoroPolicy
+import com.phoneuse.voice.KokoroSpeech
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -25,6 +31,7 @@ object ReadAloud {
 
     /** Each reading's chunks share a number; only the last chunk's end clears [speaking]. */
     private var reading = 0
+    private var request = 0L
 
     @Volatile
     private var lastChunk: String? = null
@@ -37,13 +44,52 @@ object ReadAloud {
     /** Reads [text] (Markdown marks dropped) in [language] (a BCP-47 tag; null = the device language). */
     @Synchronized
     fun speak(context: Context, text: String, language: String? = null) {
+        start(context, text, language, null)
+    }
+
+    @Synchronized
+    fun previewNatural(context: Context, voice: Int) {
+        start(context, "Hello, I'm Luimas. This is how your new natural voice sounds. How can I help you today?", "en-US", voice)
+    }
+
+    private fun start(context: Context, text: String, language: String?, preview: Int?) {
+        val app = context.applicationContext
         val options = context.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
         rate = options.getFloat("rate", 1f)
         pitch = options.getFloat("pitch", 1f)
         val plain = plain(text)
         if (plain.isBlank()) return
+        stop()
+        val id = ++request
         val locale = language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
         _speaking.value = true
+        val voice = preview ?: KokoroPack.selected(app)
+        if (KokoroSpeech.speak(app, plain, locale, voice, rate) { result ->
+                Handler(Looper.getMainLooper()).post {
+                    synchronized(ReadAloud) {
+                        if (request == id) {
+                            if (result == KokoroSpeech.Result.FALLBACK && preview == null) {
+                                speakSystem(app, plain, locale)
+                            } else {
+                                _speaking.value = false
+                                if (preview != null && result != KokoroSpeech.Result.DONE) {
+                                    Toast.makeText(app, "Natural voice is unavailable. Try reinstalling the voice pack.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            if (KokoroPack.selected(app) == KokoroPolicy.SYSTEM) KokoroSpeech.unload()
+                        }
+                    }
+                }
+            }) return
+        if (preview != null) {
+            _speaking.value = false
+            Toast.makeText(app, "Download the natural voice pack first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        speakSystem(app, plain, locale)
+    }
+
+    private fun speakSystem(context: Context, plain: String, locale: Locale) {
         val engine = tts
         if (engine == null) {
             pending = plain to locale
@@ -59,6 +105,8 @@ object ReadAloud {
 
     @Synchronized
     fun stop() {
+        request++
+        KokoroSpeech.stop()
         pending = null
         lastChunk = null
         tts?.stop()
@@ -70,7 +118,8 @@ object ReadAloud {
         val engine = tts ?: return
         if (status != TextToSpeech.SUCCESS) {
             Log.w(TAG, "text-to-speech unavailable ($status)")
-            _speaking.value = false
+            if (pending != null) _speaking.value = false
+            ready = false
             engine.shutdown()
             tts = null
             pending = null
@@ -79,20 +128,20 @@ object ReadAloud {
         ready = true
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                if (utteranceId == lastChunk) _speaking.value = true
+                if (utteranceId != null && utteranceId == lastChunk) _speaking.value = true
             }
 
             override fun onDone(utteranceId: String?) {
-                if (utteranceId == lastChunk) _speaking.value = false
+                if (utteranceId != null && utteranceId == lastChunk) _speaking.value = false
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                if (utteranceId == lastChunk) _speaking.value = false
+                if (utteranceId != null && utteranceId == lastChunk) _speaking.value = false
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                if (utteranceId == lastChunk) _speaking.value = false
+                if (utteranceId != null && utteranceId == lastChunk) _speaking.value = false
             }
         })
         pending?.let { (text, locale) -> say(engine, text, locale) }

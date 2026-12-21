@@ -1,4 +1,8 @@
 import java.util.Properties
+import java.security.MessageDigest
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 plugins {
     alias(libs.plugins.android.application)
@@ -70,7 +74,49 @@ android {
     }
 }
 
+// Pin the native runtime; no model is bundled in the APK. Cache outside app/build so clean is safe.
+val sherpaAar = rootProject.layout.projectDirectory.file(".gradle/voice-runtime/sherpa-onnx-2.0.4.aar")
+val sherpaDigest = "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087"
+fun runtimeDigest(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+val prepareKokoroRuntime = tasks.register("prepareKokoroRuntime") {
+    outputs.file(sherpaAar)
+    outputs.upToDateWhen { sherpaAar.asFile.isFile && runtimeDigest(sherpaAar.asFile) == sherpaDigest }
+    doLast {
+        val output = sherpaAar.asFile
+        if (output.isFile && runtimeDigest(output) == sherpaDigest) return@doLast
+        output.parentFile.mkdirs()
+        val temporary = File(output.parentFile, output.name + ".part")
+        try {
+            val connection = URI.create("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar").toURL().openConnection()
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 60_000
+            connection.getInputStream().use { input ->
+                temporary.outputStream().use { dest -> input.copyTo(dest) }
+            }
+            check(temporary.length() == 42076452L && runtimeDigest(temporary) == sherpaDigest) {
+                "Kokoro runtime checksum mismatch"
+            }
+            Files.move(temporary.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
+        }
+    }
+}
+
 dependencies {
+    implementation(files(sherpaAar).builtBy(prepareKokoroRuntime))
+    implementation("org.apache.commons:commons-compress:1.28.0")
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
