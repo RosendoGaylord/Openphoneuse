@@ -149,7 +149,7 @@ private fun KokoroOptions(onPreview: () -> Unit) {
                                     preview = null
                                 } else {
                                     onPreview()
-                                preview = voice.id
+                                    preview = voice.id
                                     ReadAloud.previewNatural(context, voice.id)
                                 }
                             }) { Text(if (preview == voice.id && speaking) "Stop" else "Preview") }
