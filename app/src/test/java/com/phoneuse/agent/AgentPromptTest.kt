@@ -11,6 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentPromptTest {
+    @Test fun indianExamplesAndMixedLanguageGuidance() {
+        val prompt = AgentPrompt.INSTRUCTIONS
+        for (term in listOf("Banglish", "Hinglish", "₹ (INR)", "Flipkart", "Amazon India", "wireless earbuds")) {
+            assertTrue(term, term in prompt)
+        }
+        assertFalse("쿠팡" in prompt)
+        assertTrue("Never infer a payment amount or recipient" in prompt)
+    }
+
     private val mom = Memory(4, "엄마가 10월부터 등산을 다니심", MemoryKind.PERSON, Confidence.SURE, createdAt = 1, updatedAt = 1)
     private val budget = Memory(9, "선물 예산은 보통 10만 원 안쪽", MemoryKind.HABIT, Confidence.SURE, createdAt = 2, updatedAt = 2)
     private val guess = Memory(5, "엄마 선물은 꽃이 좋다고 함", MemoryKind.PERSON, Confidence.GUESS, createdAt = 3, updatedAt = 3)
