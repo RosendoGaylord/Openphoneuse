@@ -7,7 +7,7 @@ import java.time.LocalTime
 
 /**
  * The kinds of "알아서 챙기기", one per switch on the board NudgeSettings, in its order. [label] is the switch and
- * the notification's header ("OpenPhoneUse · 아침 브리핑"); [sub] the switch's second line.
+ * the notification's header ("Luimas · 아침 브리핑"); [sub] the switch's second line.
  */
 @Serializable
 enum class NudgeKind(private val labelEn: String, private val labelKo: String, private val subEn: String, private val subKo: String) {

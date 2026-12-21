@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- No texts, calls, call log or contacts permissions: next to accessibility they make Galaxy phones block the
          install as a suspected phishing app ("악성 앱으로 의심"). The agent uses the Phone, Messages and Contacts apps
          through the screen instead, and phone.Declared leaves out the tools that would need them. -->
@@ -49,6 +51,8 @@
         tools:ignore="ScopedStorage" />
 
     <queries>
+        <intent><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="https" /></intent>
+        <intent><action android:name="android.settings.SETTINGS" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />

@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The buttons of OpenPhoneUse's notifications ([Notifier]). Not exported, and every intent must carry a valid
+ * The buttons of Luimas's notifications ([Notifier]). Not exported, and every intent must carry a valid
  * [LaunchToken] for its action and key as well, so only our own PendingIntents act.
  */
 class NotifyActionReceiver : BroadcastReceiver() {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">يقرأ OpenPhoneUse الشاشة ويشغّل التطبيقات نيابةً عنك.</string>
+    <string name="accessibility_service_description">يقرأ Luimas الشاشة ويشغّل التطبيقات نيابةً عنك.</string>
     <!-- Home-screen widgets: picker label, description and preview text. -->
     <string name="widget_ask_label">شريط السؤال</string>
     <string name="widget_ask_description">اكتب مهمة أو قلها؛ وتقترح الشرائح ما يمكنك طلبه الآن</string>
@@ -18,7 +18,7 @@
     <string name="widget_routines_description">روتيناتك مع موعد تشغيلها التالي وزر للتشغيل</string>
     <string name="widget_routines_preview">ملخص الصباح · اليوم 07:00</string>
     <string name="widget_memory_label">تذكّر هذا</string>
-    <string name="widget_memory_description">دوّن شيئاً ليتذكره OpenPhoneUse</string>
+    <string name="widget_memory_description">دوّن شيئاً ليتذكره Luimas</string>
     <string name="widget_memory_preview">تذكّر هذا</string>
     <string name="widget_actions_preview_1">صامت ساعة</string>
     <string name="widget_actions_preview_2">العودة للرئيسية</string>

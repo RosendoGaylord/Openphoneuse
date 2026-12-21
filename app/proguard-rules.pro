@@ -20,3 +20,6 @@
 -dontwarn com.google.auto.value.**
 -dontwarn java.lang.reflect.AnnotatedParameterizedType
 -dontwarn java.lang.reflect.AnnotatedType
+
+# Native sherpa-onnx JNI reads these classes and fields by their original names.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

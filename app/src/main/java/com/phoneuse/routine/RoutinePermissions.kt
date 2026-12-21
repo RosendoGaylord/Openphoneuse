@@ -64,8 +64,8 @@ object RoutinePermissions {
      */
     fun warning(routine: Routine, accessibilityOn: Boolean, placesPaused: Boolean): String? = when {
         routine.trigger is Trigger.Place && placesPaused -> tr("Paused because location is off. Turn location on to resume.", "위치가 꺼져 있어 멈췄어요. 위치를 켜면 다시 시작해요.")
-        !accessibilityOn && routine.trigger is Trigger.Device -> tr("Won't run because the accessibility service is off. Turn on OpenPhoneUse in Settings › Accessibility.", "접근성 서비스가 꺼져 있어 실행되지 않아요. 설정 › 접근성에서 OpenPhoneUse를 켜 주세요.")
-        !accessibilityOn && routine.needsDevice -> tr("Can't operate apps because the accessibility service is off. Turn on OpenPhoneUse in Settings › Accessibility.", "접근성 서비스가 꺼져 있어 앱을 조작할 수 없어요. 설정 › 접근성에서 OpenPhoneUse를 켜 주세요.")
+        !accessibilityOn && routine.trigger is Trigger.Device -> tr("Won't run because the accessibility service is off. Turn on Luimas in Settings › Accessibility.", "접근성 서비스가 꺼져 있어 실행되지 않아요. 설정 › 접근성에서 Luimas를 켜 주세요.")
+        !accessibilityOn && routine.needsDevice -> tr("Can't operate apps because the accessibility service is off. Turn on Luimas in Settings › Accessibility.", "접근성 서비스가 꺼져 있어 앱을 조작할 수 없어요. 설정 › 접근성에서 Luimas를 켜 주세요.")
         else -> null
     }
 

@@ -45,6 +45,7 @@ data class ToolResult(
     val forgotten: ForgottenMemory? = null,
     val fact: ActionFact = ActionFact.Unknown,
     val plan: PlanRevision? = null,
+    val modelStatus: ToolStatus? = null,
 )
 
 /** Malformed or missing arguments; reported as "ERROR: invalid arguments: ...". */
@@ -274,6 +275,11 @@ class ToolExecutor(
 
     /** The app the last open_app / open_route opened; its settle is short when that app was already in front. */
     private var launchedPackage: String? = null
+    internal var lastDispatchedApp: String? = null
+        private set
+    internal var verifiedLaunch: String? = null
+        private set
+    private var multipleLaunches = false
 
     /** Settle and screen-read time of the calls since the loop last reset it (step timing log). */
     val clock = ToolClock()
@@ -450,8 +456,11 @@ class ToolExecutor(
         if (tool == "wait") return ActionFact.Waited
         val after = result?.screen
         val visible = result != null && canDescribeScreen(result)
-        if (visible && tool == "open_app" && launchedPackage != null && after?.packageName == launchedPackage)
+        if (visible && tool == "open_app" && launchedPackage != null && after?.packageName == launchedPackage) {
+            if (verifiedLaunch != null && verifiedLaunch != launchedPackage) multipleLaunches = true
+            verifiedLaunch = if (multipleLaunches) null else launchedPackage
             return ActionFact.AppVisible
+        }
         val index = tappedIndex
         val before = actedOn
         if (tool !in setOf("tap", "long_press") || index == null || before == null)
@@ -562,7 +571,10 @@ class ToolExecutor(
                 ) {
                     return null
                 }
-                if (!device.setText(node, text)) throw StepFail("$tool failed")
+                if (!device.setText(node, text)) throw StepFail(
+                    "Text entry unverified. Inspect the result. Do not repeat, submit or request manual typing.",
+                    ActionFact.Unknown,
+                )
                 if (args.bool("submit") == true) {
                     onPartial(ActionFact.Dispatched(tool, canObserve = false))
                     if (!device.imeEnter(node)) throw StepFail("$tool failed", ActionFact.TextSubmitFailed)
@@ -611,6 +623,7 @@ class ToolExecutor(
                 val pkg = args.str("package") ?: findPackage(args.str("name") ?: throw ArgException("package or name required"))
                 launchedPackage = pkg
                 if (!device.launchApp(pkg, fresh = args.bool("fresh") == true)) throw StepFail("$tool failed")
+                lastDispatchedApp = pkg
             }
             "open_uri" -> if (!device.openUri(args.requireStr("uri"))) throw StepFail("$tool failed")
             "wait" -> delay(args.requireInt("ms").coerceIn(0, MAX_WAIT_MS).toLong())
@@ -730,7 +743,7 @@ class ToolExecutor(
      */
     private fun isPasswordField(node: UiNode): Boolean {
         val hay = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ").lowercase()
-        return PASSWORD_FIELD.containsMatchIn(hay)
+        return TextEntryPolicy.password(hay)
     }
 
     /** Whether [args] of screen tool [name] point at an element number or a screen position. */
@@ -755,7 +768,7 @@ class ToolExecutor(
      */
     private fun isSensitiveField(node: UiNode): Boolean {
         val hay = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ").lowercase()
-        return SENSITIVE_FIELD.containsMatchIn(hay)
+        return TextEntryPolicy.sensitive(hay)
     }
 
     private fun isSearchField(node: UiNode): Boolean {
@@ -1362,10 +1375,6 @@ class ToolExecutor(
         private const val SEND_SHOWN_CHARS = 2_000
         private const val CONTEXT_PREVIEW_CHARS = 80
         private const val LABEL_PREVIEW_CHARS = 120
-        /** A field named as a password or PIN; "암호화폐" (crypto) is not one. */
-        private val PASSWORD_FIELD = Regex(
-            """비밀\s*번호|암호(?!화)|패스워드|(?<![a-z])(password|passcode|passwd|pwd|pin)(?![a-z])""",
-        )
         private val SPOT_KEYS = listOf("index", "x", "y", "x1", "y1")
         private const val UNSEEN = "you have not seen the screen yet, so element numbers and positions are guesses; choose on the screen below."
 
@@ -1448,9 +1457,6 @@ class ToolExecutor(
         )
         private val BULK_WORDS_EN = Regex("""(?<![a-z])(?:all|every|everything|each)(?![a-z])""")
 
-        private val SENSITIVE_FIELD = Regex(
-            """카드\s*번호|주민\s*(등록)?\s*번호|보안\s*코드|외국인\s*등록\s*번호|(?<![a-z])(cvc|cvv|card[\s_-]*(number|no)|security[\s_-]*code|ssn)(?![a-z])""",
-        )
         private val SEARCH_MARKERS = listOf("검색", "찾기", "search", "query", "url_bar", "location_bar", "omnibox")
         private const val MAX_WAIT_MS = 5000
         private const val DEFAULT_SWIPE_MS = 300
@@ -1476,7 +1482,7 @@ class ToolExecutor(
         /** Tools that act on or read the phone screen; their results carry deviceTool=true. */
         val DEVICE_TOOLS: Set<String> = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
-            "get_screen", "screenshot", "wait", "open_route", "run_route",
+            "get_screen", "screenshot", "wait", "open_route", "run_route", "phone_workflow",
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L

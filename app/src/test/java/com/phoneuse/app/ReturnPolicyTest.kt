@@ -7,10 +7,32 @@ import org.junit.Test
 import com.phoneuse.routine.RoutineRun
 
 class ReturnPolicyTest {
+    @Test fun keepTheRequestedAppWhenTheModelOmitsItsStayFlag() {
+        val stay = ReturnPolicy.keepLaunch(true, "webtor.app", null, "webtor.app")
+        assertTrue(stay)
+        assertFalse(ReturnPolicy.shouldReturn(Source.APP, true, stay, RunOutcome.FINISHED))
+        assertTrue(ReturnPolicy.keepLaunch(true, "webtor.app", "webtor.app", null))
+        assertFalse(ReturnPolicy.keepLaunch(true, "webtor.app", "webtor.app", "another.app"))
+        assertFalse(ReturnPolicy.keepLaunch(false, "webtor.app", null, "webtor.app"))
+        assertFalse(ReturnPolicy.keepLaunch(true, null, null, null))
+    }
+
     @Test fun appRunThatUsedTheDeviceReturnsOnEveryEnding() {
         for (source in listOf(Source.APP, Source.CARD)) {
             for (outcome in RunOutcome.entries) {
                 assertTrue("$source $outcome", ReturnPolicy.shouldReturn(source, usedDevice = true, stayInApp = false, outcome))
+            }
+        }
+    }
+
+    @Test fun liveVoiceNeverAutomaticallyReturnsEvenForCompletedInAppTaskOrFailure() {
+        for (source in Source.entries) {
+            for (outcome in RunOutcome.entries) {
+                for (used in listOf(true, false)) {
+                    for (stay in listOf(true, false)) {
+                        assertFalse("$source $outcome", ReturnPolicy.shouldReturn(source, used, stay, outcome, voice = true))
+                    }
+                }
             }
         }
     }

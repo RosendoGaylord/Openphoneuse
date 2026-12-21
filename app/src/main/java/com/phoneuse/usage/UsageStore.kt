@@ -125,7 +125,7 @@ class UsageStore(context: Context, private val zone: () -> ZoneId = { ZoneId.sys
     private inline fun <T> guarded(block: () -> T): T? = try {
         block()
     } catch (e: Exception) {
-        Log.e("PhoneUse", "usage store failed", e)
+        Log.e("Luimas", "usage store failed", e)
         null
     }
 

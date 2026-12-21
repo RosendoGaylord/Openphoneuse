@@ -84,7 +84,7 @@ internal class RoutineModule(private val access: RoutineAccess?) : ToolModule {
                     "[루틴 저장]을 눌러야 저장돼요.$need 짧게 안내하고 finish 하세요.",
             ),
             null, null, null,
-            card = card,
+            card = card, modelStatus = ToolStatus.USER_INPUT_REQUIRED,
             fact = ActionFact.Returned,
         )
     }
@@ -105,7 +105,7 @@ internal class RoutineModule(private val access: RoutineAccess?) : ToolModule {
         val SPECS: List<ToolSpec> = listOf(
             ToolSpec(
                 "make_routine",
-                "Make a routine (automation) from what the user said, e.g. \"회사 도착하면 무음으로\", \"매일 7시 반에 브리핑\". " +
+                "Make a routine (automation) from what the user said, e.g. \"${AgentPrompt.example("Silence my phone when I reach work", "회사 도착하면 무음으로")}\", \"${AgentPrompt.example("Brief me daily at 7:30 AM", "매일 7시 반에 브리핑")}\". " +
                     "Shows a preview card; nothing is saved until the user taps the card's save button. " +
                     "routine: {title, trigger, conditions?, action}. trigger is one of " +
                     "{type:\"time\", hour, minute, days?:[\"mon\"..\"sun\"]} | " +

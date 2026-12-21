@@ -24,14 +24,28 @@ internal class UserModule(private val gate: UserGate) : ToolModule {
             ToolResult("User answered: $answer", null, null, null, fact = ActionFact.Returned)
         }
         "hand_to_user" -> {
-            gate.handToUser(args.requireStr("reason"))
-            context.settled("OK (user finished)")
+            val reason = args.requireStr("reason")
+            val privateField = context.screen?.elements?.values?.any {
+                it.focused && (it.password || TextEntryPolicy.isProtected(
+                    listOfNotNull(it.hint, it.contentDescription, it.viewId).joinToString(" "),
+                ))
+            } == true
+            if (!privateField && TextEntryPolicy.ordinaryTyping(reason)) {
+                ToolResult(
+                    "ERROR: Do not hand off ordinary typing. Inspect the editor and use type_text for the requested " +
+                        "draft. If a write is uncertain, stop and report it. Never enter secrets.",
+                    null, null, null, fact = ActionFact.Failed,
+                )
+            } else {
+                gate.handToUser(reason)
+                context.settled("OK (user finished)")
+            }
         }
         else -> ToolResult("ERROR: unknown tool $name", null, null, null)
     }
 
     private companion object {
-        private val LOG: java.util.logging.Logger = java.util.logging.Logger.getLogger("PhoneUse")
+        private val LOG: java.util.logging.Logger = java.util.logging.Logger.getLogger("Luimas")
         private val USER_TEXT = setOf("ask_user")
 
         val SPECS: List<ToolSpec> = listOf(

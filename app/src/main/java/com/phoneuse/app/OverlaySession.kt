@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
  * The overlay side of one run. Nothing is shown and no touches are blocked until [engage]; once engaged,
  * [release] always gives touches back and hides the overlay, whatever happened.
  */
-internal class OverlaySession(private val onStop: () -> Unit, private val onSteer: (String) -> Boolean) {
+internal class OverlaySession(private val onStop: () -> Unit, private val robotTask: Boolean = false, private val onSteer: (String) -> Boolean) {
     @Volatile
     private var overlay: OverlayManager? = null
 
@@ -65,7 +65,7 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
         for (attempt in 0 until ENGAGE_TRIES) {
             val service = awaitLiveService(if (attempt == 0) 0 else ENGAGE_WAIT_MS)
             if (service == null) {
-                Log.w("PhoneUse", "accessibility connection lost (attempt ${attempt + 1})")
+                Log.w("Luimas", "accessibility connection lost (attempt ${attempt + 1})")
                 continue
             }
             // A retry builds the overlay anew on the instance connected now.
@@ -85,10 +85,10 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
         manager.state.value = AgentUiState(AgentPhase.THINKING, listOf(firstLine), null)
         manager.setBlocking(true)
         return try {
-            manager.show(conversationId)
+            manager.show(conversationId, robotTask)
             true
         } catch (e: RuntimeException) {
-            Log.w("PhoneUse", "overlay refused (attempt ${attempt + 1})", e)
+            Log.w("Luimas", "overlay refused (attempt ${attempt + 1})", e)
             releaseNow()
             false
         }
@@ -162,7 +162,7 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
         try {
             block()
         } catch (e: Exception) {
-            Log.e("PhoneUse", "cleanup step failed: $what", e)
+            Log.e("Luimas", "cleanup step failed: $what", e)
         }
     }
 

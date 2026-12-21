@@ -118,12 +118,12 @@ fun RoutinesScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(c.pageWash)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Routines", "루틴"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+            Text(tr("Routines", "루틴"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             IconBtn(PuIcons.Plus, tr("New routine", "새 루틴"), { editing = RoutineDraft() })
         }
         LazyColumn(
@@ -208,7 +208,7 @@ private fun SentenceBox(value: String, onChange: (String) -> Unit, onMake: () ->
             .fillMaxWidth()
             .padding(bottom = 6.dp)
             .clip(shape)
-            .background(c.surface)
+            .background(c.panelFill)
             .border(1.5.dp, c.primary, shape)
             .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -241,7 +241,7 @@ private fun SentenceBox(value: String, onChange: (String) -> Unit, onMake: () ->
 @Composable
 private fun Suggestion(t: RoutineTemplate, onMake: () -> Unit, onDismiss: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.accentSoft).border(1.dp, c.accentBorder, shape).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -266,13 +266,13 @@ private fun RoutineRow(
 ) {
     val c = pu
     val context = LocalContext.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(21.dp)
     val unsupported = r.trigger is Trigger.Place && !placesOk
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(c.surface)
+            .background(c.panelFill)
             .border(1.dp, c.line, shape)
             .clickable(role = Role.Button, onClickLabel = tr("Edit routine", "루틴 고치기"), onClick = onOpen)
             .padding(horizontal = 16.dp, vertical = 14.dp),

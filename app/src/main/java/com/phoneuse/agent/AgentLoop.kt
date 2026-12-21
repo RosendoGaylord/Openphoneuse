@@ -480,7 +480,7 @@ class AgentLoop(
                 }
                 // The user wrote while the run was finishing: it goes on with the new instruction instead.
                 val overridden = result.finishedSummary != null && !steering.closeIfEmpty()
-                val output = if (overridden) NOT_FINISHED else result.output
+                val output = if (overridden) NOT_FINISHED else result.outputForModel()
                 input += call
                 val from = screenBefore.takeIf { call.name in LOOP_GUARDED }
                 addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, journalAction, result.screen, from)), result.screen)
@@ -887,7 +887,7 @@ class AgentLoop(
         val SECRET_FIELD = Regex("(?i)(?<![a-z])(otp|pin|passcode|password|passwd|cvc|cvv|code)(?![a-z])|인증|비밀번호|보안|코드")
 
         /** Never tipped: this app and the system UI. */
-        val NO_TIP_PACKAGES = setOf("com.phoneuse", "com.android.systemui")
+        val NO_TIP_PACKAGES = setOf(com.phoneuse.BuildConfig.APPLICATION_ID, "com.phoneuse", "com.android.systemui")
         const val STEERING_PREFIX = "User instruction: "
         const val OMITTED_SCREENSHOT = "[earlier screenshot omitted]"
         const val PHOTO_MARK = HistoryBuilder.PHOTO_MARK

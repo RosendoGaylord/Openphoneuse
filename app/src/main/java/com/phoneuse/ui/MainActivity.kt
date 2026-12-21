@@ -51,6 +51,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -426,7 +427,7 @@ private fun AppRoot(
         try {
             AppGraph.connectors.store.load()
         } catch (e: Exception) {
-            android.util.Log.w("PhoneUse", "loading connectors failed", e)
+            android.util.Log.w("Luimas", "loading connectors failed", e)
         }
     }
     val connectorsSummary = (listOfNotNull("Google".takeIf { connectorGoogle?.connected == true }) + connectorServers.filter { it.enabled }.map { it.name })
@@ -639,7 +640,14 @@ private fun AppRoot(
 
     val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
+    val entrance = remember(screen) { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(entrance) {
+        entrance.animateTo(1f, androidx.compose.animation.core.tween(180))
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.bg).graphicsLayer {
+        translationY = (1f - entrance.value) * 7.dp.toPx()
+        alpha = .84f + entrance.value * .16f
+    }) {
         val wide = maxWidth >= WIDE
         val chatColumn = FoldLayoutPolicy.chatColumnDp(maxWidth.value.toInt()).dp
         val fold = FoldLayoutPolicy.decide(

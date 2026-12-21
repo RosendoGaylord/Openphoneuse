@@ -52,22 +52,41 @@ internal fun LicensesPage(onBack: () -> Unit, modifier: Modifier) {
     var notices by remember { mutableStateOf<LicenseNotices?>(null) }
     LaunchedEffect(Unit) {
         notices = withContext(Dispatchers.IO) {
-            try {
+            val base = try {
                 Licenses.parse(context.resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { it.readText() })
             } catch (e: Exception) {
                 LicenseNotices(emptyList(), emptyList())
+            }
+            fun asset(name: String) = context.assets.open("voice-studio/$name").bufferedReader().use { it.readText() }
+            try {
+                LicenseNotices(
+                    (base.libraries + listOf(
+                        LicensedLibrary("sherpa-onnx", "2.0.4", "k2-fsa", listOf("voice-apache")),
+                        LicensedLibrary("Kokoro 82M (optional download)", "1.0 INT8", "hexgrad", listOf("voice-apache")),
+                        LicensedLibrary("ONNX Runtime", "", "Microsoft", listOf("voice-onnx")),
+                        LicensedLibrary("Mithi Tiny (optional download)", "", "Oomni", listOf("voice-mithi")),
+                        LicensedLibrary("ONNX Runtime Web (optional download)", "1.20.1", "Microsoft", listOf("voice-onnx")),
+                    )).sortedBy { it.name.lowercase() },
+                    base.texts + listOf(
+                        LicenseText("voice-apache", "Offline voice: Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0", asset("NOTICE.txt") + "\n\n" + asset("Apache-2.0.txt")),
+                        LicenseText("voice-onnx", "ONNX Runtime: MIT License", "https://github.com/microsoft/onnxruntime/blob/main/LICENSE", asset("ONNX-Runtime-MIT.txt")),
+                        LicenseText("voice-mithi", "Mithi Tiny and optional runtime notices", "https://huggingface.co/Oomni/mithi-tiny", asset("Mithi-NOTICE.txt") + "\n\n" + asset("Apache-2.0.txt")),
+                    ),
+                )
+            } catch (e: Exception) {
+                base
             }
         }
     }
     var opened by remember { mutableStateOf<String?>(null) }
 
-    Column(modifier.fillMaxSize().background(c.bg)) {
+    Column(modifier.fillMaxSize().background(c.pageWash)) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Open-source licenses", "오픈소스 라이선스"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+            Text(tr("Open-source licenses", "오픈소스 라이선스"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             Spacer(Modifier.width(44.dp))
         }
         val list = notices
@@ -79,8 +98,8 @@ internal fun LicensesPage(onBack: () -> Unit, modifier: Modifier) {
         ) {
             Text(
                 tr(
-                    "OpenPhoneUse's own code is under the MIT License. This build also bundles the libraries below, each under its own license.",
-                    "OpenPhoneUse의 코드는 MIT 라이선스예요. 이 앱에는 아래 라이브러리도 들어 있고, 각자의 라이선스를 따라요.",
+                    "Luimas's own code is under the MIT License. This build also bundles the libraries below, each under its own license.",
+                    "Luimas의 코드는 MIT 라이선스예요. 이 앱에는 아래 라이브러리도 들어 있고, 각자의 라이선스를 따라요.",
                 ),
                 Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
             )
@@ -147,8 +166,8 @@ private fun LibraryRow(lib: LicensedLibrary, first: Boolean, texts: List<License
 // Same look as the Settings groups, which are private to that file.
 @Composable
 private fun LicenseGroup(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape), content = content)
+    val shape = RoundedCornerShape(21.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(pu.panelFill).border(1.dp, pu.line, shape), content = content)
 }
 
 @Composable

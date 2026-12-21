@@ -6,7 +6,7 @@ import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 
 /**
- * Required by the voice-interaction-service declaration. OpenPhoneUse does no speech recognition of its own,
+ * Required by the voice-interaction-service declaration. Luimas does no speech recognition of its own,
  * so every request fails at once with ERROR_CLIENT.
  */
 class StubRecognitionService : RecognitionService() {

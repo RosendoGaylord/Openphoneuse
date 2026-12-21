@@ -173,7 +173,7 @@ fun MemoryScreen(
     Column(
         modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(c.pageWash)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
         if (!wide) {
@@ -182,7 +182,7 @@ fun MemoryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onBack != null) IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack) else Spacer(Modifier.width(44.dp))
-                Text(tr("Memory", "메모리"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
+                Text(tr("Memory", "메모리"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
                 IconBtn(PuIcons.Plus, tr("Add memory", "기억 추가"), { adding = true })
             }
         }
@@ -330,7 +330,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, placeholder: 
             .fillMaxWidth()
             .height(44.dp)
             .clip(shape)
-            .background(c.surface)
+            .background(c.panelFill)
             .border(1.dp, c.line, shape)
             .padding(horizontal = 14.dp)
             .semantics { contentDescription = tr("Search memories", "기억 검색") },

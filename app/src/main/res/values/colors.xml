@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="window_bg">#F2F2EF</color>
+    <color name="window_bg">#F5F6FC</color>
     <color name="widget_preview_bg">#FFFFFFFF</color>
     <color name="widget_preview_text">#FF171816</color>
-    <color name="widget_preview_accent">#FFE4572E</color>
-    <color name="widget_preview_dot">#FFE4572E</color>
+    <color name="widget_preview_accent">#FF5145BF</color>
+    <color name="widget_preview_dot">#FF5145BF</color>
     <color name="widget_preview_sub">#FF5F605A</color>
     <color name="widget_preview_fill">#FFF2F2EF</color>
     <color name="widget_preview_fill2">#FFECECE8</color>

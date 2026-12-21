@@ -194,23 +194,20 @@ fun ChatScreen(
     }
 
     val progress = layout == ChatPaneLayout.PROGRESS
-    Column(modifier.fillMaxSize().background(c.bg)) {
+    Column(modifier.fillMaxSize().background(c.pageWash)) {
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = onNewChat)
         }
 
-        if (!progress && !fullEditor) {
-            LiveVoiceBar(current, voicePhase, !running && anyCard == null && pending.isEmpty() && input.text.isBlank() && !attach.busy())
-        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (home && !showBoard) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("OpenPhoneUse", color = c.text, fontSize = 26.sp)
-                    Text("Start voice or type below", color = c.textSub, fontSize = 15.sp)
+                    Text("Luimas", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Your Voice. Your Control.", color = c.textSub, fontSize = 15.sp)
                     Text("Show dashboard", modifier = Modifier.clip(RoundedCornerShape(24.dp))
                         .background(c.accentSoft).clickable { showBoard = true }
                         .padding(horizontal = 20.dp, vertical = 14.dp), color = c.accentText)
@@ -324,6 +321,14 @@ fun ChatScreen(
             ) {
                 AttachSheet(attach)
             }
+            if (!progress && (voicePhase.isNotEmpty() ||
+                    (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy()))) {
+                LiveVoiceBar(
+                    current, voicePhase,
+                    available = !running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy(),
+                    large = home && !showBoard && anyCard == null && !attachOpen && pending.isEmpty(),
+                )
+            }
             Composer(
                 conversationId = current,
                 value = input,
@@ -370,8 +375,9 @@ private fun TopBar(
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             Row(
                 Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(c.panelFill)
                     .clickable(role = Role.Button, onClick = onModelChip)
                     .semantics { contentDescription = tr("Model: ${modelDisplayName(model)}${if (fast) ", fast mode" else ""}. Change", "모델: ${modelDisplayName(model)}${if (fast) ", 빠른 모드" else ""}. 바꾸기") }
                     .padding(horizontal = 12.dp),

@@ -71,9 +71,9 @@ internal class MessagingModule(
                 card = if (asked.add(reply.label)) PermissionCard(reply.label, reply.permissions, reply.settings) else null,
                 fact = ActionFact.Permission,
             )
-            is MessagingReply.Ok -> ToolResult(reply.text, null, null, null, fact = ActionFact.Returned)
-            is MessagingReply.Failed -> ToolResult(reply.text, null, null, null, fact = ActionFact.Failed)
-            MessagingReply.Cancelled -> ToolResult(reply.text, null, null, null, fact = ActionFact.Declined)
+            is MessagingReply.Ok -> ToolResult(reply.text, null, null, null, fact = ActionFact.Returned, modelStatus = ToolStatus.SUCCESS)
+            is MessagingReply.Failed -> ToolResult(reply.text, null, null, null, fact = ActionFact.Failed, modelStatus = ToolStatus.FAILED)
+            MessagingReply.Cancelled -> ToolResult(reply.text, null, null, null, fact = ActionFact.Declined, modelStatus = ToolStatus.CANCELLED)
         }
     }
 

@@ -160,7 +160,7 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
             bounds = bounds,
             clickable = n.isClickable,
             longClickable = n.isLongClickable,
-            editable = n.isEditable,
+            editable = n.isEditable || AndroidTextEntry.customEditor(service, n),
             scrollable = n.isScrollable,
             checkable = n.isCheckable,
             checked = n.isChecked,
@@ -227,7 +227,7 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
     }
 
     companion object {
-        const val OWN_PACKAGE = "com.phoneuse"
+        val OWN_PACKAGE = com.phoneuse.BuildConfig.APPLICATION_ID
 
         /** A read stops after this many nodes (the model is shown at most a few hundred elements). */
         const val MAX_NODES = 3000

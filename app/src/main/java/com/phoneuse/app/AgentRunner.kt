@@ -282,7 +282,8 @@ class AgentRunner(
             finishing = false
             runSource = source
             _currentTask.value = text.trim()
-            val o = OverlaySession(onStop = { stop() }, onSteer = { steer(it) })
+            val o = OverlaySession(onStop = { stop() }, onSteer = { steer(it) },
+                robotTask = source == Source.ASSIST || voiceTurn != null)
             overlay = o
             session = o
             // Lazy: the job is published before it can run, so stop() can never miss it.
@@ -363,10 +364,17 @@ class AgentRunner(
                     runJob, voiceTurn != null,
                 )
                 voiceTurn?.conversation = st.conversation
-                voiceTurn?.succeeded = !st.cancelled && st.outcome == RunOutcome.FINISHED
+                voiceTurn?.reply = st.reply
+                // A failed command (e.g. network unavailable) is not the end of the voice session.
+                voiceTurn?.keepListening = !st.cancelled && st.outcome != RunOutcome.SERVICE_LOST
             }
         }
     }
+
+    private data class MissingLaunch(val chat: Long, val time: Long)
+    @Volatile private var missingLaunch: MissingLaunch? = null
+
+    private val localPlans by lazy { com.phoneuse.taskmemory.LocalPlans(context) }
 
     private suspend fun runBody(
         st: RunState,
@@ -401,6 +409,43 @@ class AgentRunner(
             val firstId = conversationId ?: chats.createConversation(Attachment.title(text, attachments, TITLE_CHARS))
             st.conversation = firstId
             _activeConversation.value = firstId
+            val priorLaunch = missingLaunch
+            missingLaunch = null
+            var launchKey: String? = null
+            val launchMemory = com.phoneuse.taskmemory.LaunchMemory(context)
+            // Only direct commands from the user, never suggestions, card buttons or routines.
+            if ((source == Source.APP || source == Source.ASSIST) && !suggested && routine == null && attachments.isEmpty()) {
+                val correction = if (priorLaunch != null && priorLaunch.chat == firstId &&
+                    SystemClock.elapsedRealtime() - priorLaunch.time in 0L..90_000L
+                ) com.phoneuse.taskmemory.OpenCommand.spelling(text) else null
+                val command = correction?.let { "open $it" } ?: text
+                launchKey = com.phoneuse.taskmemory.OpenCommand.parse(command)
+                val enabled = settings.memoryEnabled.first()
+                val plan = withContext(Dispatchers.IO) { localPlans.prepare(firstId, command, enabled) }
+                if (plan == null && enabled && localPlans.isSavedRequest(command)) {
+                    st.reply = "A saved step or app changed. Check the routine in Local task memory."
+                    finishing = true
+                    return
+                }
+                if (plan == null && (st.voiceTurn != null || source == Source.ASSIST) &&
+                    com.phoneuse.taskmemory.OpenCommand.requiresTarget(command)) {
+                    missingLaunch = MissingLaunch(firstId, SystemClock.elapsedRealtime())
+                    st.reply = "I couldn't identify a unique app. Say open and its full name, or spell it."
+                    finishing = true
+                    return
+                }
+                if (plan != null) {
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    val save = enabled && settings.autoRemember.first()
+                    val language = settings.voiceLanguage.first().tag ?: java.util.Locale.getDefault().toLanguageTag()
+                    val result = withContext(Dispatchers.IO) { localPlans.run(firstId, plan, save, language) }
+                    st.reply = result.message
+                    st.stayInApp = plan.any { it.app != null }
+                    finishing = true
+                    st.outcome = if (result.verified) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
+            }
             // One image budget per request: this message's photos first, then the newest earlier ones
             // (re-read from app storage).
             val budget = ImageBudget()
@@ -433,7 +478,8 @@ class AgentRunner(
             }
             // Memory for this message: the prompt's "기억" block, and the chips of the ones that match it.
             val memoryOn = settings.memoryEnabled.first()
-            val policy = RunMemoryPolicy.of(memoryOn, settings.autoRemember.first(), source)
+            val autoLearn = settings.autoRemember.first()
+            val policy = RunMemoryPolicy.of(memoryOn, autoLearn, source)
             st.tipsOn = policy.appTips
             val chosen = if (policy.inject) {
                 try {
@@ -454,7 +500,7 @@ class AgentRunner(
             // tools match a typed run's, and remember is refused there instead. Toggling memory, web search
             // or a connector failing still changes them, and costs that message its cache hit.
             val instructions = AgentPrompt.build(personalization, policy.inject, policy.offerRemember, settings.webSearch.first())
-            val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
+            val memoryNote = turnNote(AgentPrompt.memoryNote(chosen, policy.inject), st.voiceTurn != null)
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
@@ -534,11 +580,15 @@ class AgentRunner(
                     routines = routineAccess(),
                     historyTainted = historyTainted,
                     // The switch never widens a routine run: nobody wrote this request just now.
-                    confirmSend = settings.confirmSend.first() || source == Source.ROUTINE,
+                    confirmSend = settings.confirmSend.first() || source == Source.ROUTINE || st.voiceTurn != null,
                     screenshots = settings.screenContent.first() == ScreenContent.ALL,
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     inlineRisk = settings.riskJudge.first(),
+                    registry = com.phoneuse.agent.ToolRegistry.forRequest(
+                        !suggested && routine == null && (source == Source.APP || source == Source.ASSIST),
+                        memoryOn, autoLearn,
+                    ),
                 ).also {
                     // A suggestion's prompt came from screen text, so the run is third-party from its first step;
                     // so is a run with MCP tools, whose descriptions the server wrote (and may change any time).
@@ -608,7 +658,21 @@ class AgentRunner(
                         finishing = true
                         st.reply = WebSearch.stripMarks(event.summary)
                         st.outcome = RunOutcome.FINISHED
-                        st.stayInApp = event.stayInApp
+                        val key = launchKey
+                        val pkg = st.runExecutor?.verifiedLaunch
+                        val dispatched = st.runExecutor?.lastDispatchedApp
+                        val foreground = if (dispatched != null) runCatching {
+                            PhoneUseAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+                        }.getOrNull() else null
+                        val launchRequest = source == Source.APP && !suggested && routine == null &&
+                            attachments.isEmpty() && (key != null || com.phoneuse.taskmemory.OpenCommand.spelling(text) != null)
+                        st.stayInApp = event.stayInApp || ReturnPolicy.keepLaunch(launchRequest, dispatched, pkg, foreground)
+                        if (key != null && dispatched == null && pkg == null) {
+                            missingLaunch = MissingLaunch(id, SystemClock.elapsedRealtime())
+                        }
+                        if (key != null && pkg != null && memoryOn && settings.autoRemember.first()) {
+                            guarded("learn app launch") { launchMemory.learn(key, pkg) }
+                        }
                     }
                     is AgentEvent.Failed -> {
                         finishing = true
@@ -667,6 +731,23 @@ class AgentRunner(
             _activeConversation.value = stored.conversationId
         }
         return stored.conversationId
+    }
+
+    /** Only a package hint, never an unsolicited screenshot or screen text. Ask get_screen when needed. */
+    private fun turnNote(memory: String?, voice: Boolean): String? {
+        if (!voice) return memory
+        val foreground = if (uiVisible.value) null else runCatching {
+            PhoneUseAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+                ?.takeUnless { it == context.packageName || it == "com.android.systemui" }
+        }.getOrNull()
+        val style = when (context.getSharedPreferences("voice_options", android.content.Context.MODE_PRIVATE).getString("style", "")) {
+            "friendly" -> "Friendly, conversational and concise."
+            "professional" -> "Professional, precise and concise."
+            "funny" -> "Lightly playful for casual topics. Be direct for errors and sensitive actions."
+            "caring" -> "Warm, patient and encouraging."
+            else -> null
+        }
+        return listOfNotNull(memory, AgentPrompt.liveVoiceNote(foreground), style?.let { "Spoken style: $it" }).joinToString("\n\n")
     }
 
     /** One run's state, filled in by [runBody] and read by run()'s end; fields, not locals of the very large body. */
@@ -745,7 +826,7 @@ class AgentRunner(
         val answer = e.reply
         // Not on the "Stopped" reply of a Stop that came just after the failure.
         val usageLimit = !e.cancelled && e.failureCode == ModelException.PLAN_USAGE_LIMIT
-        if (e.outcome == RunOutcome.FINISHED) liftPlanPause()
+        if (e.outcome == RunOutcome.FINISHED && e.modelCalls > 0) liftPlanPause()
         if (id != null && answer != null) {
             try {
                 val extras = e.webSearch.copy(
@@ -794,15 +875,21 @@ class AgentRunner(
         _streamingText.value = ""
         _liveSteps.value = emptyList()
         _liveWebSearch.value = ReplyExtras.NONE
-        // A run from the chat that operated another app brings the chat back, showing the reply.
+        // Typed chat keeps its old return policy. Live voice never launches the chat at command completion.
         val usedDevice = e.deviceUsed && !uiVisible.value
-        val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)
-        // Finish any open dictation before bringing another activity forward or reading the reply aloud.
-        val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
+        val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome, voice = voice)
+        // Voice already has a persistent mini indicator and spoken result: do not linger on the task dock.
+        val last = e.overlay.release(if (voice || e.source == Source.ASSIST || e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
             guarded("read aloud") {
                 val speak = if (voice) runJob.isActive else settings.readAloud.first()
-                if (speak) ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
+                if (speak) {
+                    val tag = settings.voiceLanguage.first().tag
+                    val match = voice && context.getSharedPreferences("voice_options", android.content.Context.MODE_PRIVATE)
+                        .getBoolean("matchSpeech", true)
+                    ReadAloud.speak(context, answer, if (match) com.phoneuse.voice.VoicePolicy.speechTag(
+                        answer, tag ?: java.util.Locale.getDefault().toLanguageTag()) else tag)
+                }
             }
         }
         var returned = false
@@ -968,7 +1055,7 @@ class AgentRunner(
     }
 
     private companion object {
-        const val TAG = "PhoneUse"
+        const val TAG = "Luimas"
         const val PROGRESS_FIRST_MS = 2_500L
         const val PROGRESS_EVERY_MS = 1_000L
         const val RESULT_LINGER_MS = 2000L

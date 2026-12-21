@@ -1,5 +1,7 @@
 package com.phoneuse.service
 
+import com.phoneuse.voice.RobotAction
+import com.phoneuse.voice.RobotMotion
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ActivityNotFoundException
@@ -10,7 +12,6 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
@@ -18,6 +19,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import com.phoneuse.assist.VoiceBridge
 import com.phoneuse.agent.QuickSettle
 import com.phoneuse.agent.AppInfo
 import com.phoneuse.agent.DeviceController
@@ -286,6 +288,7 @@ class AccessibilityDeviceController(
         }
 
     override suspend fun tap(x: Int, y: Int): Boolean {
+        RobotMotion.show(RobotAction.TAP)
         overlay?.showTouch(x, y)
         return passThrough(x, y) { dispatch(point(x, y, TAP_MS), TAP_MS) }
     }
@@ -296,6 +299,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun click(node: UiNode, long: Boolean): Boolean {
+        RobotMotion.show(RobotAction.TAP)
         val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         var cur: AccessibilityNodeInfo? = live
@@ -312,6 +316,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
+        RobotMotion.show(if (y2 < y1) RobotAction.DOWN else RobotAction.UP)
         val g = keepOffEdges(service(), EdgeGuard.Stroke(x1, y1, x2, y2))
         overlay?.showTouch(g.x1, g.y1, g.x2, g.y2)
         return passThrough(g.x1, g.y1) { dispatch(line(g.x1, g.y1, g.x2, g.y2, durationMs), durationMs) }
@@ -435,27 +440,17 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun setText(node: UiNode, text: String): Boolean {
+        RobotMotion.show(RobotAction.TYPE)
         val s = service()
-        val reader = AccessibilityTreeReader(s)
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        val session = VoiceBridge.sessions
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return false
+        if (!node.editable || node.password || live.windowId != node.windowId ||
+            node.viewId != live.viewIdResourceName || live.className?.toString() != node.className ||
+            (node.focused && !live.isFocused) || live.text?.toString() != node.text) return false
+        val original = if (live.isShowingHintText) "" else node.text.orEmpty()
+        return AndroidTextEntry.replace(s, live, original, text) {
+            PhoneUseAccessibilityService.instance === s && VoiceBridge.sessions == session
         }
-        val live = reader.resolve(node)
-        if (live != null && live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
-        // Fallback: tap the field and type into whatever took input focus, if it is safe to.
-        val d = displayBounds(s)
-        val b = node.bounds.clippedTo(d.width(), d.height())
-        if (!tap(b.centerX, b.centerY)) return false
-        delay(200)
-        val focused = s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        val ownWindow = focused.packageName?.toString() == AccessibilityTreeReader.OWN_PACKAGE
-        if (focused.isPassword || !focused.isEditable || ownWindow) return false
-        // Only the field that was tapped: a missed tap leaves focus where it was, and that field's text must not
-        // be replaced.
-        val fr = Rect()
-        focused.getBoundsInScreen(fr)
-        if (!Bounds(fr.left, fr.top, fr.right, fr.bottom).intersects(node.bounds)) return false
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     override suspend fun imeEnter(node: UiNode): Boolean {
@@ -464,6 +459,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun scroll(node: UiNode?, direction: String): Boolean {
+        RobotMotion.show(if (direction == "up") RobotAction.UP else RobotAction.DOWN)
         val s = service()
         if (direction !in DIRECTIONS) return false
         if (node != null) {
@@ -535,6 +531,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun launchApp(packageName: String, fresh: Boolean): Boolean {
+        RobotMotion.show(RobotAction.FIND)
         val s = service()
         val intent = s.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -583,6 +580,7 @@ class AccessibilityDeviceController(
         }
 
     override suspend fun installedApps(): List<AppInfo> {
+        RobotMotion.show(RobotAction.FIND)
         val pm = service().packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return withContext(Dispatchers.Default) {

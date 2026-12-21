@@ -44,7 +44,10 @@ class OverlayUserGate(private val overlay: CardSink) : UserGate {
 
     override suspend fun confirm(category: RiskCategory, summary: String): Boolean {
         val alarm = kotlin.coroutines.coroutineContext[com.phoneuse.voice.AlarmTicket]
-            ?.takeIf { category == RiskCategory.CHANGE && it.summary == summary }
+            ?.takeIf {
+                val expected = if (it.kind == com.phoneuse.voice.AlarmTicket.Kind.ALARM) RiskCategory.CHANGE else RiskCategory.SEND
+                category == expected && it.summary == summary
+            }
         return request { DockCard.Confirm(category, summary, it, alarm) } == CONFIRM_YES
     }
 

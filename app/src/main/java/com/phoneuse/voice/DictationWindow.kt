@@ -8,7 +8,8 @@ package com.phoneuse.voice
  * The text is the utterances that have ended, then the finished phrases of the utterance in flight, then the
  * phrase in flight.
  */
-internal class DictationWindow(private val waitMs: Long, private val pauseMs: Long = waitMs, startedAt: Long) {
+internal class DictationWindow(private val waitMs: Long, private val pauseMs: Long = waitMs, startedAt: Long, private val adaptive: Boolean = false) {
+    fun pauseFor(words: String): Long = if (adaptive) commandPauseMs(words, pauseMs) else pauseMs
     private var deadline = startedAt + waitMs
     private var firstReady = true
     private var confirmed = ""
@@ -80,10 +81,10 @@ internal class DictationWindow(private val waitMs: Long, private val pauseMs: Lo
             if (phrases.endsWith(kept)) phrases = phrases.removeSuffix(kept).trimEnd()
             kept = ""
             phrases = joinPhrases(phrases, text)
-            deadline = (endOfSpeechAt ?: now) + pauseMs
+            deadline = (endOfSpeechAt ?: now) + pauseFor(this.text)
             return
         }
-        deadline = lastSpeech(text, now) + pauseMs
+        deadline = (if (adaptive) endOfSpeechAt ?: now else lastSpeech(text, now)) + pauseFor(joinPhrases(joinPhrases(confirmed, phrases), text))
         phrases = joinPhrases(phrases, text)
         clearInFlight()
     }
@@ -92,7 +93,7 @@ internal class DictationWindow(private val waitMs: Long, private val pauseMs: Lo
     fun complete(words: String?, now: Long) {
         val final = words?.trim().orEmpty()
         val last = final.ifEmpty { partial }
-        if (last.isNotEmpty()) deadline = lastSpeech(last, now) + pauseMs
+        val anchor = if (adaptive) endOfSpeechAt ?: now else lastSpeech(last, now)
         confirmed = joinPhrases(
             confirmed,
             when {
@@ -104,6 +105,7 @@ internal class DictationWindow(private val waitMs: Long, private val pauseMs: Lo
                 else -> joinPhrases(phrases, final)
             },
         )
+        if (last.isNotEmpty()) deadline = anchor + pauseFor(confirmed)
         phrases = ""
         kept = ""
         clearInFlight()
@@ -148,4 +150,21 @@ private fun writtenWithoutSpaces(codePoint: Int): Boolean = when (Character.Unic
     Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> true
     // Their punctuation: the ideographic full stop and comma, and the fullwidth forms.
     else -> codePoint in 0x3000..0x303F || codePoint in 0xFF00..0xFFEF
+}
+
+private val quickCommand = Regex(
+    """(?:(?:turn |switch )?(?:the )?(?:flashlight|torch) (?:on|off)|(?:turn|switch) (?:on|off) (?:the )?(?:flashlight|torch)|stop|stop task|cancel task|কাজ বাতিল করো|काम रद्द करो|cancel|pause voice|end voice|থামো|রুকো|रुको|टॉर्च (?:चालू|बंद) करो|টর্চ (?:জ্বালাও|নেভাও))"""
+)
+private val trailingLink = Regex("""(?:^|\s)(?:type there|write there|type in it|ওখানে type করো|वहाँ type करो|ওখানে টাইপ করো|वहाँ टाइप करो|replace last word with|change the last word to|শেষ শব্দ বদলে লেখো|आखिरी शब्द बदलो|ওখানে লেখো|সেখানে লিখো|वहाँ लिखो|वहां लिखो|and|then|and then|after that|তারপর|এবং|আর|তার পরে|और|फिर|उसके बाद)$""")
+
+private fun normalizedCommand(text: String) = text.trim().trimEnd('.', ',', '!', '?', '।').trimEnd().lowercase()
+private val missingTarget = Regex("""(?:(?:please )?(?:open|launch|type|write|search for|set volume to|set brightness to|click number|tap number)|লেখো|লিখো|लिखो)""")
+internal fun unfinishedCommand(text: String): Boolean {
+    val normalized = normalizedCommand(text)
+    return trailingLink.containsMatchIn(normalized) || missingTarget.matches(normalized)
+}
+internal fun commandPauseMs(text: String, selected: Long): Long = when {
+    VoicePolicy.stop(text) || quickCommand.matches(normalizedCommand(text)) -> minOf(900L, selected)
+    unfinishedCommand(text) -> maxOf(6000L, selected)
+    else -> selected
 }

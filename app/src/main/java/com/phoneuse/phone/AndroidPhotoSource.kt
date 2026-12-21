@@ -158,7 +158,7 @@ class AndroidPhotoSource(private val context: Context) : PhotoSource {
     }
 
     private companion object {
-        const val TAG = "PhoneUse"
+        const val TAG = "Luimas"
         val COLLECTION: Uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
 }

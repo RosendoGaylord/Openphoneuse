@@ -116,7 +116,7 @@ class PhoneToolsTest {
 
     @Test
     fun remindAtInATaintedRunAsksFirst() = runBlocking {
-        // A page or message must not schedule a OpenPhoneUse-branded notification with its own text unseen.
+        // A page or message must not schedule a Luimas-branded notification with its own text unseen.
         val gate = FakeUserGate().apply { confirmResult = false }
         val tainted = ToolExecutor(
             dev, gate,

@@ -161,7 +161,7 @@ fun MessageList(
 
 fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(ClipboardManager::class.java) ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("OpenPhoneUse", text))
+    cm.setPrimaryClip(ClipData.newPlainText("Luimas", text))
     // Android 13+ shows its own confirmation.
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, tr("Copied", "복사했어요"), Toast.LENGTH_SHORT).show()
 }
@@ -224,7 +224,7 @@ private fun AnswerText(text: String) {
     }
 }
 
-private val BubbleShape =RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 4.dp, bottomStart = 18.dp)
+private val BubbleShape = RoundedCornerShape(topStart = 21.dp, topEnd = 21.dp, bottomEnd = 7.dp, bottomStart = 21.dp)
 
 /** A user message: its photos and files (if any) above the text bubble. */
 @Composable
@@ -244,9 +244,9 @@ fun UserBubble(text: String) {
             modifier = Modifier
                 .widthIn(max = maxWidth * 0.78f)
                 .clip(BubbleShape)
-                .background(pu.bubble)
+                .background(pu.messageFill)
                 .copyOnLongPress(text)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             fontSize = 15.sp,
             lineHeight = 22.5.sp,
             color = pu.text,
@@ -345,7 +345,7 @@ private fun RememberedLine(memory: MemoryRef, kept: Boolean, onUndo: () -> Unit)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(17.dp))
             .background(pu.memorySoft)
             .semantics(mergeDescendants = true) {}
             .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
@@ -385,7 +385,7 @@ private fun ForgottenLine(memory: ForgottenMemory, restored: Boolean, onRestore:
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(17.dp))
             .background(pu.memorySoft)
             .semantics(mergeDescendants = true) {}
             .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
@@ -439,7 +439,7 @@ private fun NoticeLine(text: String) {
 @Composable
 private fun StepsPanel(steps: List<StepLog>, live: Boolean, diagnostics: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(17.dp)
     Column(
         Modifier
             .fillMaxWidth()

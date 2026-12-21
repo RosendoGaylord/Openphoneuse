@@ -3,6 +3,8 @@ package com.phoneuse.voice
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -41,9 +43,11 @@ class VoiceRecognizer(
 
     /** Bumped by every start and cancel, so callbacks from an older session are ignored. */
     private var session = 0
+    private var adaptiveCommand = false
+    private var report: Any? = null
 
     /** Which recognizer this device offers; [VoiceEngine.Dialog] means the caller shows the system dialog. */
-    val engine: VoiceEngine by lazy { detectEngine(context) }
+    val engine: VoiceEngine get() = engines().first()
 
     /**
      * Opens the mic. It waits [waitSeconds] for the first words and [pauseSeconds] after the last ones, however
@@ -59,21 +63,36 @@ class VoiceRecognizer(
         begin(VoiceStart(languageTag, waitSeconds, pauseSeconds, deadlineMs))
     }
 
-    private fun begin(start: VoiceStart) {
-        val engine = engine
-        if (engine == VoiceEngine.Dialog) {
-            emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
-            return
-        }
+    internal fun startCommand(tag: String, waitSeconds: Int, pauseSeconds: Int) {
+        val deadline = SystemClock.uptimeMillis() + DictationFlow.MAX_SESSION_MS
+        begin(VoiceStart(tag, waitSeconds, pauseSeconds, deadline, adaptive = true))
+    }
+
+    internal fun listenLocally(tag: String) {
+        val deadline = SystemClock.uptimeMillis() + DictationFlow.MAX_SESSION_MS
+        // A partial wake name or interruption must never become a command on timeout.
+        begin(VoiceStart(tag, 12, SERVICE_PAUSE, deadline, adaptive = true, monitor = true), listOf(VoiceEngine.OnDevice))
+    }
+
+    private fun begin(start: VoiceStart, choices: List<VoiceEngine> = engines()) {
+        val engine = choices.first()
         val id = ++session
         main.removeCallbacksAndMessages(null)
         dictation?.close()
+        adaptiveCommand = start.adaptive
+        emit(VoiceEvent.Start)
+        val offline = engine == VoiceEngine.OnDevice
+        val switching = Build.VERSION.SDK_INT >= 34 && !offline && start.adaptive &&
+            context.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("autoLanguage", false)
+        SpeechReports.shared.end(report, cancelled = true)
+        report = if (start.monitor) null else SpeechReports.shared.begin(
+            SpeechInfo(engine, start.languageTag, online(), switching),
+        )
         val r = recognizerFor(engine) ?: run {
-            emit(VoiceEvent.Start)
-            emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
+            if (choices.size > 1) begin(start, choices.drop(1))
+            else emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
             return
         }
-        emit(VoiceEvent.Start)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -81,12 +100,29 @@ class VoiceRecognizer(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, start.languageTag)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, start.languageTag)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
+        if (Build.VERSION.SDK_INT >= 34 && !start.monitor) {
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+        }
+        if (Build.VERSION.SDK_INT >= 34 && switching) {
+            val languages = switchLanguages(start.languageTag)
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, languages)
+                .putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                .putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, languages)
+        }
         // A draft input asks the service to listen on through pauses. No other request carries a length or a
         // silence extra: without a segmented session they put Google's service into a mode whose final is empty.
         val segmented = asksForSegments(Build.VERSION.SDK_INT, start.pauseSeconds, engine)
         if (segmented) intent.withSegmentedSession()
         // A start that fails is reported through the listener, like any other recognizer error.
-        val started = DictationSession(r, intent, start, segmented, Listener(id, start))
+        val listener = Listener(id, start, choices)
+        val started = DictationSession(r, intent, start, segmented, listener, report)
+        // A bound provider can hang without ever opening the mic.
+        main.postDelayed({
+            if (id == session && _state.value.phase == VoicePhase.STARTING && _state.value.partial.isBlank()) {
+                listener.onError(SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+            }
+        }, 5_000L)
         dictation = started
         started.listen()
     }
@@ -166,6 +202,18 @@ class VoiceRecognizer(
     }
 
     private fun finish(results: List<String>, timedOut: Boolean = false) {
+        // Never execute a preview on a provider timeout or an unfinished conjunction.
+        if (adaptiveCommand && (timedOut || results.none { it.isNotBlank() } ||
+                unfinishedCommand(results.firstOrNull().orEmpty()))) {
+            val draft = finalText(_state.value, results)
+            session++
+            main.removeCallbacksAndMessages(null)
+            dictation?.close()
+            if (timedOut) releaseRecognizer()
+            emit(VoiceEvent.Failed(VoiceError.NO_MATCH))
+            if (draft != null) onInterrupted(draft)
+            return
+        }
         val text = finalText(_state.value, results)
         session++
         main.removeCallbacksAndMessages(null)
@@ -180,10 +228,16 @@ class VoiceRecognizer(
     }
 
     private fun emit(event: VoiceEvent) {
+        when (event) {
+            is VoiceEvent.Final -> SpeechReports.shared.end(report)
+            is VoiceEvent.Failed -> SpeechReports.shared.end(report, error = event.error)
+            VoiceEvent.Reset -> SpeechReports.shared.end(report, cancelled = true)
+            else -> Unit
+        }
         _state.value = _state.value.reduce(event)
     }
 
-    private inner class Listener(private val id: Int, private val start: VoiceStart) : RecognitionListener {
+    private inner class Listener(private val id: Int, private val start: VoiceStart, private val choices: List<VoiceEngine>) : RecognitionListener {
         private var nextAudioReport = 0L
 
         private fun reportAudioActivity() {
@@ -228,17 +282,23 @@ class VoiceRecognizer(
         override fun onError(error: Int) = current {
             val retry = start.reconnectAfter(error, _state.value)
             // A manual stop that ends in "no match" still has whatever was heard.
-            if (_state.value.partial.isNotBlank() && voiceErrorOf(error) == VoiceError.NO_MATCH) {
+            if (!start.adaptive && _state.value.partial.isNotBlank() && voiceErrorOf(error) == VoiceError.NO_MATCH) {
                 finish(emptyList())
             } else if (retry != null) {
                 // Destroying another recognizer of this app (the assistant's voice sheet has its own) can shut the
                 // speech service down under this one. A kept recognizer then fails every start until it is made anew.
                 releaseRecognizer()
-                begin(retry)
+                begin(retry, choices)
+            } else if (choices.size > 1 && _state.value.listening && _state.value.partial.isBlank() &&
+                voiceErrorOf(error) in listOf(VoiceError.NETWORK, VoiceError.LANGUAGE, VoiceError.UNAVAILABLE)
+            ) {
+                releaseRecognizer()
+                begin(start, choices.drop(1))
             } else {
                 val heard = _state.value.partial
                 session++
                 main.removeCallbacksAndMessages(null)
+                releaseRecognizer()
                 emit(VoiceEvent.Failed(voiceErrorOf(error)))
                 if (heard.isNotBlank()) onInterrupted(heard)
             }
@@ -246,6 +306,34 @@ class VoiceRecognizer(
 
         private fun texts(bundle: Bundle?): List<String> =
             bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+    }
+
+    // Recompute for every new request. Fallback is confined to this utterance.
+    private fun online(): Boolean = runCatching {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return@runCatching false)
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }.getOrDefault(false)
+
+    private fun engines(): List<VoiceEngine> {
+        if (context.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
+                .getBoolean(SpeechReports.DEVICE_ONLY, false)) return listOf(VoiceEngine.OnDevice)
+        val online = online()
+        val local = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+        if (!online && local) return listOf(VoiceEngine.OnDevice)
+        val services = servicesOf(context)
+        val primary = pickVoiceEngine(services, context.packageName, local)
+        return buildList<VoiceEngine> {
+            add(primary)
+            if (online && primary is VoiceEngine.Service) {
+                for (pkg in PREFERRED_RECOGNIZERS) {
+                    if (pkg == primary.packageName) continue
+                    services.firstOrNull { it.first == pkg }?.let { add(VoiceEngine.Service(pkg, it.second)) }
+                }
+                if (local) add(VoiceEngine.OnDevice)
+            }
+        }
     }
 
     companion object {
@@ -258,11 +346,13 @@ class VoiceRecognizer(
         /** A pause of zero seconds: the recognition service decides when the speaker has finished. */
         const val SERVICE_PAUSE = 0
 
-        fun detectEngine(context: Context): VoiceEngine {
-            val services = runCatching {
+        private fun servicesOf(context: Context): List<Pair<String, String>> = runCatching {
                 context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
                     .mapNotNull { it.serviceInfo?.let { s -> s.packageName to s.name } }
             }.getOrDefault(emptyList())
+
+        fun detectEngine(context: Context): VoiceEngine {
+            val services = servicesOf(context)
             val onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
             return pickVoiceEngine(services, context.packageName, onDevice)

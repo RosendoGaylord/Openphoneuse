@@ -200,7 +200,7 @@ fun ModelSettingsContent(
                         tr("Default", "기본"),
                         Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(c.surface)
+                            .background(c.panelFill)
                             .border(1.dp, c.accentBorder, RoundedCornerShape(6.dp))
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                         fontSize = 11.5.sp,

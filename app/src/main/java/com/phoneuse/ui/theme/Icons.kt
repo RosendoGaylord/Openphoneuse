@@ -44,6 +44,9 @@ object PuIcons {
     val Send by lazy { stroke("send", 2.4f, "M12 19V5M5.5 11.5 12 5l6.5 6.5") }
     val Step by lazy { stroke("step", 2f, "M5 12h14M13 6l6 6-6 6") }
     val Search by lazy { stroke("search", 2f, circle(11f, 11f, 6f), "m20 20-4-4") }
+    val PushPin by lazy {
+        stroke("pushpin", 1.9f, "M14 3l7 7-3 1-4 4-1 4-8-8 4-1 4-4z", "M9 15l-6 6")
+    }
     val Pin by lazy {
         stroke("pin", 2.2f, "M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z", circle(12f, 10f, 2.2f))
     }

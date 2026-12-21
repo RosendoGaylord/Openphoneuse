@@ -47,7 +47,9 @@ class LoopbackServerTest {
         val code = async(Dispatchers.IO) { LoopbackServer(port, 5_000).awaitCode("s") }
         get(port, "/auth/callback?code=c1&state=s").use {
             assertEquals(200, it.code)
-            assertTrue(it.body!!.string().contains("로그인 코드를 받았어요. OpenPhoneUse로 돌아가 로그인을 마치고 결과를 확인해 주세요."))
+            val page = it.body!!.string()
+            assertTrue(page.contains("<title>Luimas</title>"))
+            assertTrue(page.contains("로그인 코드를 받았어요. Luimas로 돌아가 로그인을 마치고 결과를 확인해 주세요."))
         }
         assertEquals("c1", code.await())
     }

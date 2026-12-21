@@ -53,7 +53,7 @@ object PlanConfig {
     const val SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
     /** The scope that lets the token spend the plan; without it the sign-in is only an identity. */
     const val PLAN_SCOPE = "chatgpt.tokens.use.direct"
-    const val AGENT_NAME = "OpenPhoneUse"
+    const val AGENT_NAME = "Luimas"
     /** The loopback port of the sign-in, the one the SIWC sign-in page shows; only the port may vary between sign-ins. */
     const val LOOPBACK_PORT = 1455
     /** Where the user sees and manages the plan usage this app spends. */

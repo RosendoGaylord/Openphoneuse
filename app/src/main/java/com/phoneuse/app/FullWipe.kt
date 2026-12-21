@@ -32,6 +32,7 @@ object FullWipe {
         runParts(
             listOf(
                 tr("Chats", "대화") to {
+                    app.getSharedPreferences("drawer_pins", 0).edit().clear().apply()
                     ReadAloud.stop()
                     for (c in AppGraph.chats.conversations().first()) AppGraph.chats.delete(c.id)
                 },

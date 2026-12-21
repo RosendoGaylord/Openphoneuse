@@ -1,6 +1,7 @@
 package com.phoneuse.connectors
 
 import com.phoneuse.i18n.tr
+import com.phoneuse.voice.AlarmTicket
 import com.phoneuse.agent.ActionFact
 import com.phoneuse.agent.ToolResult
 import com.phoneuse.agent.UserGate
@@ -130,7 +131,14 @@ class GoogleTools(private val api: GoogleApi) {
         } else {
             flat.take(BODY_PREVIEW_CHARS) + tr("… (${flat.length - BODY_PREVIEW_CHARS} more characters)", "… (${flat.length - BODY_PREVIEW_CHARS}자 더 있음)")
         }
-        if (!gate.confirm(RiskCategory.SEND, tr("Send mail: $to · \"${subject.take(PREVIEW_CHARS)}\" — \"$preview\"", "메일 보내기: $to · \"${subject.take(PREVIEW_CHARS)}\" — \"$preview\""))) {
+        val summary = tr("Send mail: $to · \"${subject.take(PREVIEW_CHARS)}\" — \"$preview\"", "메일 보내기: $to · \"${subject.take(PREVIEW_CHARS)}\" — \"$preview\"")
+        // No spoken approval of a truncated message, a list of recipients or an ambiguous address.
+        val approved = if (subject.length <= PREVIEW_CHARS && AlarmTicket.canReadMail(to, subject, body)) {
+            withContext(AlarmTicket(summary, AlarmTicket.Kind.MAIL)) {
+                gate.confirm(RiskCategory.SEND, summary)
+            }
+        } else gate.confirm(RiskCategory.SEND, summary)
+        if (!approved) {
             return ToolResult("CANCELLED by user", null, null, null, fact = ActionFact.Declined)
         }
         val key = Triple(to, subject, body)

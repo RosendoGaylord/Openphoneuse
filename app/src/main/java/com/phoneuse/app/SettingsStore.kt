@@ -47,11 +47,11 @@ enum class UnfoldedLayout { SIDE_BY_SIDE, CHAT_ONLY }
 enum class ScreenContent { ALL, TEXT_ONLY }
 
 /** Settings "음성으로 말하기": the speech recognizer's language; [tag] null = the system's. */
-enum class VoiceLanguage(val tag: String?) { KOREAN("ko-KR"), ENGLISH("en-US"), BENGALI("bn-IN"), HINDI("hi-IN"), SYSTEM(null) }
+enum class VoiceLanguage(val tag: String?) { KOREAN("ko-KR"), ENGLISH("en-US"), BENGALI("bn-IN"), HINDI("hi-IN"), SYSTEM(null), ENGLISH_INDIA("en-IN") }
 
 /**
  * Settings "방해하지 않는 시간": minutes of the day; the span may cross midnight (23:00–07:00).
- * While inside it, OpenPhoneUse's own notifications arrive silently.
+ * While inside it, Luimas's own notifications arrive silently.
  */
 data class QuietHours(val on: Boolean = true, val startMin: Int = 23 * 60, val endMin: Int = 7 * 60) {
     fun contains(minuteOfDay: Int): Boolean = when {

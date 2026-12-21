@@ -98,7 +98,7 @@ class AlarmTool(
         return PhoneReply.Ok(
             "확인 못 함: 시계 앱에 $time 알람을 요청했지만 맞춰졌는지 확인하지 못했어요. 다시 맞추지 말고, " +
                 "사용자에게 시계 앱에서 확인해 달라고 하세요.",
-            outcome = PhoneOutcome.alarmRequested,
+            outcome = PhoneOutcome.alarmVerificationFailed,
         )
     }
 

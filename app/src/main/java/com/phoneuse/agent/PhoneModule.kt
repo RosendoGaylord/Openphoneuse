@@ -267,9 +267,9 @@ internal class PhoneModule(
 
     /** A data tool's answer as a tool result; a missing permission brings the [권한 허용] card. */
     private fun reply(r: PhoneReply): ToolResult = when (r) {
-        is PhoneReply.Ok -> ToolResult(r.text, null, null, null, card = r.card, fact = r.actionFact())
+        is PhoneReply.Ok -> ToolResult(r.text, null, null, null, card = r.card, fact = r.actionFact(), modelStatus = r.statusForModel())
         is PhoneReply.PermissionNeeded -> permissionNeeded(r.text, r.label, r.permissions)
-        is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(r.text, null, null, null, fact = r.actionFact())
+        is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(r.text, null, null, null, fact = r.actionFact(), modelStatus = r.statusForModel())
     }
 
     /** Labels whose permission card this run already showed; a second call does not add another. */

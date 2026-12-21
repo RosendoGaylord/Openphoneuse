@@ -14,7 +14,7 @@ object AndroidPhone {
 
     fun geocoder(http: OkHttpClient): Geocoder =
         geocoder ?: synchronized(this) {
-            geocoder ?: Geocoder(http, userAgent = "PhoneUse/${BuildConfig.VERSION_NAME} (Android)").also { geocoder = it }
+            geocoder ?: Geocoder(http, userAgent = "Luimas/${BuildConfig.VERSION_NAME} (Android)").also { geocoder = it }
         }
 
     /**

@@ -25,13 +25,13 @@ private fun Context.preferences() = getSharedPreferences("alarm_voice", Context.
 private fun Context.micAllowed() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-internal fun AlarmVoiceSetting(row: @Composable (Boolean, (Boolean) -> Unit) -> Unit) {
+internal fun AlarmVoiceSetting(key: String = "enabled", row: @Composable (Boolean, (Boolean) -> Unit) -> Unit) {
     val context = LocalContext.current
     if (Build.VERSION.SDK_INT < 31 || Lang.arabic) return
-    var enabled by remember { mutableStateOf(context.preferences().getBoolean("enabled", false) && context.micAllowed()) }
+    var enabled by remember { mutableStateOf(context.preferences().getBoolean(key, false) && context.micAllowed()) }
     fun update(value: Boolean) {
         enabled = value
-        context.preferences().edit().putBoolean("enabled", value).apply()
+        context.preferences().edit().putBoolean(key, value).apply()
         if (!value) AlarmTicket.interrupt()
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { update(it) }
@@ -44,24 +44,44 @@ internal fun AlarmVoiceSetting(row: @Composable (Boolean, (Boolean) -> Unit) -> 
 internal fun AlarmVoiceEffect(ticket: AlarmTicket, copy: ConfirmCopy, overlay: Boolean = false, answer: (Boolean) -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
-    val language = Lang.tag
+    val workflow = ticket.kind != AlarmTicket.Kind.ALARM
+    val appLanguage = Lang.tag
+    val tag = if (workflow) {
+        val selected by com.phoneuse.app.AppGraph.voiceLanguage.collectAsState()
+        selected?.tag ?: androidx.compose.ui.platform.LocalConfiguration.current.locales[0]?.toLanguageTag().orEmpty()
+    } else appLanguage
+    val language = tag.substringBefore('-')
+    val key = if (workflow) "workflow" else "enabled"
     val deliver by rememberUpdatedState(answer)
-    LaunchedEffect(ticket, language) {
-        if (Build.VERSION.SDK_INT < 31 || language !in listOf("en", "ko") ||
-            !context.preferences().getBoolean("enabled", false) || !context.micAllowed() || !ticket.begin()) return@LaunchedEffect
+    LaunchedEffect(ticket, tag) {
+        val phrase = ticket.phrase(language) ?: return@LaunchedEffect
+        if (workflow && LiveVoiceService.phase.value != "Working") return@LaunchedEffect
+        if (Build.VERSION.SDK_INT < 31 ||
+            !context.preferences().getBoolean(key, false) || !context.micAllowed() || !ticket.begin()) return@LaunchedEffect
         val power = context.getSystemService(PowerManager::class.java) ?: return@LaunchedEffect
         val lock = context.getSystemService(KeyguardManager::class.java) ?: return@LaunchedEffect
         fun allowed() = ticket.current() && view.isShown && (overlay || view.hasWindowFocus()) && view.windowVisibility == android.view.View.VISIBLE && power.isInteractive && !lock.isDeviceLocked &&
-            !lock.isKeyguardLocked && context.micAllowed() && Lang.tag == language
-        val readback = (listOfNotNull(copy.kicker, copy.question) + copy.details).joinToString(". ")
+            !lock.isKeyguardLocked && context.micAllowed() && Lang.tag == appLanguage &&
+            (!workflow || LiveVoiceService.phase.value == "Working")
+        val readback = if (workflow) ticket.summary + when (language) {
+            "bn" -> ". বিপের পর বলুন, $phrase, অথবা বাতিল।"
+            "hi" -> ". बीप के बाद बोलें, $phrase, या रद्द करो।"
+            else -> ". After the beep say $phrase or cancel."
+        } else (listOfNotNull(copy.kicker, copy.question) + copy.details).joinToString(". ")
         // A failed voice attempt leaves the original manual card intact.
         try {
-            val text = withTimeoutOrNull(35000) { listen(context, language, readback, ::allowed) }
+            if (workflow) {
+                LiveVoiceService.approving.value = true
+                delay(250)
+            }
+            val text = withTimeoutOrNull(if (workflow) 75000L else 35000L) { listen(context, tag, readback, ::allowed) }
             if (allowed()) ticket.decide(text, language)?.let { deliver(it) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // Missing local engine, denied audio focus or unavailable microphone.
+        } finally {
+            if (workflow) LiveVoiceService.approving.value = false
         }
     }
 }
@@ -96,8 +116,10 @@ private suspend fun listen(context: Context, language: String, readback: String,
         val tts = TextToSpeech(context) { initialized.complete(it) }
         speaker = tts
         if (initialized.await() != TextToSpeech.SUCCESS) return@coroutineScope null
-        val local = tts.voices?.firstOrNull { it.locale.language == language && !it.isNetworkConnectionRequired &&
-            "notInstalled" !in it.features.orEmpty() } ?: return@coroutineScope null
+        val local = tts.voices?.filter { it.locale.language == language.substringBefore('-') && !it.isNetworkConnectionRequired &&
+            "notInstalled" !in it.features.orEmpty() }
+            ?.maxByOrNull { if (it.locale.toLanguageTag().equals(language, ignoreCase = true)) 1 else 0 }
+            ?: return@coroutineScope null
         if (tts.setVoice(local) != TextToSpeech.SUCCESS || tts.voice != local) return@coroutineScope null
         if (tts.setAudioAttributes(attrs) != TextToSpeech.SUCCESS) return@coroutineScope null
         val spoken = CompletableDeferred<Boolean>()

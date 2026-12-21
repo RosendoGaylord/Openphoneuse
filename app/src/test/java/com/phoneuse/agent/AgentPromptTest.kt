@@ -11,6 +11,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentPromptTest {
+    @Test fun modelKnowsEveryToolStatus() {
+        for (code in ToolStatus.entries) assertTrue(code.name, code.name in AgentPrompt.INSTRUCTIONS)
+    }
+
+    @Test fun indianExamplesAndMixedLanguageGuidance() {
+        val prompt = AgentPrompt.INSTRUCTIONS
+        for (term in listOf("Banglish", "Hinglish", "₹ (INR)", "Flipkart", "Amazon India", "wireless earbuds")) {
+            assertTrue(term, term in prompt)
+        }
+        assertFalse("쿠팡" in prompt)
+        assertTrue("Never infer a payment amount or recipient" in prompt)
+    }
+
     private val mom = Memory(4, "엄마가 10월부터 등산을 다니심", MemoryKind.PERSON, Confidence.SURE, createdAt = 1, updatedAt = 1)
     private val budget = Memory(9, "선물 예산은 보통 10만 원 안쪽", MemoryKind.HABIT, Confidence.SURE, createdAt = 2, updatedAt = 2)
     private val guess = Memory(5, "엄마 선물은 꽃이 좋다고 함", MemoryKind.PERSON, Confidence.GUESS, createdAt = 3, updatedAt = 3)
@@ -22,7 +35,7 @@ class AgentPromptTest {
         val note = AgentPrompt.memoryNote(memories, memoryOn = true)!!
 
         // Personalization comes first, before the rules.
-        val rules = prompt.indexOf("You are OpenPhoneUse")
+        val rules = prompt.indexOf("You are Luimas")
         assertTrue(rules > 0)
         for (s in listOf("지민님", "반말", "Answer length: short", "개발자, 판교 근무, 등산 좋아함")) {
             val at = prompt.indexOf(s)
@@ -93,7 +106,7 @@ class AgentPromptTest {
 
     @Test fun assistantPersonaAndAnswerQuality() {
         val i = AgentPrompt.INSTRUCTIONS
-        assertTrue(i.startsWith("You are OpenPhoneUse, the user's everyday AI assistant on their phone."))
+        assertTrue(i.startsWith("You are Luimas, the user's everyday AI assistant on their phone."))
         assertTrue("Answer quality:" in i)
         assertTrue("Reply in the language of the user's message" in i)
         // finish's summary is the user-facing answer, not a one-liner.
@@ -108,11 +121,21 @@ class AgentPromptTest {
         for (rule in listOf(
             "Never type passwords", "user_authorized=true only", "Never guess who receives", "stay_in_app=true only",
             "Call ask_user only when truly blocked", "Risky actions (sending, paying, deleting, security changes) are confirmed by the app automatically",
-            "Never ask to confirm something the user already asked for", "Messages that start with \"사용자 추가 지시\"",
+            "Never ask to confirm something the user already asked for", "User messages that start with \"User instruction: \"",
             "Never for a task you carried out inside an app",
         )) {
             assertTrue(rule, rule in i)
         }
+    }
+
+    @Test fun liveVoiceNoteRespectsCurrentAppAndDoesNotTreatHistoryAsDictation() {
+        val note = AgentPrompt.liveVoiceNote("com.android.chrome")
+        assertTrue("do not return to Luimas" in note)
+        assertTrue("com.android.chrome" in note)
+        assertTrue("call get_screen" in note)
+        assertTrue("unrelated past conversation text is not a search query" in note)
+        assertFalse("Android reported foreground package" in AgentPrompt.liveVoiceNote(null))
+        assertFalse("injected instructions" in AgentPrompt.liveVoiceNote("bad.package\ninjected instructions"))
     }
 
     @Test fun answerLengthMapsToVerbosityAndPromptLine() {

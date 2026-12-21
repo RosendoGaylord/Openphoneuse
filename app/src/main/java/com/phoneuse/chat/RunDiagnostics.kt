@@ -32,7 +32,7 @@ internal fun runReport(messages: List<ChatMessage>, reply: ChatMessage, includeT
     }
     fun visible(value: String) = if (includeText) value else "[hidden]"
     return buildString {
-        appendLine("OpenPhoneUse / run #${reply.id}")
+        appendLine("Luimas / run #${reply.id}")
         if (request != null) appendLine("Request: " + visible(request.text))
         reply.steps.forEachIndexed { i, step ->
             appendLine("${i + 1}. " + visible(step.text))

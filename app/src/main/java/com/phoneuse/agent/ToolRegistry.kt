@@ -7,6 +7,13 @@ package com.phoneuse.agent
  * [ToolDeps.context], which is null in unit tests, e.g. `d.context?.let { DeviceInfoModule(BatteryProvider.of(it)) }`.
  */
 internal object ToolRegistry {
+    fun forRequest(interactive: Boolean, memory: Boolean, auto: Boolean): (ToolDeps) -> List<ToolModule> = { d ->
+        val base = modules(d)
+        val context = d.context
+        if (!interactive || context == null) base
+        else base + WorkflowModule(d, context, memory && auto, memory)
+    }
+
     fun modules(d: ToolDeps): List<ToolModule> {
         val phone = PhoneModule(
             d.phone, d.device, d.confirming, d.runTainted, d.historyTainted,
