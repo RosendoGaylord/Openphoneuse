@@ -364,6 +364,7 @@ class AgentRunner(
                     runJob, voiceTurn != null,
                 )
                 voiceTurn?.conversation = st.conversation
+                voiceTurn?.reply = st.reply
                 // A failed command (e.g. network unavailable) is not the end of the voice session.
                 voiceTurn?.keepListening = !st.cancelled && st.outcome != RunOutcome.SERVICE_LOST
             }

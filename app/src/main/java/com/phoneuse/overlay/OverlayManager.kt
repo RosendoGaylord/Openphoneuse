@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.phoneuse.voice.RobotMotion
 import com.phoneuse.voice.VoiceOrb
+import com.phoneuse.voice.VoiceCaption
+import com.phoneuse.voice.VoiceCaptionBubble
+import com.phoneuse.voice.LiveVoiceService
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -188,27 +192,36 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             val compact = robotTask && !details && s.card == null
             SideEffect { setDockMode(handoff?.id, compact) }
             if (compact) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AndroidView(
-                        factory = { context ->
-                            VoiceOrb(context, island = true, task = true).apply {
-                                contentDescription = "Luimas is working. Show task controls"
-                                setOnClickListener { details = true }
+                val transcript by LiveVoiceService.caption.collectAsState()
+                val voicePhase by LiveVoiceService.phase.collectAsState()
+                val task by AppGraph.runner.currentTask.collectAsState()
+                val words = if (voicePhase.isNotEmpty() && !transcript.reply && transcript.text.isNotBlank())
+                    transcript else VoiceCaption.command(task)
+                val stage = if (s.phase == AgentPhase.THINKING) "Thinking" else "Working"
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AndroidView(
+                            factory = { context ->
+                                VoiceOrb(context, island = true, task = true).apply {
+                                    contentDescription = "Luimas is working. Show task controls"
+                                    setOnClickListener { details = true }
+                                }
+                            },
+                            modifier = Modifier.size(74.dp, 58.dp),
+                        )
+                        Box(
+                            modifier = Modifier.size(48.dp)
+                                .semantics { contentDescription = "Stop task" }
+                                .clickable(role = Role.Button) { onStop() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.size(32.dp).background(Color(0xFF991F38), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(12.dp).background(Color.White, RoundedCornerShape(3.dp)))
                             }
-                        },
-                        modifier = Modifier.size(74.dp, 58.dp),
-                    )
-                    Box(
-                        modifier = Modifier.size(48.dp)
-                            .semantics { contentDescription = "Stop task" }
-                            .clickable(role = Role.Button) { onStop() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.size(32.dp).background(Color(0xFF991F38), CircleShape),
-                            contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(12.dp).background(Color.White, RoundedCornerShape(3.dp)))
                         }
                     }
+                    VoiceCaptionBubble(words.live(stage))
                 }
             } else DockContent(
                 state = s,

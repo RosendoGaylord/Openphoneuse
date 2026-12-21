@@ -78,7 +78,8 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
         val still = phase.isEmpty() || phase == "Paused" || phase.startsWith("Standby")
         val animate = !still && ValueAnimator.areAnimatorsEnabled()
         val t = if (animate) (SystemClock.uptimeMillis() % 360000L) / 1000f else 0f
-        val speech = phase == "Speaking" || (phase == "Working" && com.phoneuse.app.ReadAloud.speaking.value)
+        val workingNow = phase == "Working" || phase == "Thinking"
+        val speech = phase == "Speaking" || (workingNow && com.phoneuse.app.ReadAloud.speaking.value)
         val target = when {
             !animate -> 0f
             speech -> .37f + .19f * sin(t * 8f) + .14f * sin(t * 12f)
@@ -96,7 +97,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
                 nextBatteryCheck = frame + 60000L
                 lowBattery = (battery?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100) in 1..15
             }
-            robot.draw(canvas, width, height, t, level, still, speech, phase == "Working", isPressed, lowBattery)
+            robot.draw(canvas, width, height, t, level, still, speech, workingNow, isPressed, lowBattery)
             if (animate && isShown && windowVisibility == View.VISIBLE) {
                 val idle = phase == "Listening" && level < .1f && RobotMotion.current() == RobotAction.REST
                 postInvalidateDelayed(when {
@@ -121,7 +122,7 @@ internal class VoiceOrb(context: Context, private val island: Boolean = false, p
             phase.isEmpty() -> idle
             still -> quiet
             speech -> speaking
-            phase == "Working" -> working
+            workingNow -> working
             else -> listening
         }
         canvas.drawCircle(0f, 0f, 1f, paint)
@@ -175,6 +176,7 @@ internal class MiniVoiceOrb {
     }
     private var view: VoiceOrb? = null
     private var windows: WindowManager? = null
+    private var caption: MiniVoiceCaption? = null
 
     fun attachedTo(service: PhoneUseAccessibilityService?): Boolean =
         service != null && view?.context === service && view?.isAttachedToWindow == true && view?.isShown == true
@@ -208,6 +210,8 @@ internal class MiniVoiceOrb {
                 override fun onViewAttachedToWindow(v: View) = Unit
                 override fun onViewDetachedFromWindow(v: View) {
                     if (view === v) {
+                        caption?.hide()
+                        caption = null
                         view = null
                         windows = null
                         onLost()
@@ -217,6 +221,8 @@ internal class MiniVoiceOrb {
             wm.addView(orb, params)
             windows = wm
             view = orb
+            caption = MiniVoiceCaption(service, wm, params).also { it.start() }
+            orb.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> caption?.reposition() }
         } catch (error: RuntimeException) {
             android.util.Log.w("Luimas", "Voice robot attach failed: " + error.javaClass.simpleName)
         }
@@ -266,6 +272,7 @@ internal class MiniVoiceOrb {
                         params.x = (startX + dx.roundToInt()).coerceIn(-limit, limit)
                         params.y = (startY + dy.roundToInt()).coerceIn(0, bottom)
                         runCatching { wm.updateViewLayout(v, params) }
+                        caption?.reposition()
                     }
                 }
             }
@@ -274,6 +281,8 @@ internal class MiniVoiceOrb {
     }
 
     fun hide() {
+        caption?.hide()
+        caption = null
         val previous = view
         val manager = windows
         view = null

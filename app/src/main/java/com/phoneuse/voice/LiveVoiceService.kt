@@ -28,6 +28,7 @@ class VoiceTurn(val onChat: (Long?) -> Unit) {
             onChat(value)
         }
     @Volatile var keepListening = false
+    @Volatile var reply: String? = null
 }
 
 class LiveVoiceService : Service() {
@@ -38,6 +39,7 @@ class LiveVoiceService : Service() {
         internal val islandFailed = MutableStateFlow(false)
         internal val micLevel = MutableStateFlow(0f)
         val phase = MutableStateFlow("")
+        internal val caption = MutableStateFlow(VoiceCaption())
         val chat = MutableStateFlow<Long?>(null)
     }
 
@@ -119,6 +121,7 @@ class LiveVoiceService : Service() {
         android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
     }.getOrDefault(false)
     private fun reply(line:String) {
+        caption.value = VoiceCaption.result(line)
         val language = if (options.getBoolean("matchSpeech", true)) VoicePolicy.speechTag(line, tag) else tag
         ReadAloud.speak(applicationContext,line,language)
         scope.launch { afterSpeech() }
@@ -163,6 +166,7 @@ class LiveVoiceService : Service() {
         transientErrors = 0
         active = true
         chat.value = intent.getLongExtra("chat", -1L).takeIf { it > 0 }
+        caption.value = VoiceCaption()
         phase.value = "Starting"
         islandFailed.value = false
         scope.launch { watchIsland() }
@@ -170,7 +174,7 @@ class LiveVoiceService : Service() {
             commandPause = AppGraph.dictationWaitNow()
             if (!active) return@launch
             tag = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
-            val input = VoiceRecognizer(applicationContext, ::heard, {}, {}, {})
+            val input = VoiceRecognizer(applicationContext, ::heard, ::preview, {}, {})
             mic = input
             launch {
                 ReadAloud.speaking.collect { speaking ->
@@ -183,6 +187,7 @@ class LiveVoiceService : Service() {
                 input.state.map { it.error }.distinctUntilChanged().collect { error ->
                     if (error != null && active && monitor && error in setOf(VoiceError.NO_MATCH, VoiceError.BUSY)) restartMonitor()
                     else if (error != null && active && !monitor) {
+                        caption.value = VoiceCaption()
                         if ((error == VoiceError.NETWORK || error == VoiceError.BUSY) && transientErrors < 2) {
                             // Reopen an empty session. Never resubmit a transcript after provider failure.
                             transientErrors++
@@ -240,6 +245,7 @@ class LiveVoiceService : Service() {
         if (!active) return
         if (AppGraph.runner.running.value || ReadAloud.speaking.value) return end()
         clearMonitor()
+        caption.value = VoiceCaption()
         if (sleeping) {
             status("Standby · $wake")
             mic?.listenLocally(tag)
@@ -249,6 +255,13 @@ class LiveVoiceService : Service() {
         val slow = options.getBoolean("slow",false)
         if (paused) mic?.startCommand(tag, if (slow) 22 else 10, VoiceRecognizer.SERVICE_PAUSE)
         else mic?.startCommand(tag, if (slow) 22 else 10, if (slow) maxOf(6, commandPause) else commandPause)
+    }
+
+    /** Preview is display-only. Monitor/wake recognizers never print background speech. */
+    private fun preview(words: String) {
+        if (active && !monitor && !sleeping && !paused && turn == null && phase.value == "Listening") {
+            caption.value = VoiceCaption.command(words)
+        }
     }
 
     private fun heard(words: String) {
@@ -306,6 +319,8 @@ class LiveVoiceService : Service() {
             return
         }
         misses = 0
+        caption.value = VoiceCaption.command(text)
+        status("Thinking")
         if (Spoken.returnToChat(text)) {
             desk.reset()
             val opened = runCatching {
@@ -339,6 +354,7 @@ class LiveVoiceService : Service() {
             if (!active) return@launch
             chat.value = next.conversation
             turn = null
+            next.reply?.let { caption.value = VoiceCaption.result(com.phoneuse.app.ReadAloud.plain(it)) }
             if (stoppingTask) {
                 stoppingTask = false
                 reply("Stopped.")
@@ -369,6 +385,7 @@ class LiveVoiceService : Service() {
         mic?.destroy()
         mic = null
         ReadAloud.stop()
+        caption.value = VoiceCaption()
         phase.value = ""
         chat.value = null
         stopForeground(STOP_FOREGROUND_REMOVE)

@@ -18,6 +18,13 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
 
+## Live voice transcript bubble — current batch
+
+- Based on PR #4 head `71daa249e0976ad2ab252cc8ad2e4169f44e1f56`, verified CI #35. DeepSeek Web2API is intentionally not merged from its separate experiment. No adapter, token import or additional provider is in this build.
+- The persistent robot now displays a two-line, read-only caption below itself (above near the bottom); the separate window is non-touchable, follows drag, and is removed with the robot. The compact task robot and in-app voice bar use the same short caption treatment.
+- Existing recognizer partial callbacks update the preview only; the accepted final command goes through the existing routing, and an actual spoken reply replaces it. Pause, standby, cancellation, retry, new listening and end clear stale previews; interruption/wake monitoring does not display background speech. No additional model calls or persisted transcript.
+- Test on OnePlus: open voice, leave chat, say “turn on the flashlight”, pause midway, verify partial → final → thinking/working → actual reply, then repeat. Drag near edges and bottom, tap/long-press robot, stop a task, rotate, switch app, test standby and a recognition error. Confirm touch pass-through, two-line truncation and Stop remain usable. A recognizer may only supply final text. Android CI and handset validation are pending.
+
 ## Seven-phase audit and current changes
 
 All seven phases have working code and remaining device or implementation work. The following review covers the live voice path, the native runner and selected side-button paths. The agent, typed chat and one-shot ASSIST do not share every live command.

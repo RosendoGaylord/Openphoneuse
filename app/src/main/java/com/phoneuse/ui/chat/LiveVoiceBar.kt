@@ -5,6 +5,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import com.phoneuse.voice.VoiceOrb
+import com.phoneuse.voice.VoiceCaptionBubble
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -53,6 +54,7 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, lar
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { begin() }
     val talking by com.phoneuse.app.ReadAloud.speaking.collectAsState()
+    val caption by LiveVoiceService.caption.collectAsState()
     val state = if (talking && phase == "Working") "Speaking" else phase
     val roomy = large && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 600 &&
         WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0
@@ -94,6 +96,7 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, lar
             }
         }
     }
+    VoiceCaptionBubble(if (active && caption.text.isNotBlank() && !phase.startsWith("Standby") && phase != "Paused") caption.text else null)
     if (active && (!connected || failed)) {
         androidx.compose.material3.TextButton(onClick = {
             runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -107,7 +110,7 @@ internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, lar
 }
 
 private fun voiceTint(label: String) = when {
-    label == "Working" -> Color(0xFFFFBA89)
+    label == "Working" || label == "Thinking" -> Color(0xFFFFBA89)
     label == "Speaking" -> Color(0xFFC8AEFF)
     label == "Paused" || label.startsWith("Standby") -> Color(0xFFABBAD4)
     label.isEmpty() -> Color(0xFFA998FF)
