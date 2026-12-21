@@ -304,7 +304,16 @@ internal class VoiceDesk(private val ctx:Context) {
         }
         hide()
         if(s=="cancel" || s=="hide numbers" || s=="hide grid" || s=="stop dictation") { reset(); return "Stopped." }
-        if(s=="voice help") return "Try open browser, focus search, type there, search now, scroll down, again, show numbers, tap two, read screen, list my routines, call my helper or standby."
+        if (fieldId == null && choices.isEmpty() && overlay == null) {
+            PageSpeech.note(raw)?.let { body ->
+                val lock = ctx.getSystemService(KeyguardManager::class.java)
+                if (lock?.isDeviceLocked != false || lock.isKeyguardLocked) return "Unlock the phone first."
+                val filename = saveTextNote(ctx, body)
+                    ?: return "I could not verify the new note. Check Downloads before repeating."
+                return say("Saved in Downloads, $filename", "ডাউনলোডসে নোট রেখেছি, $filename", "डाउनलोड में नोट सेव किया, $filename")
+            }
+        }
+        if(s=="voice help") return "Try describe screen, read buttons, scroll down and read, show numbers, tap two, save text note followed by your words, search Google, or ask for an email draft."
         if(s=="call my helper" || s=="message my helper" || s=="confirm helper") {
             val phone = prefs.getString("helper",null)
             if(phone.isNullOrBlank()) return "Set a helper number in Hands-free settings."
@@ -393,7 +402,7 @@ internal class VoiceDesk(private val ctx:Context) {
             ?: return "What should I repeat?"
         if (fieldId == null && s == "that one") return "Which one? Say show numbers."
         if(fieldId==null && typed == null && correction == null && s != "current app" && !(pick!=null && (overlay!=null || pick.groupValues[1].isNotEmpty())) &&
-            s !in listOf("go home","show recents","show numbers","show grid","scroll down","scroll up","read screen","read the screen","read more","keep reading","focus search","tap search bar","can you see the search bar","start dictation","read it back","delete last word","clear field","new line","select all","copy","paste","search now","search it","submit search")) return null
+            s !in listOf("go home","show recents","show numbers","show grid","screen overview","read controls","scroll and read","scroll back and read","scroll down","scroll up","read screen","read the screen","read more","keep reading","focus search","tap search bar","can you see the search bar","start dictation","read it back","delete last word","clear field","new line","select all","copy","paste","search now","search it","submit search")) return null
         val unavailable = "Check Accessibility and unlock your phone."
         val service = PhoneUseAccessibilityService.instance ?: return unavailable
         if(service.getSystemService(KeyguardManager::class.java)?.isDeviceLocked==true) { reset(); return unavailable }
@@ -419,16 +428,20 @@ internal class VoiceDesk(private val ctx:Context) {
             return current.packageName?.toString() == pkg && current.windowId == root.windowId &&
                 service.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
         }
-        val nodes = mutableListOf<Node>()
-        val queue = ArrayDeque<Node>()
-        queue.add(root)
-        var budget=300
-        while(queue.isNotEmpty() && budget-- > 0) {
-            val n=queue.removeFirst()
-            if(n.isPassword || n.packageName!=root.packageName) continue
-            if(n.isVisibleToUser && !rect(n).isEmpty) nodes.add(n)
-            for(i in 0 until minOf(n.childCount,budget-queue.size)) n.getChild(i)?.let { queue.add(it) }
+        fun collectVisible(start: Node): List<Node> {
+            val nodes = mutableListOf<Node>()
+            val queue = ArrayDeque<Node>()
+            queue.add(start)
+            var budget = 300
+            while (queue.isNotEmpty() && budget-- > 0) {
+                val n = queue.removeFirst()
+                if (n.isPassword || n.packageName?.toString() != pkg || n.windowId != root.windowId) continue
+                if (n.isVisibleToUser && !rect(n).isEmpty) nodes.add(n)
+                for (i in 0 until minOf(n.childCount, budget - queue.size)) n.getChild(i)?.let { queue.add(it) }
+            }
+            return nodes
         }
+        val nodes = collectVisible(root)
         val controls = if (s == "show numbers" || (pick != null && overlay?.grid != true)) nodes.asSequence()
             .filter { it.isEnabled && (it.isClickable || it.isLongClickable || it.isEditable) }
             .take(60).toList() else emptyList()
@@ -488,15 +501,41 @@ internal class VoiceDesk(private val ctx:Context) {
         }
         if(s=="show numbers") return show(service,controls.map { rect(it) },false,hash)
         if(s=="show grid") return show(service,grid(rect(root)),true,hash)
+        if (fieldId == null && s in setOf("screen overview", "read controls")) {
+            if (!activeWindow() || !service.controller.canCaptureScreen()) return "I can't inspect this screen."
+            val app = PhoneIndex.catalog.value?.packages?.firstOrNull { it.pkg == pkg }?.label ?: pkg
+            val visible = nodes.filter { !AndroidTextEntry.protectedField(it) && !it.isEditable }
+            val headings = visible.filter { it.isHeading }.map(::label)
+            val buttons = visible.filter { it.isEnabled && (it.isClickable || it.isCheckable) }.map(::label)
+            val words = visible.filter { !it.isClickable && it.childCount == 0 }.map(::label)
+            val answer = PageSpeech.describe(app, headings + words, buttons, nodes.any { it.isScrollable },
+                s == "read controls", language)
+            return if (activeWindow()) answer else "The screen changed."
+        }
+        val readAfterScroll = fieldId == null && (s == "scroll and read" || s == "scroll back and read")
+        if (readAfterScroll) s = if (s == "scroll and read") "scroll down" else "scroll up"
         if(s=="scroll down" || s=="scroll up") {
             RobotMotion.show(if(s=="scroll down") RobotAction.DOWN else RobotAction.UP)
             val action=if(s=="scroll down") Node.ACTION_SCROLL_FORWARD else Node.ACTION_SCROLL_BACKWARD
+            if (readAfterScroll && !service.controller.canCaptureScreen()) return "I can't inspect this screen."
+            fun visibleText(page: List<Node>) = page.filter { it.childCount == 0 && !it.isEditable && !AndroidTextEntry.protectedField(it) }
+                .map(::label).filter(String::isNotBlank).distinct().take(60)
+            val beforeScroll = if (readAfterScroll) visibleText(nodes) else emptyList()
             val scrolled = activeWindow() && nodes.asSequence().filter { it.isScrollable && it.isEnabled }.take(3).any {
                 it.refresh() && it.isVisibleToUser && it.isScrollable && it.isEnabled &&
                 it.packageName?.toString() == pkg && it.windowId == root.windowId && it.performAction(action) }
             scrollContext = if (scrolled) pkg to root.windowId else null
             direction = s
             scrollTime = now
+            if (readAfterScroll && scrolled) {
+                delay(460)
+                if (!activeWindow()) return "Screen changed."
+                val newRoot = service.rootInActiveWindow ?: return unavailable
+                val after = visibleText(collectVisible(newRoot))
+                if (!activeWindow() || !service.controller.canCaptureScreen()) return "Screen changed."
+                val added = PageSpeech.newLabels(beforeScroll, after)
+                return added.joinToString(". ").ifBlank { "I couldn't verify any new readable text." }
+            }
             return if (scrolled) say("Scroll requested.", "স্ক্রল করতে বলেছি।", "स्क्रॉल का अनुरोध किया।") else "Couldn't scroll."
         }
         if (s in setOf("read screen","read the screen","read more","keep reading")) {

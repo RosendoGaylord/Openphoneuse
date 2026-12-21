@@ -389,6 +389,15 @@ fun SettingsScreen(
                         tr("Reads alarms aloud, then listens for “approve alarm” or “cancel” for 5 seconds. Anyone nearby could answer. Requires offline speech and the phone speaker.",
                             "알람을 읽고 5초간 ‘알람 승인’ 또는 ‘취소’를 들어요. 주변 사람도 답할 수 있어요. 기기 내 음성 인식과 휴대전화 스피커가 필요해요."), enabled, onChange = change)
                 }
+                com.phoneuse.voice.AlarmVoiceSetting(key = "workflow") { enabled, change ->
+                    SwitchRow(PuIcons.Mic, "Voice approval for email and AI help",
+                        "Live voice reads short Gmail messages or public help questions aloud. Anyone nearby can hear and approve. Use only in private with offline speech. Say confirm email, approve help or cancel after the beep.",
+                        enabled, onChange = change)
+                }
+                SubRow(PuIcons.Lines, "Forget app suggestions", "Clear learned app choices for multi-step tasks.", onClick = {
+                    context.getSharedPreferences("workflow_apps", android.content.Context.MODE_PRIVATE).edit().clear().apply()
+                    Toast.makeText(context, "App suggestions cleared", Toast.LENGTH_SHORT).show()
+                })
                 SwitchRow(PuIcons.Gear, tr("Show diagnostic controls", "진단 도구 표시"),
                     tr("Record masked tool details for new steps and preview one run before saving.", "새 단계의 도구 정보를 가려서 기록하고 한 작업씩 미리 보고 저장해요."), diagnosticControls) {
                     com.phoneuse.chat.setDiagnostics(context, it)

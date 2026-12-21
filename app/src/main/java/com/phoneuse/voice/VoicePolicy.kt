@@ -5,6 +5,14 @@ internal object VoicePolicy {
     private val spaces = Regex("\\s+")
     fun clean(raw: String) = raw.trim().trimEnd('.', '!', '?', '।').lowercase().replace(spaces, " ")
     fun action(raw: String): String = when (val word = clean(raw)) {
+        "what is on this page", "what's on this page", "what is on my screen", "describe screen",
+        "what's on my screen", "what's on the screen", "এই পেজে কি আছে", "এই পেজে কী আছে", "পেজে কি কি আছে",
+        "স্ক্রিনে কি আছে", "স্ক্রিনে কী আছে", "স্ক্রিনে কি কি আছে", "স্ক্রিনে কী কী আছে", "स्क्रीन पर क्या है" -> "screen overview"
+        "read buttons", "list buttons", "কোন কোন বাটন আছে", "বাটনগুলো বলো", "बटन बताओ" -> "read controls"
+        "scroll down and read", "next page and read", "নিচে গিয়ে পড়ো", "নিচে স্ক্রল করে পড়ো", "नीचे स्क्रॉल करके पढ़ो" -> "scroll and read"
+        "scroll up and read", "উপরে স্ক্রল করে পড়ো", "ऊपर स्क्रॉल करके पढ़ो" -> "scroll back and read"
+        "read this screen", "এই পেজটা পড়ো", "স্ক্রিনটা পড়ে শোনাও", "পড়ে শোনাও", "यह पेज पढ़ो" -> "read screen"
+        "read next", "বাকি পড়ো", "বাকিটা পড়ো", "आगे पढ़ो" -> "read more"
         "নম্বর দেখাও","नंबर दिखाओ" -> "show numbers"
         "গ্রিড দেখাও","ग्रिड दिखाओ" -> "show grid"
         "স্ক্রিন পড়ো","स्क्रीन पढ़ो","read this page" -> "read screen"

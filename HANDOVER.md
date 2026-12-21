@@ -1,11 +1,11 @@
 # Luimas — Android development handover
 
-Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openphoneuse) · [PR #4](https://github.com/RosendoGaylord/Openphoneuse/pull/4) · [Verified baseline #30](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50683213548#artifacts)
+Updated 2026-12-22 IST · [Repository](https://github.com/RosendoGaylord/Openphoneuse) · [PR #4](https://github.com/RosendoGaylord/Openphoneuse/pull/4) · [Verified baseline #30](https://github.com/RosendoGaylord/Openphoneuse/actions/runs/50683213548#artifacts)
 
 ## Read this first
 
 - Continue **Luimas** on `feature/local-task-memory` → `main`. Pre-roadmap source checkpoint [e3913c3](https://github.com/RosendoGaylord/Openphoneuse/commit/e3913c397e2e6488d2826ec9080717015c0b18c2). PR #4 was open at handover. Check the current head once before editing. Preserve newer user changes. If merged, follow the merged code. Do not reset to this snapshot.
-- **Next step** — compare voice input languages and offline packs on the OnePlus 12R. The Word retest is still open. Owner checks CI manually. After pushing, share the matching Actions link and stop.
+- **Next step** — test the hands-free workflows and compare speech packs on the OnePlus 12R. The Word retest is still open. Owner checks CI manually. After pushing, share the matching Actions link and stop.
 - Product name **Luimas**. Repo and Kotlin namespace still use Openphoneuse / `com.phoneuse`. Keep identifiers, saved data and auth integration compatible. This is separate from CineTor, which is a test target only.
 - Goal — a conversational, hands-free Android assistant for people who may be unable to touch the screen. Complete supported actions, speak the result, stay in the target app and listen for the next instruction. Keep typing available. Primary tester uses Android on a OnePlus 12R. Consider slower phones too.
 
@@ -17,6 +17,14 @@ Updated 2026-12-21 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 4. **Hard stop after triggering CI.** Find the matching run URL once, send the direct link ending in `#artifacts` and stop the turn. If the run is not listed yet, give the [branch Actions link](https://github.com/RosendoGaylord/Openphoneuse/actions?query=branch%3Afeature%2Flocal-task-memory) and stop. No polling, waiting loops, repeated fetches, automatic retries, follow-up commits or starting the next phase. Let the owner check progress, download, install and test manually.
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
+
+## Hands-free workflows · 22 December
+
+- Based on successful [CI #47 source](https://github.com/RosendoGaylord/Openphoneuse/commit/134b47ab2d31152ccf6b714cb95897809114564e). The new code still needs CI and device testing. A focused Kotlin harness passed 22 tests with Android SDK classes and stubbed workflow dependencies. It does not exercise Compose, the real device, Google accounts or third-party apps.
+- Try “স্ক্রিনে কী কী আছে”, “বাটনগুলো বলো”, “নিচে স্ক্রল করে পড়ো” and “নোট সেভ করো কাল দেখা হবে”. The last command creates a new public Downloads text file and checks the contents. Test protected screens, unchanged pages and changing windows as well.
+- Interactive agent runs can list and open installed handlers, switch back and drop a failed candidate. With memory and auto-remember enabled, Luimas records a known app package after a verified launch. A launch does not prove a successful edit. Settings → Display and voice → Forget app suggestions clears these preferences.
+- Test a Gmail draft, Google search, Word, Acrobat annotation on a copy, photo crop on a copy, and train availability without a purchase. These rely on the existing model and accessible app controls. The AI help route offers a fixed generic question for approval before switching to a supported assistant. Sending, reading the reply and resuming use the model and screen tools. Verify that declining stops the request. Use non-private test material.
+- Live voice requests keep send confirmation enabled. Voice approval for email and AI help is off by default. On Android 12+ with local speech and phone speaker, test short single-recipient Gmail connector mail and generic help. Only test in private as anyone nearby could hear and approve. Check “cancel”, “confirm email”, “approve help” and manual fallback if offline packs are missing. Screen taps, credentials and payments do not receive these voice tickets.
 
 ## Speech recognition and regional English
 

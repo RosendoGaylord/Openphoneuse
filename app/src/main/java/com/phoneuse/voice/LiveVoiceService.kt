@@ -37,6 +37,7 @@ class LiveVoiceService : Service() {
         private const val CHANNEL = "live_voice"
         private const val ID = 7428
         internal val islandFailed = MutableStateFlow(false)
+        internal val approving = MutableStateFlow(false)
         internal val micLevel = MutableStateFlow(0f)
         val phase = MutableStateFlow("")
         internal val caption = MutableStateFlow(VoiceCaption())
@@ -94,7 +95,7 @@ class LiveVoiceService : Service() {
     private var stoppingTask = false
     private var retryMonitor: Job? = null
     private fun watchForStop() {
-        if (active && !monitor && options.getBoolean("interrupt", false) && localAvailable()) {
+        if (active && !monitor && !approving.value && options.getBoolean("interrupt", false) && localAvailable()) {
             monitor = true
             mic?.listenLocally(tag)
         }
@@ -180,6 +181,11 @@ class LiveVoiceService : Service() {
                 ReadAloud.speaking.collect { speaking ->
                     if (speaking && active) watchForStop()
                     else if (!speaking && turn == null) clearMonitor()
+                }
+            }
+            launch {
+                approving.collect { busy ->
+                    if (busy) clearMonitor() else if (turn != null) watchForStop()
                 }
             }
             launch { input.state.collect { micLevel.value = if (it.listening) it.level else 0f } }

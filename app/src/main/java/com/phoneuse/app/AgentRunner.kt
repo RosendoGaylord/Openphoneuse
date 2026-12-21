@@ -478,7 +478,8 @@ class AgentRunner(
             }
             // Memory for this message: the prompt's "기억" block, and the chips of the ones that match it.
             val memoryOn = settings.memoryEnabled.first()
-            val policy = RunMemoryPolicy.of(memoryOn, settings.autoRemember.first(), source)
+            val autoLearn = settings.autoRemember.first()
+            val policy = RunMemoryPolicy.of(memoryOn, autoLearn, source)
             st.tipsOn = policy.appTips
             val chosen = if (policy.inject) {
                 try {
@@ -579,11 +580,15 @@ class AgentRunner(
                     routines = routineAccess(),
                     historyTainted = historyTainted,
                     // The switch never widens a routine run: nobody wrote this request just now.
-                    confirmSend = settings.confirmSend.first() || source == Source.ROUTINE,
+                    confirmSend = settings.confirmSend.first() || source == Source.ROUTINE || st.voiceTurn != null,
                     screenshots = settings.screenContent.first() == ScreenContent.ALL,
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     inlineRisk = settings.riskJudge.first(),
+                    registry = com.phoneuse.agent.ToolRegistry.forRequest(
+                        !suggested && routine == null && (source == Source.APP || source == Source.ASSIST),
+                        memoryOn, autoLearn,
+                    ),
                 ).also {
                     // A suggestion's prompt came from screen text, so the run is third-party from its first step;
                     // so is a run with MCP tools, whose descriptions the server wrote (and may change any time).
