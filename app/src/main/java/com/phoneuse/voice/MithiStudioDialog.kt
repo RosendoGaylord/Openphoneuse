@@ -38,6 +38,7 @@ internal fun MithiOptions(onPreview: () -> Unit) {
     val pack by MithiPack.state.collectAsState()
     val speaking by ReadAloud.speaking.collectAsState()
     val actualThreads by MithiSpeech.actualThreads.collectAsState()
+    val verified by MithiPack.verified.collectAsState()
     var chosen by remember { mutableStateOf(MithiPack.selected(context)) }
     var threads by remember { mutableStateOf(MithiPack.threads(context)) }
     var lang by remember { mutableStateOf("bn") }
@@ -48,8 +49,8 @@ internal fun MithiOptions(onPreview: () -> Unit) {
     LaunchedEffect(speaking) { if (!speaking) preview = null }
     val installed = pack.phase != MithiPack.Phase.REMOVING && MithiPack.ready(context)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (installed) "11 languages · Installed" else "11 languages · 43.1 MB", color = c.textSub)
-        Text("Choose a voice for replies. English uses Kokoro when selected.", color = c.textSub, fontSize = 13.sp)
+        Text(if (installed) if (verified) "11 languages · Ready" else "11 languages · Files downloaded" else "11 languages · 43.1 MB", color = c.textSub)
+        Text(if (installed && !verified) "Preview a voice to verify the engine before using it for replies. System voice remains available." else "Choose a voice for replies. English uses Kokoro when selected.", color = c.textSub, fontSize = 13.sp)
         val status by MithiSpeech.status.collectAsState()
         if (status.isNotEmpty() && installed) {
             androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
@@ -71,7 +72,7 @@ internal fun MithiOptions(onPreview: () -> Unit) {
                 } else {
                     Text("Reply voice", color = c.text, fontSize = 16.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = chosen == null, onClick = {
+                        RadioButton(selected = !verified || chosen == null, onClick = {
                             MithiPack.select(context, null)
                             chosen = null
                             preview = null
@@ -93,7 +94,7 @@ internal fun MithiOptions(onPreview: () -> Unit) {
                     }
                     MithiPolicy.voices.forEach { (id, label) ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = chosen == id, onClick = {
+                            RadioButton(selected = verified && chosen == id, enabled = verified, onClick = {
                                 MithiPack.select(context, id)
                                 chosen = id
                                 preview = null
@@ -123,7 +124,7 @@ internal fun MithiOptions(onPreview: () -> Unit) {
                         }
                     }
                     Text(if (actualThreads > 0) "Runtime: $actualThreads threads." else
-                        "Actual thread count depends on Android WebView support. First speech loads the model; warm replies reuse it.",
+                        "First preview initializes and tests the downloaded engine. Actual thread count depends on Android WebView support.",
                         fontSize = 12.sp, color = c.textSub)
                     TextButton(onClick = { confirmDelete = true }) { Text("Delete Mithi pack") }
                 }

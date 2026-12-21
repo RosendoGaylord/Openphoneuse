@@ -129,3 +129,9 @@ Ask for only the relevant phone checks. Do not request all of these every turn.
 ## Copy into the next agent chat
 
 > Continue Luimas from RosendoGaylord/Openphoneuse PR #4, branch feature/local-task-memory. Read HANDOVER.md first and check the latest head once. Follow my current request only. Reply briefly in Bengali. Keep usage low. After pushing a code change, give me the GitHub Actions link and stop. I will check the build, install the APK and test it myself. Do not poll or start another phase until I ask.
+
+### Mithi Tiny Android runtime recovery
+- Device feedback: files downloaded, but the WebView engine failed at initialization and the preview was silent. The cause on that handset is not yet confirmed.
+- Use a real, ephemeral IPv4 loopback origin for pinned read-only model/runtime assets so nested workers and WASM can fetch without relying on WebView request interception. Random per-engine path; exact asset allowlist, same-origin CSP, no reply text or PCM over HTTP; private WebMessagePort remains the synthesis bridge. Existing localhost-only cleartext allowance is unchanged.
+- The old downloaded pack is retained. A completed preview is required before the engine is considered ready; the verification is scoped to the engine revision and WebView version. Failed synthesis invalidates it; normal voice input uses system/Kokoro until verified. Preview initialization errors are surfaced, and live voice resumes listening after a speech timeout.
+- Android device verification pending: open Voice Studio, preview Bengali Satvik and Charvi, confirm Ready and audio, select a voice, test a Bengali live command, switch to Kokoro and System. Check cold start and restart. Do not claim native Mithi: inference remains on-device WASM/WebView.

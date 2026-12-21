@@ -1,4 +1,4 @@
-// Private local voice transport; no network, microphone, storage or Android bridge methods.
+// Private local voice transport; local pinned assets only, no remote network or microphone.
 let port, worker, mode, active = null, ready = false;
 function send(message) { port?.postMessage(JSON.stringify(message)); }
 function dispose() { worker?.terminate(); worker = null; ready = false; mode = null; }
@@ -6,16 +6,16 @@ function start(threads) {
   dispose();
   mode = threads;
   worker = new Worker(new URL("./worker.mjs", import.meta.url), {type:"module"});
-  worker.onerror = () => { send({type:"error",id:active?.id}); active=null; dispose(); };
+  worker.onerror = (e) => { send({type:"error",id:active?.id,reason:!ready ? String(e.message || "Worker failed to start") : undefined}); active=null; dispose(); };
   worker.onmessage = ({data:m}) => {
-    if(m.type === "progress") { send({type:"loading"}); return; }
+    if(m.type === "progress") { send({type:"loading",stage:m.stage}); return; }
     if(m.type === "ready") {
       ready = true;
       send({type:"ready",threads:m.threads});
       if(active) worker.postMessage(active);
     } else if(m.type === "error") {
       if(m.id === undefined || m.id === active?.id) {
-        send({type:"error",id:active?.id});
+        send({type:"error",id:active?.id,reason:!ready ? String(m.message || "Runtime initialization failed") : undefined});
         active = null;
         dispose();
       }
@@ -50,7 +50,7 @@ function receive(m) {
 window.addEventListener("message", event => {
   if(port || event.data!=="luimas-voice" || event.ports.length!==1) return;
   port=event.ports[0];
-  port.onmessage=({data})=>{ try { receive(JSON.parse(data)); } catch { send({type:"error",id:active?.id}); } };
+  port.onmessage=({data})=>{ try { receive(JSON.parse(data)); } catch (e) { send({type:"error",id:active?.id,reason:!ready ? String(e.message || "Worker startup failed") : undefined}); } };
   port.start();
   send({type:"host-ready"});
 });

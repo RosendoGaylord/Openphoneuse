@@ -32,6 +32,9 @@ internal object MithiPack {
     private val _state = MutableStateFlow(Status(Phase.NOT_INSTALLED))
     val state = _state.asStateFlow()
     private var operation: Job? = null
+    private const val ENGINE_REVISION = "loopback-v2"
+    private val _verified = MutableStateFlow(false)
+    val verified = _verified.asStateFlow()
     @Volatile private var call: Call? = null
     @Volatile private var entries: Map<String, Entry>? = null
 
@@ -60,11 +63,18 @@ internal object MithiPack {
     }.getOrDefault(false)
 
     private fun prefs(context: Context) = context.getSharedPreferences("voice_options", Context.MODE_PRIVATE)
+    private fun verificationKey(): String = "$ENGINE_REVISION:${runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }.getOrNull().orEmpty()}"
+    fun engineVerified(context: Context): Boolean = ready(context) &&
+        prefs(context).getString("mithi_verified_engine", null) == verificationKey()
+    fun markVerified(context: Context, success: Boolean) {
+        prefs(context).edit().putString("mithi_verified_engine", if (success) verificationKey() else null).apply()
+        _verified.value = success
+    }
     fun selected(context: Context): String? = prefs(context).getString("mithi_voice", null)
         ?.takeIf { voice -> MithiPolicy.voices.any { it.first == voice } }
     fun threads(context: Context): Int = prefs(context).getInt("mithi_threads", 5).takeIf { it in listOf(3,5,8) } ?: 5
     fun select(context: Context, voice: String?) {
-        if (voice != null && (!ready(context) || MithiPolicy.voices.none { it.first == voice })) return
+        if (voice != null && (!engineVerified(context) || MithiPolicy.voices.none { it.first == voice })) return
         ReadAloud.stop()
         prefs(context).edit().putString("mithi_voice", voice).apply()
         if (voice == null) MithiSpeech.unload()
@@ -78,12 +88,14 @@ internal object MithiPack {
 
     @Synchronized fun refresh(context: Context) {
         if (operation?.isCompleted == false || _state.value.phase == Phase.ERROR) return
+        _verified.value = engineVerified(context)
         _state.value = Status(if (ready(context)) Phase.READY else Phase.NOT_INSTALLED)
     }
 
     @Synchronized fun download(context: Context) {
         if (operation?.isCompleted == false || ready(context)) return
         val app = context.applicationContext
+        markVerified(app, false)
         _state.value = Status(Phase.DOWNLOADING)
         operation = scope.launch {
             val staging = File(root(app), "$VERSION-part")
@@ -164,6 +176,7 @@ internal object MithiPack {
         if (operation?.isCompleted == false) return
         val app = context.applicationContext
         _state.value = Status(Phase.REMOVING)
+        markVerified(app, false)
         select(app, null)
         operation = scope.launch {
             try {

@@ -21,8 +21,6 @@ import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -35,14 +33,12 @@ import java.util.concurrent.atomic.AtomicLong
  * Android owns playback and cancellation, so normal voice-service behavior is preserved.
  */
 internal object MithiSpeech {
-    private const val ORIGIN = "https://mithi.luimas.invalid"
-    private const val BASE = "$ORIGIN/voice/"
-    private const val PAGE = "${BASE}host.html"
     private const val RATE = 24000
     private val handler = Handler(Looper.getMainLooper())
     private val audioWorker = Executors.newSingleThreadExecutor()
     private val generation = AtomicLong()
     private var web: WebView? = null
+    private var assets: MithiLocalAssets? = null
     private var port: WebMessagePort? = null
     private var hostReady = false
     private val _status = MutableStateFlow("")
@@ -53,11 +49,11 @@ internal object MithiSpeech {
     val actualThreads = _actualThreads.asStateFlow()
     @Volatile private var active: Reading? = null
     private val idleRelease = Runnable { if (active == null) destroy() }
-    private val timeout = Runnable { active?.let { fail(it) } }
+    private val timeout = Runnable { active?.let { fail(it, "timed out") } }
 
     private class Reading(
         val id: Long, val text: String, val lang: String, val voice: String, val threads: Int,
-        val speed: Float, val complete: (KokoroSpeech.Result) -> Unit,
+        val speed: Float, val context: Context, val preview: Boolean, val complete: (KokoroSpeech.Result) -> Unit,
     ) {
         val queue = LinkedBlockingQueue<ByteArray>(512)
         @Volatile var cancelled = false
@@ -88,12 +84,12 @@ internal object MithiSpeech {
     }
 
     fun speak(context: Context, text: String, lang: String, voice: String, speed: Float,
-              complete: (KokoroSpeech.Result) -> Unit): Boolean {
+              preview: Boolean, complete: (KokoroSpeech.Result) -> Unit): Boolean {
         if (MithiPolicy.languages.none { it.code == lang } || MithiPolicy.voices.none { it.first == voice } ||
             !MithiPack.ready(context)) return false
         val app = context.applicationContext
         val id = generation.incrementAndGet()
-        val request = Reading(id, text, lang, voice, MithiPack.threads(app), speed.coerceIn(.5f, 2f), complete)
+        val request = Reading(id, text, lang, voice, MithiPack.threads(app), speed.coerceIn(.5f, 2f), app, preview, complete)
         handler.post {
             if (id != generation.get()) return@post
             active?.cancel()
@@ -103,7 +99,7 @@ internal object MithiSpeech {
             stage = "Starting WebView"
             _status.value = if (muted) "Media volume is zero. Turn it up to hear the sample." else "Starting offline voice…"
             handler.removeCallbacks(idleRelease)
-            armTimeout(20_000L)
+            armTimeout(if (preview) 25_000L else 10_000L)
             try {
                 if (web == null) open(app)
                 if (hostReady) begin(request)
@@ -173,13 +169,15 @@ internal object MithiSpeech {
             runCatching { it.stopLoading() }
             runCatching { it.destroy() }
         }
+        assets?.close()
+        assets = null
     }
 
     private fun begin(request: Reading) {
         if (active !== request || request.id != generation.get()) return
         stage = if (_actualThreads.value == 0) "Loading voice pack" else "Generating speech"
         if (!muted) _status.value = "$stage…"
-        armTimeout(35_000L)
+        armTimeout(if (request.preview) 60_000L else 12_000L)
         send(JSONObject().put("type", "synth").put("id", request.id).put("text", request.text)
             .put("lang", request.lang).put("voice", request.voice).put("threads", request.threads)
             .put("speed", request.speed.toDouble()))
@@ -189,9 +187,10 @@ internal object MithiSpeech {
         port?.postMessage(WebMessage(message.toString()))
     }
 
-    private fun fail(request: Reading) {
+    private fun fail(request: Reading, reason: String? = null) {
         if (active !== request) return
-        _status.value = "$stage failed. Tap Preview to retry."
+        MithiPack.markVerified(request.context, false)
+        _status.value = "$stage failed" + (reason?.let { ": $it" } ?: "") + ". Tap Preview to retry."
         val result = if (request.frames == 0L) KokoroSpeech.Result.FALLBACK else KokoroSpeech.Result.FAILED
         destroy()
         if (generation.get() == request.id) request.complete(result)
@@ -199,7 +198,8 @@ internal object MithiSpeech {
 
     private fun finish(request: Reading, result: KokoroSpeech.Result) {
         if (active !== request) return
-        _status.value = if (muted) "Media volume was zero. Turn it up and retry." else "Playback finished"
+        MithiPack.markVerified(request.context, true)
+        _status.value = if (muted) "Engine ready · Media volume was zero." else "Engine ready · Playback finished"
         active = null
         handler.removeCallbacks(timeout)
         scheduleRelease()
@@ -214,10 +214,14 @@ internal object MithiSpeech {
                     hostReady = true
                     active?.let { begin(it) }
                 }
-                "loading" -> if (active != null && !muted) _status.value = "Loading local voice files…"
+                "loading" -> if (active != null && !muted) {
+                    stage = m.optString("stage", "Loading voice pack").take(80)
+                    _status.value = "$stage…"
+                }
                 "ready" -> {
                     _actualThreads.value = m.optInt("threads", 0)
                     stage = "Generating speech"
+                    active?.let { armTimeout(if (it.preview) 45_000L else 12_000L) }
                     if (active != null && !muted) _status.value = "Generating speech…"
                 }
                 "pcm" -> {
@@ -245,7 +249,11 @@ internal object MithiSpeech {
                     }
                 }
                 "error" -> active?.let {
-                    if (!m.has("id") || m.isNull("id") || m.optLong("id") == it.id) fail(it)
+                    if (!m.has("id") || m.isNull("id") || m.optLong("id") == it.id) {
+                        // Only initialization errors may include a diagnostic; synthesis errors can contain reply text.
+                        val diagnostic = m.optString("reason").takeIf { !it.isNullOrBlank() && stage != "Generating speech" && stage != "Audio playback" }
+                        fail(it, diagnostic?.replace(Regex("[\\r\\n]+"), " ")?.take(180))
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -306,11 +314,10 @@ internal object MithiSpeech {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun open(context: Context) {
+        val local = MithiLocalAssets(context)
+        assets = local
         val view = WebView(context)
         web = view
-        val allowed = MithiPack.manifest(context)
-        val directory = MithiPack.directory(context)
-        val static = setOf("host.html", "host.mjs", "worker.mjs")
         view.settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false
@@ -323,27 +330,11 @@ internal object MithiSpeech {
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
-                val url = request.url
-                val name = url.path?.takeIf { it.startsWith("/voice/") }?.removePrefix("/voice/") ?: ""
-                if (url.scheme != "https" || url.host != "mithi.luimas.invalid" || url.port != -1 ||
-                    request.method != "GET" || (name !in static && name !in allowed)) {
-                    return errorResponse()
-                }
-                return try {
-                    val input = if (name in static) context.assets.open("mithi/$name") else {
-                        val f = File(directory, name)
-                        check(f.length() == allowed.getValue(name).size)
-                        f.inputStream()
-                    }
-                    resource(name, input)
-                } catch (_: Exception) {
-                    errorResponse()
-                }
-            }
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                if (request.method == "GET" && local.permits(request.url)) null else errorResponse()
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (web !== view || url != PAGE || port != null) return
+                if (web !== view || url != local.page || port != null) return
                 try {
                     val channels = view.createWebMessageChannel()
                     val channel = channels[0]
@@ -353,7 +344,7 @@ internal object MithiSpeech {
                             if (web === view) message.data?.let { MithiSpeech.message(it) }
                         }
                     })
-                    view.postWebMessage(WebMessage("luimas-voice", arrayOf(channels[1])), Uri.parse(ORIGIN))
+                    view.postWebMessage(WebMessage("luimas-voice", arrayOf(channels[1])), Uri.parse(local.origin))
                 } catch (_: Exception) {
                     active?.let { fail(it) }
                 }
@@ -372,26 +363,7 @@ internal object MithiSpeech {
             }
         }
         view.onResume()
-        view.loadUrl(PAGE)
-    }
-
-    private fun resource(name: String, data: InputStream): WebResourceResponse {
-        val mime = when {
-            name.endsWith(".mjs") || name.endsWith(".js") -> "application/javascript"
-            name.endsWith(".html") -> "text/html"
-            name.endsWith(".json") -> "application/json"
-            name.endsWith(".wasm") -> "application/wasm"
-            else -> "application/octet-stream"
-        }
-        val headers = mapOf(
-            "Cache-Control" to "no-store",
-            "Cross-Origin-Opener-Policy" to "same-origin",
-            "Cross-Origin-Embedder-Policy" to "require-corp",
-            "Cross-Origin-Resource-Policy" to "same-origin",
-            "Content-Security-Policy" to "default-src 'none'; script-src 'self' 'unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self';",
-        )
-        val encoding = if (mime == "application/octet-stream" || mime == "application/wasm") null else "UTF-8"
-        return WebResourceResponse(mime, encoding, 200, "OK", headers, data)
+        view.loadUrl(local.page)
     }
 
     private fun errorResponse() = WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",

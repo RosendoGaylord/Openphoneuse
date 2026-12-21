@@ -236,7 +236,7 @@ class LiveVoiceService : Service() {
         if (!active) return
         status("Speaking")
         val done = withTimeoutOrNull(180_000) { ReadAloud.speaking.first { !it } }
-        if (done == null) return end("Voice timed out")
+        if (done == null) ReadAloud.stop() // A failed speech engine must not end the listening session.
         delay(200)
         listen()
     }

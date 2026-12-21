@@ -73,12 +73,12 @@ object ReadAloud {
         val locale = language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
         _speaking.value = true
         val voice = preview ?: KokoroPack.selected(app)
-        val mithiVoice = mithiPreview ?: MithiPack.selected(app)
+        val mithiVoice = mithiPreview ?: MithiPack.selected(app)?.takeIf { MithiPack.engineVerified(app) }
         val detected = MithiPolicy.language(plain, locale)
         val useMithi = mithiPreview != null || (preview == null && mithiVoice != null && detected != null &&
             (detected != "en" || voice == KokoroPolicy.SYSTEM || !KokoroPack.ready(app)))
         val isPreview = preview != null || mithiPreview != null
-        val fallbackLocale = if (useMithi && detected != null) Locale.forLanguageTag(detected) else locale
+        val fallbackLocale = if (detected != null) Locale.forLanguageTag(detected) else locale
         fun completed(result: KokoroSpeech.Result) {
                 Handler(Looper.getMainLooper()).post {
                     synchronized(ReadAloud) {
@@ -88,7 +88,7 @@ object ReadAloud {
                             } else {
                                 _speaking.value = false
                                 if (isPreview && result != KokoroSpeech.Result.DONE) {
-                                    Toast.makeText(app, "Natural voice is unavailable. Try reinstalling the voice pack.", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(app, if (mithiPreview != null) "Mithi preview failed. See the engine status in Voice Studio." else "Natural voice is unavailable. Try reinstalling the voice pack.", Toast.LENGTH_LONG).show()
                                 }
                             }
                             if (KokoroPack.selected(app) == KokoroPolicy.SYSTEM) KokoroSpeech.unload()
@@ -97,7 +97,7 @@ object ReadAloud {
                 }
         }
         if (useMithi && mithiVoice != null && detected != null &&
-            MithiSpeech.speak(app, plain, detected, mithiVoice, rate, ::completed)) return
+            MithiSpeech.speak(app, plain, detected, mithiVoice, rate, mithiPreview != null, ::completed)) return
         if (mithiPreview == null &&
             KokoroSpeech.speak(app, plain, if (detected == "en" && mithiVoice != null) Locale.US else locale,
                 voice, rate, ::completed)) return
