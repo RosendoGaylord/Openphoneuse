@@ -19,16 +19,25 @@
   - `Phase2BridgeTest`: 10/10
   - `SecurityAndSessionTest`: 6/6
   - `ShizukuAndRecoveryTest`: 7/7
-- **Physical-device status:** **OnePlus 12R (Android 16)** confirmed on `d29064b`: T01–T12 **PASS**, Manual & Auto round trips **PASS**, streaming fix verified (`COMPLETED, isStreaming=false, sawStream=true`), Tasks A–F reported success & `verified=true`. **Task G failed after cycle 1** due to missing parameter schemas in the AI prompt (`UNKNOWN_PARAMETER: app_name, package_name` on `open_app`). **Phase 2.1 Task G & audited Tasks A–F are NOT TESTED physically yet.**
+- **Stable checkpoint tag:** `checkpoint-phase21-device-pass` → `5d930d13147677c1f0ff663c36738b60bf19515a`.
+- **Physical-device status (OnePlus 12R, Android 16):** **Phase 2.1 Task G PASS** on `5d930d1`:
+  - Total execution time: **21.785 s** · **3 AI communication cycles** completed.
+  - **4,277 prompt characters** inserted and verified with exact matches.
+  - Android Settings opened & foreground package verified; target-app restoration & screen inspection succeeded.
+  - Final status: `success`, `verified=true`, `steps=3` · **0 protocol errors / 0 correction retries**.
+- **Unverified / open items:**
+  - Phase 2.1 **Tasks A–F** physical regression tests (step accounting, Task C Accessibility readback, honest `SEARCH_WEB`/`SPEAK` verdicts).
+  - Live **correction retry** path (not triggered during Task G since 0 protocol errors occurred).
+  - UI node discrepancy: **136 reported UI nodes** vs. **22 returned nodes** during inspection (to be investigated in Phase 3).
 
 ## Physical-Device Audit Findings (`d29064b`, OnePlus 12R / Android 16)
 
-1. **Task G root cause (fixed in Phase 2.1):** Outgoing 513-char prompt listed allowed action names without parameter schemas. ChatGPT replied with `{"package_name":"com.android.settings","app_name":"Settings"}` → `UNKNOWN_PARAMETER`. Fixed via single-source `BridgeActionRegistry` generating both validator keys and compact AI prompts/correction hints + max 2 correction retries/step.
-2. **TaskSessionManager `0 steps` on Tasks A–F (fixed in Phase 2.1):** `PrototypeTaskRunner` started a session without calling `admitCommand(cmd)`. Every Phase 1 (1–6) and Phase 2 (A–F) command now calls `admitCommand(cmd)` so step counts accurately reflect executed actions (A=1, B=1, C=1, D=1, E=2, F=1, Task 6=3).
-3. **Task C `0–1 ms` shortcut (fixed in Phase 2.1):** `safeFieldWriter` mutated Compose state directly because `AccessibilityTreeReader` skips `OWN_PACKAGE`. Added narrowly scoped `AccessibilityExecutor.typeAndVerifyOwnSafeField()` (`ACTION_SET_TEXT` + fresh-node readback on `"Safe test field"`); if unavailable, fallback is honestly labeled `IN_PROCESS_ONLY` / `backend=none` / `verified=false`.
-4. **Task D / E verification honesty (fixed in Phase 2.1):** `SEARCH_WEB` previously returned `VERIFIED` unconditionally; now requires browser foreground change or observed query text (else `UNCERTAIN`). `SPEAK` now checks `ReadAloud.speaking` for up to 400 ms and reports `tts_state` honestly; Task E fails cleanly if `read_screen` fails.
-5. **Multi-step target-app restoration (fixed in Phase 2.1):** After switching to ChatGPT to report a step result, `AutonomousBridgeLoop` now restores `activeTargetPackage` before executing follow-up device actions (`inspect_screen`, `read_screen`, `scroll`, `click_element`, `enter_text`, `go_back`).
-6. **Physical timing baseline (`d29064b`):** T11 round trip ≈ **7.22 s**; Task G cycle 1 ≈ **7.48 s**; 513/513 chars verified after 2 fresh-node attempts. `AndroidTextEntry` and fresh-node verification are preserved untouched.
+1. **Task G root cause (fixed & device-verified in Phase 2.1):** Outgoing 513-char prompt listed allowed action names without parameter schemas. ChatGPT replied with `{"package_name":"com.android.settings","app_name":"Settings"}` → `UNKNOWN_PARAMETER`. Fixed via single-source `BridgeActionRegistry` generating both validator keys and compact AI prompts/correction hints + max 2 correction retries/step.
+2. **TaskSessionManager `0 steps` on Tasks A–F (fixed in Phase 2.1; A–F retest pending, Task G verified `steps=3`):** `PrototypeTaskRunner` started a session without calling `admitCommand(cmd)`. Every Phase 1 (1–6) and Phase 2 (A–F) command now calls `admitCommand(cmd)`.
+3. **Task C `0–1 ms` shortcut (fixed in Phase 2.1; retest pending):** Added narrowly scoped `AccessibilityExecutor.typeAndVerifyOwnSafeField()` (`ACTION_SET_TEXT` + fresh-node readback on `"Safe test field"`); fallback is honestly labeled `IN_PROCESS_ONLY` / `backend=none` / `verified=false`.
+4. **Task D / E verification honesty (fixed in Phase 2.1; retest pending):** `SEARCH_WEB` requires browser foreground change or observed query text (else `UNCERTAIN`). `SPEAK` checks `ReadAloud.speaking` for up to 400 ms and reports `tts_state` honestly.
+5. **Multi-step target-app restoration (fixed & device-verified in Phase 2.1 Task G):** `AutonomousBridgeLoop` restores `activeTargetPackage` before follow-up device actions.
+6. **Physical timing baseline:** `d29064b` T11 ≈ **7.22 s**; Task G cycle 1 ≈ **7.48 s**; `5d930d1` full 3-cycle Task G = **21.785 s** (4,277 prompt chars verified).
 
 ---
 
@@ -44,13 +53,13 @@
 
 | # | Task | On-Device Status | Implementation Notes |
 | --- | --- | --- | --- |
-| **A** | Open Android Settings | **PASS (`d29064b`) — retest step count** | Now admitted via `TaskSessionManager` (1 step) + foreground verify |
-| **B** | Open Calculator | **PASS (`d29064b`) — retest step count** | Now admitted via `TaskSessionManager` (1 step) + foreground verify |
-| **C** | Enter text in Luimas safe local test field | **PASS (`d29064b`, was in-process) — retest** | Now uses `AccessibilityExecutor.typeAndVerifyOwnSafeField()` readback first (honest `IN_PROCESS_ONLY` fallback) |
-| **D** | Open browser & harmless Google search | **PASS (`d29064b`) — retest honesty** | Now requires observed browser switch or query text for `verified=true` |
-| **E** | Read visible screen content aloud | **PASS (`d29064b`) — retest honesty** | Now 2 steps (`read_screen` + `speak`), fails if read fails, checks `ReadAloud.speaking` |
-| **F** | Scroll & verify movement | **PASS (`d29064b`) — retest step count** | 1 step, requires structural/text hash delta for `verified=true` |
-| **G** | Multi-step AI loop (≥2 cycles) | **FAIL on `d29064b` / NOT TESTED on Phase 2.1** | Schema-aware prompt + max 2 correction retries + target-app restoration added |
+| **A** | Open Android Settings | **PASS (`d29064b`) — Phase 2.1 retest pending** | Admitted via `TaskSessionManager` (1 step) + foreground verify |
+| **B** | Open Calculator | **PASS (`d29064b`) — Phase 2.1 retest pending** | Admitted via `TaskSessionManager` (1 step) + foreground verify |
+| **C** | Enter text in Luimas safe local test field | **PASS (`d29064b`, in-process) — Phase 2.1 retest pending** | Uses `AccessibilityExecutor.typeAndVerifyOwnSafeField()` readback first |
+| **D** | Open browser & harmless Google search | **PASS (`d29064b`) — Phase 2.1 retest pending** | Requires observed browser switch or query text for `verified=true` |
+| **E** | Read visible screen content aloud | **PASS (`d29064b`) — Phase 2.1 retest pending** | 2 steps (`read_screen` + `speak`), checks `ReadAloud.speaking` |
+| **F** | Scroll & verify movement | **PASS (`d29064b`) — Phase 2.1 retest pending** | 1 step, requires structural/text hash delta for `verified=true` |
+| **G** | Multi-step AI loop (≥2 cycles) | **PASS (`5d930d1`)** | 3 AI cycles, 21.785 s, 4,277 chars exact match, Settings opened & restored, `verified=true`, `steps=3`, 0 errors |
 
 ---
 

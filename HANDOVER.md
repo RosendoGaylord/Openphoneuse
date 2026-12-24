@@ -18,19 +18,25 @@ Updated 2026-12-22 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
 
-## ChatGPT Android Bridge — Phase 2.1 (experimental branch `experiment/chatgpt-android-bridge`)
+## ChatGPT Android Bridge — Phase 2.1 Device Pass (branch `experiment/chatgpt-android-bridge`)
 
-- **Recoverable checkpoints:**
-  - `checkpoint-chatgpt-t11-pass-82fad3b` → `82fad3b` (T11 Auto Round Trip & Manual Send PASS on OnePlus 12R).
-  - `checkpoint-phase2-d29064b` → `d29064b` (T01–T12 PASS, streaming fix verified `COMPLETED, isStreaming=false, sawStream=true`, Tasks A–F reported success, Task G failed after cycle 1 with `UNKNOWN_PARAMETER: app_name, package_name` on `open_app`).
-- **Phase 2.1 fixes (Draft PR #5, unmerged):**
-  - Single-source `BridgeActionRegistry` in `BridgeProtocol.kt` driving both `BridgeSchemaValidator` and compact AI-facing prompts/correction hints (zero validator/prompt drift; validation stays strict).
-  - Exact `open_app` schema advertised explicitly: `{"protocol":"LUIMAS_V1","task_id":"step_1","action":"open_app","parameters":{"package":"com.android.settings"}}` (rejects `package_name` / `app_name`).
-  - `AutonomousBridgeLoop`: max 2 targeted correction retries per step on recoverable schema errors (unique `request_id`, exact error + valid schema, never executes invalid JSON, stops immediately on `FORBIDDEN_ACTION` / `PAYLOAD_TOO_LARGE`), premature `task_complete` guard when `minCyclesExpected >= 2`, and automatic target-app restoration (`BridgeActionExecutor.restoreTargetApp`) before follow-up device actions so the loop never inspects/scrolls ChatGPT accidentally.
-  - Prototype audit fixes: `PrototypeTaskRunner` now routes all Phase 1 (1–6) and Phase 2 (A–F) commands through `TaskSessionManager.admitCommand()` (fixing `0 steps` reporting). `AccessibilityExecutor.typeAndVerifyOwnSafeField()` performs real `ACTION_SET_TEXT` + fresh-node readback on Luimas's `"Safe test field"` (only falling back honestly to `IN_PROCESS_ONLY` / `verified=false` if unavailable). `ActionVerifier` now requires real browser/query evidence for `SEARCH_WEB` and `tts_state == "speaking"` for `SPEAK` (Task E also fails cleanly if `read_screen` fails).
-  - `BridgeConstants.buildDiagProbeMessage(taskId)` added for unique correlation IDs while preserving `DIAG_PROBE_TASK_ID = "diag_rt_01"` and `AndroidTextEntry` / fresh-node verification untouched.
-- **Verification:** Complete `:app:testDebugUnitTest` passed **2,030/2,030 tests** (`0` failures, `0` errors, 1 skipped; **51/51** in `com.phoneuse.bridge.*`). `:app:assembleDebug` passed (180 MB debug-signed, SHA-256 `cb9790e7501248fabc08eb61973368d0abbd9bbc9df504942ef029d3857797ce`).
-- **Next step:** Test **Task G** and re-check **Tasks A–F** step counts + honest verification verdicts on OnePlus 12R using the new CI `Luimas-voice-debug` APK. Do not claim physical Task G success until verified on device.
+- **Stable checkpoint tag:** `checkpoint-phase21-device-pass` → [`5d930d1`](https://github.com/RosendoGaylord/Openphoneuse/commit/5d930d13147677c1f0ff663c36738b60bf19515a) (also preserved: `checkpoint-phase2-d29064b`, `checkpoint-chatgpt-t11-pass-82fad3b`).
+- **Confirmed Task G physical-device PASS (OnePlus 12R, Android 16):**
+  - Total execution time: **21.785 s** · **3 AI communication cycles** completed.
+  - **4,277 prompt characters** inserted and verified with exact matches.
+  - Android Settings opened & foreground package verified; target-app restoration & screen inspection succeeded.
+  - Final status: `success`, `verified=true`, `steps=3` · **0 protocol errors / 0 correction retries**.
+- **Unverified / open items:**
+  - Phase 2.1 **Tasks A–F** physical regression tests (step counts, honest `SEARCH_WEB`/`SPEAK` verdicts, `typeAndVerifyOwnSafeField` readback on Task C).
+  - AI **correction retries** path on live device (0 errors triggered during Task G).
+  - UI node count discrepancy: investigate why **136 reported UI nodes** yielded **22 returned nodes** (likely filtering/compression/truncation during inspection).
+- **Phase 3 roadmap (not started):**
+  1. Voice-to-task orchestration connecting existing ASR/TTS (`en-IN`, `en-US`, `bn-IN`, `hi-IN`) end-to-end.
+  2. Intelligent local deterministic vs. AI ChatGPT task routing.
+  3. Multi-step real-world phone operations with reliable target-app restoration.
+  4. Reduced AI communication latency (prompt trimming & transition overhead).
+  5. Safe confirmation gates and responsive Emergency Stop verification.
+  6. Physical tests for Calculator, Settings, Chrome, and Gmail draft creation.
 
 ## Hands-free workflows · 22 December
 
