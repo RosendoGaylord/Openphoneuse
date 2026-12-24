@@ -302,4 +302,117 @@ class ChatGPTInspectorAndObserverTest {
         assertEquals(BridgeAction.NOOP, parsed!!.action)
         assertEquals("diag_rt_01", parsed.command.taskId)
     }
+
+    @Test
+    fun locatesComposerWithKeyboardOpenEvenWhenImeMarksCovered() {
+        val coveredComposer = node(
+            path = listOf(0),
+            hint = "Ask anything",
+            className = "android.widget.EditText",
+            bounds = Bounds(40, 1280, 900, 1420),
+            editable = true,
+        ).copy(focused = true, covered = true, visibleToUser = true)
+        val root = node(
+            path = emptyList(),
+            bounds = Bounds(0, 0, 1080, 2400),
+            children = listOf(coveredComposer),
+        )
+        val snap = ScreenSnapshot(
+            packageName = BridgeConstants.CHATGPT_PACKAGE,
+            displayWidth = 1080,
+            displayHeight = 2400,
+            roots = listOf(root),
+            keyboardVisible = true,
+        )
+        val inspection = ChatGPTNodeInspector.inspect(snap)
+
+        assertNotNull(inspection.inputField)
+        assertTrue(inspection.keyboardVisible)
+        assertTrue(inspection.inputFieldReason.startsWith("pass2:"))
+    }
+
+    @Test
+    fun locatesComposerWithKeyboardClosedAndUnfocusedAskAnythingHint() {
+        val unfocusedComposer = node(
+            path = listOf(0),
+            hint = "Ask anything",
+            className = "android.widget.EditText",
+            bounds = Bounds(40, 2060, 860, 2200),
+            editable = true,
+        ).copy(focused = false, covered = false, visibleToUser = true)
+        val root = node(
+            path = emptyList(),
+            bounds = Bounds(0, 0, 1080, 2400),
+            children = listOf(unfocusedComposer),
+        )
+        val snap = ScreenSnapshot(
+            packageName = BridgeConstants.CHATGPT_PACKAGE,
+            displayWidth = 1080,
+            displayHeight = 2400,
+            roots = listOf(root),
+            keyboardVisible = false,
+        )
+        val inspection = ChatGPTNodeInspector.inspect(snap)
+
+        assertNotNull(inspection.inputField)
+        assertFalse(inspection.keyboardVisible)
+        assertTrue(inspection.inputFieldReason.startsWith("pass1:"))
+    }
+
+    @Test
+    fun locatesFocusedCustomComposeInputAndStillExcludesProtectedFields() {
+        val customCompose = node(
+            path = listOf(0),
+            hint = "Message ChatGPT",
+            className = "android.view.View",
+            bounds = Bounds(40, 1300, 900, 1440),
+            editable = false,
+        ).copy(focused = true, visibleToUser = true)
+        val otpNode = node(
+            path = listOf(1),
+            hint = "Enter OTP code",
+            className = "android.widget.EditText",
+            bounds = Bounds(40, 1100, 900, 1200),
+            editable = true,
+        ).copy(focused = false, visibleToUser = true)
+
+        val snap = ScreenSnapshot(
+            packageName = BridgeConstants.CHATGPT_PACKAGE,
+            displayWidth = 1080,
+            displayHeight = 2400,
+            roots = listOf(node(emptyList(), bounds = Bounds(0, 0, 1080, 2400), children = listOf(customCompose, otpNode))),
+            keyboardVisible = true,
+        )
+        val insp = ChatGPTNodeInspector.inspect(snap)
+        assertNotNull(insp.inputField)
+        assertEquals("Message ChatGPT", insp.inputField?.hint)
+        assertTrue(insp.inputFieldReason.startsWith("pass3:"))
+
+        // Password-only screen must never return a composer.
+        val pwOnly = node(
+            path = listOf(0),
+            hint = "Password",
+            className = "android.widget.EditText",
+            bounds = Bounds(40, 1200, 900, 1300),
+            editable = true,
+        ).copy(password = true, focused = true, visibleToUser = true)
+        val pwInsp = ChatGPTNodeInspector.inspect(
+            ScreenSnapshot(BridgeConstants.CHATGPT_PACKAGE, 1080, 2400, listOf(node(emptyList(), bounds = Bounds(0, 0, 1080, 2400), children = listOf(pwOnly))), keyboardVisible = true),
+        )
+        assertNull(pwInsp.inputField)
+    }
+
+    @Test
+    fun weakVoiceCuesWithoutActiveVoiceControlsDoNotTriggerFalseVoiceMode() {
+        val root = node(
+            path = emptyList(),
+            bounds = Bounds(0, 0, 1080, 2400),
+            children = listOf(
+                node(listOf(0), desc = "Start voice", bounds = Bounds(900, 2060, 1020, 2180), clickable = true),
+                node(listOf(1), desc = "Voice mode", bounds = Bounds(760, 2060, 880, 2180), clickable = true),
+            ),
+        )
+        val insp = ChatGPTNodeInspector.inspect(ScreenSnapshot(BridgeConstants.CHATGPT_PACKAGE, 1080, 2400, listOf(root)))
+        assertFalse(insp.isVoiceModeLikely)
+    }
 }

@@ -20,10 +20,16 @@ class AccessibilityExecutor : BridgeExecutor {
         PhoneUseAccessibilityService.instance?.takeIf { it.isConnectionLive() }
 
     /**
-     * Reads the current Accessibility tree directly from [AccessibilityTreeReader] without reusing
-     * any cached `settledSample` from `AccessibilityDeviceController`.
+     * Reads the current Accessibility tree directly from [AccessibilityTreeReader] on `Dispatchers.IO`
+     * (matching `AccessibilityDeviceController` / `AndroidTextEntry`), without reusing any cached
+     * `settledSample`. Uses `MAX_NODES = 3000` so bottom composer nodes in long chats are never truncated.
      */
-    fun readFreshSnapshot(maxNodes: Int = 1200): BridgeScreenState? {
+    suspend fun readFreshSnapshot(maxNodes: Int = com.phoneuse.service.AccessibilityTreeReader.MAX_NODES): BridgeScreenState? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            readFreshSnapshotSync(maxNodes)
+        }
+
+    private fun readFreshSnapshotSync(maxNodes: Int = com.phoneuse.service.AccessibilityTreeReader.MAX_NODES): BridgeScreenState? {
         val s = service() ?: return null
         return try {
             val metrics = s.resources.displayMetrics
@@ -66,7 +72,12 @@ class AccessibilityExecutor : BridgeExecutor {
      * 2. Direct `service.rootInActiveWindow?.packageName`.
      * 3. Direct `service.windows` app package list.
      */
-    fun inspectForegroundWindow(): ForegroundWindowReport {
+    suspend fun inspectForegroundWindow(): ForegroundWindowReport =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            inspectForegroundWindowSync()
+        }
+
+    private fun inspectForegroundWindowSync(): ForegroundWindowReport {
         val s = service() ?: return ForegroundWindowReport(
             packageName = null,
             ownAppInFront = false,
@@ -88,7 +99,7 @@ class AccessibilityExecutor : BridgeExecutor {
             }.distinct()
         }.getOrDefault(emptyList())
 
-        val fresh = readFreshSnapshot(maxNodes = 400)
+        val fresh = readFreshSnapshotSync(maxNodes = 400)
         val snap = fresh?.snapshot
         val ownInFront = snap?.ownAppInFront == true ||
             (rootActivePkg == ownPkg && (snap?.packageName == null || snap.packageName == ownPkg)) ||
@@ -305,9 +316,176 @@ class AccessibilityExecutor : BridgeExecutor {
     }
 
     /**
+     * Event-driven wait for ChatGPT's composer node to appear after foreground transition.
+     * Fixes the regression where `awaitForegroundPackage` returned on the first splash/layout frame
+     * before the Compose composer mounted.
+     */
+    suspend fun awaitChatGPTComposer(timeoutMs: Long = 4_500L): ChatGPTInspection {
+        val start = System.currentTimeMillis()
+        ChatGPTResponseObserver.beginSession()
+        try {
+            var last = ChatGPTNodeInspector.inspect(readFreshSnapshot()?.snapshot)
+            while (System.currentTimeMillis() - start < timeoutMs) {
+                if (last.isChatGPTForeground && last.inputField != null) return last
+                if (last.isChatGPTForeground && last.isVoiceModeLikely) return last
+                if (last.isChatGPTForeground && hasDirectFocusedChatGPTEditor()) return last
+                val woke = ChatGPTResponseObserver.awaitEventOrTimeout(320L)
+                if (woke) kotlinx.coroutines.delay(140L)
+                last = ChatGPTNodeInspector.inspect(readFreshSnapshot()?.snapshot)
+            }
+            return last
+        } finally {
+            ChatGPTResponseObserver.endSession()
+        }
+    }
+
+    private suspend fun hasDirectFocusedChatGPTEditor(): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            findDirectFocusedEditorNode(service()) != null
+        }
+
+    private fun findDirectFocusedEditorNode(
+        s: PhoneUseAccessibilityService?,
+    ): android.view.accessibility.AccessibilityNodeInfo? {
+        s ?: return null
+        val root = runCatching { s.rootInActiveWindow }.getOrNull() ?: return null
+        val focused = runCatching {
+            root.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+        }.getOrNull() ?: return null
+        if (focused.packageName?.toString() != BridgeConstants.CHATGPT_PACKAGE) return null
+        if (!focused.isEnabled || focused.isPassword) return null
+        val hintMeta = listOfNotNull(focused.hintText, focused.contentDescription, focused.viewIdResourceName).joinToString(" ")
+        if (com.phoneuse.agent.TextEntryPolicy.isProtected(hintMeta)) return null
+        val supportsSetText = focused.actionList.any {
+            it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT
+        }
+        val editableLike = focused.isEditable ||
+            focused.className?.toString()?.contains("EditText", ignoreCase = true) == true ||
+            supportsSetText
+        return if (editableLike) focused else null
+    }
+
+    /**
+     * Direct `rootInActiveWindow.findFocus(FOCUS_INPUT)` insertion fallback used ONLY when the
+     * window-tree snapshot missed a manually focused ChatGPT composer node.
+     */
+    suspend fun setTextOnDirectFocusedChatGPTNode(text: String): BridgeActionOutcome =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val start = System.currentTimeMillis()
+            val s = service() ?: return@withContext BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF")
+            val focused = findDirectFocusedEditorNode(s)
+                ?: return@withContext BridgeActionOutcome(false, backend, "No focused editable ChatGPT node via FOCUS_INPUT", "FIELD_NOT_FOUND")
+            val args = android.os.Bundle().apply {
+                putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            val ok = runCatching {
+                focused.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }.getOrDefault(false)
+            BridgeActionOutcome(
+                ok = ok,
+                backend = backend,
+                message = if (ok) "ACTION_SET_TEXT dispatched on FOCUS_INPUT node" else "ACTION_SET_TEXT rejected on FOCUS_INPUT node",
+                errorCode = if (ok) null else "SET_TEXT_UNVERIFIED",
+                durationMs = System.currentTimeMillis() - start,
+            )
+        }
+
+    /**
+     * Captures a redacted live diagnostic summary of ChatGPT windows, `FOCUS_INPUT`, and every
+     * editable / `EditText` / `ACTION_SET_TEXT` / focused / composer-like node for troubleshooting.
+     * Never logs password values or full message text (only lengths and metadata).
+     */
+    suspend fun captureLiveChatGPTNodeReport(): String =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val s = service() ?: return@withContext "Accessibility Service not connected"
+            val sb = StringBuilder()
+            val ws = runCatching { s.windows }.getOrDefault(emptyList())
+            sb.appendLine("Windows (${ws.size}):")
+            val r = android.graphics.Rect()
+            for (w in ws.take(12)) {
+                w.getBoundsInScreen(r)
+                val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull() ?: "null"
+                sb.appendLine("  id=${w.id} type=${w.type} layer=${w.layer} active=${w.isActive} focused=${w.isFocused} pkg=$pkg bounds=(${r.left},${r.top},${r.right},${r.bottom})")
+            }
+
+            val rootActive = runCatching { s.rootInActiveWindow }.getOrNull()
+            sb.appendLine("rootInActiveWindow: pkg=${rootActive?.packageName ?: "null"} id=${rootActive?.windowId ?: -1} children=${rootActive?.childCount ?: 0}")
+
+            val focused = runCatching {
+                rootActive?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+            }.getOrNull()
+            if (focused != null) {
+                sb.appendLine("FOCUS_INPUT: ${describeNode(focused)}")
+            } else {
+                sb.appendLine("FOCUS_INPUT: null")
+            }
+
+            val interesting = ArrayList<String>()
+            val roots = buildList {
+                ws.forEach { w ->
+                    if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        runCatching { w.root }.getOrNull()?.let { root ->
+                            if (root.packageName?.toString() == BridgeConstants.CHATGPT_PACKAGE) add(root)
+                        }
+                    }
+                }
+                if (isEmpty() && rootActive?.packageName?.toString() == BridgeConstants.CHATGPT_PACKAGE) {
+                    add(rootActive)
+                }
+            }
+            val visited = HashSet<Int>()
+            var total = 0
+            val stack = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+            roots.forEach(stack::addLast)
+            while (stack.isNotEmpty() && total < 2500) {
+                val n = stack.removeLast()
+                total++
+                if (!visited.add(n.hashCode())) continue
+                val cls = n.className?.toString().orEmpty()
+                val hint = n.hintText?.toString().orEmpty()
+                val desc = n.contentDescription?.toString().orEmpty()
+                val viewId = n.viewIdResourceName.orEmpty()
+                val hasSetText = n.actionList.any { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT }
+                val hasPaste = n.actionList.any { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE }
+                val hintHit = listOf(hint, desc, viewId).any { txt ->
+                    val low = txt.lowercase(java.util.Locale.ROOT)
+                    low.contains("message") || low.contains("ask") || low.contains("input") || low.contains("composer") || low.contains("send")
+                }
+                if (n.isEditable || cls.contains("EditText", true) || n.isFocused || hasSetText || hasPaste || hintHit) {
+                    if (interesting.size < 20) interesting.add("  " + describeNode(n))
+                }
+                for (i in 0 until n.childCount) {
+                    runCatching { n.getChild(i) }.getOrNull()?.let(stack::addLast)
+                }
+            }
+            sb.appendLine("ChatGPT scanned nodes=$total, candidate nodes=${interesting.size}:")
+            interesting.forEach { sb.appendLine(it) }
+            sb.toString().trim()
+        }
+
+    private fun describeNode(n: android.view.accessibility.AccessibilityNodeInfo): String {
+        val r = android.graphics.Rect()
+        n.getBoundsInScreen(r)
+        val actions = n.actionList.mapNotNull { a ->
+            when (a.id) {
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT -> "SET_TEXT"
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE -> "PASTE"
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK -> "CLICK"
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS -> "FOCUS"
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION -> "SELECT"
+                else -> null
+            }
+        }.joinToString(",")
+        val textLen = if (n.isPassword) -1 else (n.text?.length ?: 0)
+        val hint = if (n.isPassword) "[masked]" else n.hintText?.toString()?.take(40).orEmpty()
+        val desc = n.contentDescription?.toString()?.take(40).orEmpty()
+        return "cls=${n.className ?: "?"} id=${n.viewIdResourceName ?: "none"} editable=${n.isEditable} focused=${n.isFocused} visible=${n.isVisibleToUser} enabled=${n.isEnabled} pw=${n.isPassword} textLen=$textLen hint='$hint' desc='$desc' bounds=(${r.left},${r.top},${r.right},${r.bottom}) actions=[$actions]"
+    }
+
+    /**
      * Reacquires fresh ChatGPT composer nodes using bounded event-driven waiting.
-     * Fixes false-negative verification when Jetpack Compose replaces/resizes the node
-     * or moves bounds after multi-line text insertion / keyboard appearance.
+     * Uses `MAX_NODES = 3000` on `Dispatchers.IO` and falls back to `rootInActiveWindow.findFocus(FOCUS_INPUT)`
+     * so insertion and verification share identical node discovery.
      */
     suspend fun verifyTextInFreshComposer(
         expectedText: String,
@@ -324,7 +502,7 @@ class AccessibilityExecutor : BridgeExecutor {
         try {
             while (true) {
                 attempts++
-                val fresh = readFreshSnapshot(maxNodes = 1200)
+                val fresh = readFreshSnapshot()
                 if (fresh?.snapshot == null) {
                     lastStatus = TextVerificationStatus.STALE_OR_MISSING_TREE
                     lastDetail = "Fresh snapshot returned null"
@@ -339,15 +517,36 @@ class AccessibilityExecutor : BridgeExecutor {
                         }
                     } else {
                         val composer = inspection.inputField
+                        var observed: String? = composer?.text
+                        var hint: String? = composer?.hint
+                        var nodeMeta = composer?.let { "id=${it.viewId ?: "none"} cls=${it.className ?: "?"} src=tree" }
+
                         if (composer == null) {
+                            val direct = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                findDirectFocusedEditorNode(service())?.let { n ->
+                                    Triple(
+                                        if (n.isShowingHintText) "" else n.text?.toString(),
+                                        n.hintText?.toString(),
+                                        "id=${n.viewIdResourceName ?: "none"} cls=${n.className ?: "?"} src=FOCUS_INPUT",
+                                    )
+                                }
+                            }
+                            if (direct != null) {
+                                observed = direct.first
+                                hint = direct.second
+                                nodeMeta = direct.third
+                            }
+                        }
+
+                        if (nodeMeta == null) {
                             lastStatus = TextVerificationStatus.FIELD_NOT_FOUND
-                            lastDetail = "Composer node not found in fresh tree (${inspection.totalNodeCount} nodes)"
+                            lastDetail = "Composer not found (nodes=${inspection.totalNodeCount}, kb=${inspection.keyboardVisible}, candidates=${inspection.inputFieldCandidateCount})"
                         } else {
-                            val observed = composer.text.orEmpty()
-                            lastPreview = observed.take(140)
-                            lastLen = observed.length
-                            lastStatus = ChatGPTNodeInspector.compareComposerText(composer.text, composer.hint, expectedText)
-                            lastDetail = "attempt=$attempts len=$lastLen/${expectedText.length} id=${composer.viewId ?: "none"} cls=${composer.className ?: "?"}"
+                            val safeObs = observed.orEmpty()
+                            lastPreview = safeObs.take(140)
+                            lastLen = safeObs.length
+                            lastStatus = ChatGPTNodeInspector.compareComposerText(observed, hint, expectedText)
+                            lastDetail = "attempt=$attempts len=$lastLen/${expectedText.length} $nodeMeta"
                             if (lastStatus == TextVerificationStatus.EXACT_MATCH ||
                                 lastStatus == TextVerificationStatus.NORMALIZED_MATCH
                             ) {
@@ -407,7 +606,7 @@ class AccessibilityExecutor : BridgeExecutor {
                 if (isCancelled()) {
                     return SendVerificationResult(false, composerCleared, probeInChat, streaming, System.currentTimeMillis() - start, "Cancelled")
                 }
-                val fresh = readFreshSnapshot(maxNodes = 1200)
+                val fresh = readFreshSnapshot()
                 val inspection = ChatGPTNodeInspector.inspect(fresh?.snapshot)
                 if (inspection.isChatGPTForeground) {
                     val composer = inspection.inputField

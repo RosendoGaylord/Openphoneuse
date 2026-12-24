@@ -306,6 +306,22 @@ fun ChatGPTBridgeScreen(
                     Text("Observe Reply", fontSize = 12.sp, color = c.text)
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = {
+                    busyLabel = "Live Tree Dump"
+                    Toast.makeText(context, "Opening ChatGPT to capture live node diagnostics…", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        graph.bridge.captureChatGPTLiveComparison(launchIfNeeded = true)
+                        Toast.makeText(context, "Live tree dump added to Diagnostic Logs", Toast.LENGTH_LONG).show()
+                        busyLabel = null
+                    }
+                },
+                enabled = busyLabel == null && !emergencyStopped,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Capture Live ChatGPT Tree (A11y + Shizuku)", fontSize = 12.sp, color = c.text)
+            }
             Spacer(Modifier.height(10.dp))
             for (stage in RoundTripStage.entries) {
                 val report = stageReports[stage]

@@ -34,6 +34,9 @@ data class ChatGPTInspection(
     val ownAppInFront: Boolean = false,
     val observedPackage: String? = null,
     val sendButtonReason: String = "",
+    val inputFieldReason: String = "",
+    val inputFieldCandidateCount: Int = 0,
+    val keyboardVisible: Boolean = false,
 )
 
 /**
@@ -45,6 +48,7 @@ object ChatGPTNodeInspector {
 
     private val inputHints = listOf(
         "message", "ask anything", "ask chatgpt", "type a message", "prompt", "chatgpt",
+        "ask about", "reply", "write a message", "chat",
     )
     private val sendLabels = listOf(
         "send message", "send prompt", "send now", "send", "submit",
@@ -99,25 +103,32 @@ object ChatGPTNodeInspector {
         collectNodes(snapshot.appRoots, nodes, parents)
 
         val notes = ArrayList<String>()
-        if (snapshot.truncated) notes.add("Accessibility tree was truncated before completion")
+        if (snapshot.truncated) notes.add("Accessibility tree was truncated before completion (nodes=${nodes.size})")
         if (snapshot.ownAppInFront) {
             notes.add("Luimas itself is currently in the foreground (Switch to ChatGPT first)")
         } else if (!isForeground) {
             notes.add("Foreground package is '${snapshot.packageName ?: "unknown"}', expected '${BridgeConstants.CHATGPT_PACKAGE}'")
         }
 
-        val inputField = locateInputField(nodes, snapshot.displayHeight)
+        val (inputField, inputReason, candidateCount) = locateInputField(nodes, snapshot.displayHeight, snapshot.keyboardVisible)
         val (sendButton, sendReason) = locateSendButton(nodes, parents, inputField, snapshot.displayWidth, snapshot.displayHeight)
         val stopButton = locateStopButton(nodes, inputField, snapshot.displayHeight)
         val voiceIndicators = detectVoiceModeIndicators(nodes)
-        val isVoiceModeLikely = isForeground && inputField == null && voiceIndicators.size >= 2
+        val strongVoiceCues = voiceIndicators.any {
+            it == "end voice" || it == "exit voice" || it == "mute" || it == "unmute" ||
+                it == "listening" || it == "speaking" || it == "tap to interrupt" || it == "advanced voice"
+        }
+        val isVoiceModeLikely = isForeground && inputField == null && voiceIndicators.size >= 2 && strongVoiceCues
 
         val messages = if (isForeground) extractMessages(nodes, inputField, snapshot.displayWidth, snapshot.displayHeight) else emptyList()
         val lastAssistant = messages.lastOrNull { it.role == ChatMessageRole.ASSISTANT && !isDiagProbeText(it.text) }
         val lastUser = messages.lastOrNull { it.role == ChatMessageRole.USER }
 
+        if (inputField != null && inputReason.isNotEmpty()) {
+            notes.add("Input field: $inputReason")
+        }
         if (isForeground && inputField == null && !isVoiceModeLikely) {
-            notes.add("No editable composer node found (may be in sidebar, login, modal, or custom view)")
+            notes.add("No editable composer node found (nodes=${nodes.size}, kb=${snapshot.keyboardVisible}, candidates=$candidateCount)")
         }
         if (isForeground && messages.isEmpty() && !isVoiceModeLikely) {
             notes.add("No conversation message candidates found on screen")
@@ -148,6 +159,9 @@ object ChatGPTNodeInspector {
             ownAppInFront = snapshot.ownAppInFront,
             observedPackage = snapshot.packageName,
             sendButtonReason = sendReason,
+            inputFieldReason = inputReason,
+            inputFieldCandidateCount = candidateCount,
+            keyboardVisible = snapshot.keyboardVisible,
         )
     }
 
@@ -281,25 +295,73 @@ object ChatGPTNodeInspector {
 
     private fun lowerLabel(n: UiNode): String = combinedLabel(n).lowercase(Locale.ROOT)
 
-    private fun locateInputField(nodes: List<UiNode>, displayHeight: Int): UiNode? {
-        val editables = nodes.filter { n ->
-            n.visibleToUser && !n.covered && n.enabled && !n.password &&
+    private fun locateInputField(
+        nodes: List<UiNode>,
+        displayHeight: Int,
+        keyboardVisible: Boolean,
+    ): Triple<UiNode?, String, Int> {
+        val allEditableLike = nodes.filter { n ->
+            n.enabled && !n.password &&
                 (n.editable || n.className?.contains("EditText", ignoreCase = true) == true)
         }
-        if (editables.isEmpty()) return null
-        return editables.maxByOrNull { n ->
-            var score = 0
+        val protectedCheck = { n: UiNode ->
+            com.phoneuse.agent.TextEntryPolicy.isProtected(
+                listOfNotNull(n.hint, n.contentDescription, n.viewId).joinToString(" "),
+            )
+        }
+
+        fun score(n: UiNode): Int {
+            var s = 0
             val label = lowerLabel(n)
-            if (inputHints.any { label.contains(it) }) score += 50
-            if (n.focused) score += 20
-            if (n.bounds.centerY >= displayHeight * 0.40) score += 30
-            if (n.bounds.right - n.bounds.left >= 200) score += 10
+            if (inputHints.any { label.contains(it) }) s += 50
+            if (n.focused) s += 35
+            if (n.visibleToUser) s += 15
+            if (!n.covered) s += 15
+            if (n.bounds.centerY >= displayHeight * 0.30) s += 25
+            if (n.bounds.right - n.bounds.left >= 200) s += 10
             if (n.viewId?.contains("message", ignoreCase = true) == true ||
                 n.viewId?.contains("input", ignoreCase = true) == true ||
                 n.viewId?.contains("composer", ignoreCase = true) == true
-            ) score += 25
-            score
+            ) s += 25
+            return s
         }
+
+        // Pass 1: Strict visible, uncovered editable / EditText node.
+        val strict = allEditableLike.filter { it.visibleToUser && !it.covered && !protectedCheck(it) }
+        strict.maxByOrNull(::score)?.let {
+            return Triple(it, "pass1:visible_uncovered (cls=${it.className ?: "?"}, focused=${it.focused}, kb=$keyboardVisible)", allEditableLike.size)
+        }
+
+        // Pass 2: Recover editable / EditText marked `covered=true` (e.g. IME window region overlap on Android 16 / OxygenOS 16)
+        // or transiently reporting visibleToUser=false during layout/keyboard animation.
+        val recovered = allEditableLike.filter { n ->
+            !protectedCheck(n) && (
+                n.focused ||
+                    keyboardVisible ||
+                    inputHints.any { lowerLabel(n).contains(it) } ||
+                    n.viewId?.contains("input", ignoreCase = true) == true ||
+                    n.viewId?.contains("composer", ignoreCase = true) == true ||
+                    n.viewId?.contains("message", ignoreCase = true) == true
+                )
+        }
+        recovered.maxByOrNull(::score)?.let {
+            return Triple(it, "pass2:ime_or_hint_recovery (covered=${it.covered}, visible=${it.visibleToUser}, focused=${it.focused}, kb=$keyboardVisible)", allEditableLike.size)
+        }
+
+        // Pass 3: Non-EditText Compose input that has explicit input focus and composer semantics (never password/OTP).
+        val focusedCompose = nodes.filter { n ->
+            n.enabled && !n.password && n.focused && n.visibleToUser && !protectedCheck(n) && (
+                inputHints.any { lowerLabel(n).contains(it) } ||
+                    n.viewId?.contains("input", ignoreCase = true) == true ||
+                    n.viewId?.contains("composer", ignoreCase = true) == true ||
+                    n.viewId?.contains("message", ignoreCase = true) == true
+                )
+        }
+        focusedCompose.maxByOrNull(::score)?.let {
+            return Triple(it, "pass3:focused_compose (cls=${it.className ?: "?"}, id=${it.viewId ?: "none"})", allEditableLike.size)
+        }
+
+        return Triple(null, "not found (editableLike=${allEditableLike.size}, kb=$keyboardVisible)", allEditableLike.size)
     }
 
     private fun locateSendButton(

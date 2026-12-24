@@ -136,8 +136,39 @@ class ChatGPTCommunicationBridge(
     }
 
     suspend fun inspectChatGPTScreen(): ChatGPTInspection {
-        val state = accessibilityExecutor.readFreshSnapshot(maxNodes = 1200)
+        val state = accessibilityExecutor.readFreshSnapshot()
         return ChatGPTNodeInspector.inspect(state?.snapshot)
+    }
+
+    /**
+     * Captures live Accessibility + optional Shizuku UIAutomator diagnostic dump of `com.openai.chatgpt`
+     * without typing or modifying anything. Useful when ChatGPT UI semantics change across releases.
+     */
+    suspend fun captureChatGPTLiveComparison(launchIfNeeded: Boolean = false): String {
+        if (launchIfNeeded) {
+            ensureChatGPTForeground(launchIfNeeded = true, timeoutMs = 5_000L)
+            accessibilityExecutor.awaitChatGPTComposer(timeoutMs = 3_000L)
+        }
+        val a11yDump = accessibilityExecutor.captureLiveChatGPTNodeReport()
+        val shizukuNote = if (shizukuExecutor.isAvailable()) {
+            val (xml, src) = shizukuExecutor.dumpUiXml()
+            if (xml != null) {
+                val editableMatches = Regex("""<node[^>]*?(?:EditText|password="false"[^>]*focusable="true")[^>]*>""").findAll(xml)
+                    .map { it.value.take(180) }
+                    .take(8)
+                    .toList()
+                val totalNodes = Regex("""<node\s""").findAll(xml).count()
+                "Shizuku UIAutomator (src=$src, nodes=$totalNodes, editables=${editableMatches.size}):\n" +
+                    editableMatches.joinToString("\n") { "  $it" }
+            } else {
+                "Shizuku UIAutomator dump unavailable: $src"
+            }
+        } else {
+            "Shizuku not active/authorized (optional comparison skipped)"
+        }
+        val full = "$a11yDump\n$shizukuNote"
+        BridgeEventLog.info("LiveTreeDump", full)
+        return full
     }
 
     /** Ensures ChatGPT is in the foreground (launching if requested) using bounded event-driven waiting. */
@@ -181,30 +212,53 @@ class ChatGPTCommunicationBridge(
             return Triple(err, TextVerificationResult(TextVerificationStatus.WRONG_FOREGROUND, false, detail = fg.detail), null)
         }
 
-        val inspection = inspectChatGPTScreen()
+        // Wait (event-driven, bounded) for ChatGPT's Compose composer to mount after foreground transition.
+        updateStage(RoundTripStage.INSERTION, StageStatus.RUNNING, "Waiting for ChatGPT composer node")
+        val inspection = accessibilityExecutor.awaitChatGPTComposer(timeoutMs = 4_500L)
         if (inspection.isVoiceModeLikely) {
             val err = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT is in Voice Mode (no text composer)", "VOICE_MODE_ACTIVE")
             updateStage(RoundTripStage.INSERTION, StageStatus.BLOCKED, err.message)
             updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "Voice Mode active")
             return Triple(err, TextVerificationResult(TextVerificationStatus.FIELD_NOT_FOUND, false, detail = err.message), inspection)
         }
-        val field = inspection.inputField
-            ?: run {
-                val err = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT input field not found", "COMPOSER_NOT_FOUND")
-                updateStage(RoundTripStage.INSERTION, StageStatus.FAIL, err.message, inspection.notes.joinToString("; "))
-                updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "No composer node")
-                return Triple(err, TextVerificationResult(TextVerificationStatus.FIELD_NOT_FOUND, false, detail = err.message), inspection)
-            }
 
-        // Stage 1: Insertion via existing preserved AndroidTextEntry path.
-        updateStage(RoundTripStage.INSERTION, StageStatus.RUNNING, "Inserting ${message.length} chars via AndroidTextEntry")
-        val insertOutcome = accessibilityExecutor.setTextOnNode(field, message)
+        val field = inspection.inputField
+        val insertOutcome = if (field != null) {
+            // Stage 1: Insertion via existing preserved AndroidTextEntry path.
+            updateStage(RoundTripStage.INSERTION, StageStatus.RUNNING, "Inserting ${message.length} chars via AndroidTextEntry (${inspection.inputFieldReason})")
+            accessibilityExecutor.setTextOnNode(field, message)
+        } else {
+            // Fallback: check direct rootInActiveWindow.findFocus(FOCUS_INPUT) before giving up.
+            val directAttempt = accessibilityExecutor.setTextOnDirectFocusedChatGPTNode(message)
+            if (directAttempt.errorCode == "FIELD_NOT_FOUND") {
+                val diagDump = captureChatGPTLiveComparison(launchIfNeeded = false)
+                val err = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT input field not found", "COMPOSER_NOT_FOUND")
+                updateStage(
+                    RoundTripStage.INSERTION,
+                    StageStatus.FAIL,
+                    err.message,
+                    (inspection.notes + "see LiveTreeDump in logs").joinToString("; "),
+                )
+                updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "No composer node (insertion not attempted)")
+                return Triple(
+                    err,
+                    TextVerificationResult(
+                        TextVerificationStatus.FIELD_NOT_FOUND,
+                        false,
+                        detail = "${inspection.notes.joinToString("; ")} | ${diagDump.take(400)}",
+                    ),
+                    inspection,
+                )
+            }
+            directAttempt
+        }
+
         val insertionStageOk = insertOutcome.ok || insertOutcome.errorCode == "SET_TEXT_UNVERIFIED"
         updateStage(
             RoundTripStage.INSERTION,
             if (insertionStageOk) StageStatus.PASS else StageStatus.FAIL,
             if (insertOutcome.ok) "Inserted ${message.length} chars" else "Insertion dispatched (AndroidTextEntry returned false; checking fresh node)",
-            "errorCode=${insertOutcome.errorCode ?: "none"}",
+            "errorCode=${insertOutcome.errorCode ?: "none"} ${inspection.inputFieldReason}".trim(),
             insertOutcome.durationMs,
         )
 
@@ -402,11 +456,17 @@ class ChatGPTCommunicationBridge(
             ),
         )
         if (!verifyRes.verified) {
-            sessionManager.cancelActive("Manual-send aborted: insertion verification failed")
+            val failedAtInsert = insertRes.errorCode == "COMPOSER_NOT_FOUND" ||
+                insertRes.errorCode == "NOT_FOREGROUND" ||
+                insertRes.errorCode == "VOICE_MODE_ACTIVE" ||
+                insertRes.errorCode == "ACCESSIBILITY_OFF" ||
+                insertRes.errorCode == "EMERGENCY_STOPPED"
+            val stageLabel = if (failedAtInsert) "insertion" else "insertion verify"
+            sessionManager.cancelActive("Manual-send aborted: $stageLabel failed")
             return putResult(
                 DiagnosticTestResult(
                     DiagnosticTestId.T11, DiagnosticStatus.FAIL,
-                    "Manual-send stopped at insertion verify: ${verifyRes.status.name}",
+                    "Manual-send stopped at $stageLabel: ${if (failedAtInsert) insertRes.errorCode else verifyRes.status.name}",
                     verifyRes.detail,
                     durationMs = System.currentTimeMillis() - start,
                 ),
@@ -601,7 +661,7 @@ class ChatGPTCommunicationBridge(
             return null
         }
         val fg = accessibilityExecutor.inspectForegroundWindow()
-        val state = accessibilityExecutor.readFreshSnapshot(maxNodes = 1200)
+        val state = accessibilityExecutor.readFreshSnapshot()
         val inspection = ChatGPTNodeInspector.inspect(state?.snapshot)
         val ok = state != null && state.nodeCount > 0 && inspection.isChatGPTForeground
         val summary = when {
@@ -833,11 +893,17 @@ class ChatGPTCommunicationBridge(
             ),
         )
         if (!verifyRes.verified) {
-            sessionManager.cancelActive("T08 verification failed")
+            val failedAtInsert = insertRes.errorCode == "COMPOSER_NOT_FOUND" ||
+                insertRes.errorCode == "NOT_FOREGROUND" ||
+                insertRes.errorCode == "VOICE_MODE_ACTIVE" ||
+                insertRes.errorCode == "ACCESSIBILITY_OFF" ||
+                insertRes.errorCode == "EMERGENCY_STOPPED"
+            val stageLabel = if (failedAtInsert) "insertion" else "insertion verify"
+            sessionManager.cancelActive("T08 $stageLabel failed")
             return putResult(
                 DiagnosticTestResult(
                     DiagnosticTestId.T11, DiagnosticStatus.FAIL,
-                    "Round trip stopped at insertion verify: ${verifyRes.status.name}",
+                    "Round trip stopped at $stageLabel: ${if (failedAtInsert) insertRes.errorCode else verifyRes.status.name}",
                     verifyRes.detail,
                     durationMs = System.currentTimeMillis() - start,
                 ),
