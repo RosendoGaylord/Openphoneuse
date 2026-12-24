@@ -51,7 +51,9 @@ import com.phoneuse.bridge.BridgeGraph
 import com.phoneuse.bridge.DiagnosticStatus
 import com.phoneuse.bridge.DiagnosticTestId
 import com.phoneuse.bridge.PrototypeTask
+import com.phoneuse.bridge.RoundTripStage
 import com.phoneuse.bridge.ShizukuState
+import com.phoneuse.bridge.StageStatus
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.launch
@@ -73,6 +75,7 @@ fun ChatGPTBridgeScreen(
     val a11yConnected by PhoneUseAccessibilityService.connected.collectAsState()
     val shizukuStatus by graph.shizukuManager.status.collectAsState()
     val testResults by graph.bridge.diagnosticResults.collectAsState()
+    val stageReports by graph.bridge.stageReports.collectAsState()
     val logs by BridgeEventLog.flow.collectAsState()
 
     var chatGptInfo by remember { mutableStateOf(graph.bridge.queryChatGPTPackage()) }
@@ -258,6 +261,82 @@ fun ChatGPTBridgeScreen(
                 color = c.textSub,
                 fontSize = 11.sp,
             )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Round-Trip Stage Breakdown & Manual-Send Diagnostic Mode
+        SectionTitle("Round-Trip Stages & Manual-Send Mode")
+        CardBox {
+            Text(
+                "Note: When running T01/T02 directly here, Luimas itself is in foreground. Use 'Open ChatGPT' or the modes below to test ChatGPT while keeping it in front.",
+                color = c.textSub,
+                fontSize = 11.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        busyLabel = "Manual-Send Mode"
+                        Toast.makeText(context, "Opening ChatGPT — press Send manually after probe is inserted", Toast.LENGTH_LONG).show()
+                        scope.launch {
+                            val res = graph.bridge.runManualSendDiagnostic()
+                            Toast.makeText(context, "${res.status}: ${res.summary}", Toast.LENGTH_LONG).show()
+                            busyLabel = null
+                        }
+                    },
+                    enabled = busyLabel == null && !emergencyStopped,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Manual Send Mode", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = {
+                        busyLabel = "Observe Reply Only"
+                        Toast.makeText(context, "Opening ChatGPT to observe next reply", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            val res = graph.bridge.observeOnlyManualResponse()
+                            Toast.makeText(context, "${res.status}: ${res.summary}", Toast.LENGTH_LONG).show()
+                            busyLabel = null
+                        }
+                    },
+                    enabled = busyLabel == null && !emergencyStopped,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Observe Reply", fontSize = 12.sp, color = c.text)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            for (stage in RoundTripStage.entries) {
+                val report = stageReports[stage]
+                val st = report?.status ?: StageStatus.PENDING
+                val stColor = when (st) {
+                    StageStatus.PASS -> Color(0xFF1E8E3E)
+                    StageStatus.FAIL -> c.danger
+                    StageStatus.RUNNING -> Color(0xFF1A73E8)
+                    StageStatus.BLOCKED -> Color(0xFFB06000)
+                    StageStatus.PENDING, StageStatus.SKIPPED -> c.textSub
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stage.label, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(report?.summary ?: "Not run", color = c.textSub, fontSize = 11.sp)
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(stColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(st.name, color = stColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(16.dp))

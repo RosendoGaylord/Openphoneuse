@@ -23,7 +23,11 @@ data class ChatGPTPackageInfo(
  * Never modifies ChatGPT APK, never intercepts private traffic, never reads private storage,
  * and never extracts auth tokens.
  *
- * Implements the live diagnostic tester for T01–T12, honestly reporting PASS / FAIL / BLOCKED / NOT_TESTED.
+ * Implements:
+ * - T01–T12 diagnostic suite with honest PASS / FAIL / BLOCKED / NOT_TESTED statuses.
+ * - Independent stage statuses for Insertion, Insertion Verification, Sending,
+ *   Response Extraction, and JSON Parsing.
+ * - Manual-send diagnostic mode (and observe-only mode) to test response extraction independently.
  */
 class ChatGPTCommunicationBridge(
     private val context: Context,
@@ -41,6 +45,36 @@ class ChatGPTCommunicationBridge(
         },
     )
     val diagnosticResults: StateFlow<Map<DiagnosticTestId, DiagnosticTestResult>> = _results.asStateFlow()
+
+    private val _stages = MutableStateFlow<Map<RoundTripStage, StageReport>>(
+        RoundTripStage.entries.associateWith {
+            StageReport(it, StageStatus.PENDING, "Not run")
+        },
+    )
+    val stageReports: StateFlow<Map<RoundTripStage, StageReport>> = _stages.asStateFlow()
+
+    fun resetStages() {
+        _stages.value = RoundTripStage.entries.associateWith {
+            StageReport(it, StageStatus.PENDING, "Pending")
+        }
+    }
+
+    private fun updateStage(
+        stage: RoundTripStage,
+        status: StageStatus,
+        summary: String,
+        details: String = "",
+        durationMs: Long = 0L,
+    ): StageReport {
+        val report = StageReport(stage, status, summary, details, durationMs)
+        _stages.value = _stages.value.toMutableMap().apply { put(stage, report) }
+        BridgeEventLog.record(
+            level = if (status == StageStatus.FAIL) "WARN" else "INFO",
+            tag = "Stage",
+            message = "${stage.label} -> $status: $summary" + if (details.isNotBlank()) " ($details)" else "",
+        )
+        return report
+    }
 
     fun queryChatGPTPackage(): ChatGPTPackageInfo {
         val pm = context.packageManager
@@ -64,10 +98,11 @@ class ChatGPTCommunicationBridge(
         }
     }
 
-    /** Opens the official ChatGPT app via standard launcher intent. */
+    /** Opens the official ChatGPT app via standard launcher intent and waits for foreground. */
     suspend fun openChatGPT(): BridgeActionOutcome {
         if (accessibilityExecutor.isAvailable()) {
-            return accessibilityExecutor.openApp(BridgeConstants.CHATGPT_PACKAGE)
+            val res = accessibilityExecutor.openApp(BridgeConstants.CHATGPT_PACKAGE)
+            return res
         }
         return try {
             val intent = context.packageManager.getLaunchIntentForPackage(BridgeConstants.CHATGPT_PACKAGE)
@@ -101,48 +136,208 @@ class ChatGPTCommunicationBridge(
     }
 
     suspend fun inspectChatGPTScreen(): ChatGPTInspection {
-        val state = accessibilityExecutor.readScreen(maxNodes = 1200)
+        val state = accessibilityExecutor.readFreshSnapshot(maxNodes = 1200)
         return ChatGPTNodeInspector.inspect(state?.snapshot)
     }
 
-    suspend fun sendMessageToChatGPT(message: String, autoSubmit: Boolean = false): BridgeActionOutcome {
+    /** Ensures ChatGPT is in the foreground (launching if requested) using bounded event-driven waiting. */
+    private suspend fun ensureChatGPTForeground(launchIfNeeded: Boolean, timeoutMs: Long = 5_000L): ForegroundWindowReport {
+        val current = accessibilityExecutor.inspectForegroundWindow()
+        if (current.packageName == BridgeConstants.CHATGPT_PACKAGE) return current
+        if (!launchIfNeeded) return current
+        val launched = openChatGPT()
+        if (!launched.ok) return current.copy(detail = "${current.detail}; launch failed: ${launched.message}")
+        return accessibilityExecutor.awaitForegroundPackage(BridgeConstants.CHATGPT_PACKAGE, timeoutMs)
+    }
+
+    /**
+     * Inserts [message] using the existing verified `AndroidTextEntry` path (preserved unchanged),
+     * then re-verifies with a fresh node snapshot if `AndroidTextEntry` returned false due to
+     * Compose re-layout / stale node / bounds change. Never blindly re-types!
+     */
+    suspend fun insertAndVerifyMessage(
+        message: String,
+        launchIfNeeded: Boolean = true,
+    ): Triple<BridgeActionOutcome, TextVerificationResult, ChatGPTInspection?> {
         if (securityManager.isEmergencyStopped) {
-            return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Emergency stop active", "EMERGENCY_STOPPED")
+            val denied = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Emergency stop active", "EMERGENCY_STOPPED")
+            updateStage(RoundTripStage.INSERTION, StageStatus.BLOCKED, denied.message)
+            updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "Emergency stop active")
+            return Triple(denied, TextVerificationResult(TextVerificationStatus.WRONG_FOREGROUND, false, detail = denied.message), null)
         }
         if (!accessibilityExecutor.isAvailable()) {
-            return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Accessibility Service not enabled", "ACCESSIBILITY_OFF")
+            val off = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Accessibility Service not enabled", "ACCESSIBILITY_OFF")
+            updateStage(RoundTripStage.INSERTION, StageStatus.BLOCKED, off.message)
+            updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "Accessibility Service off")
+            return Triple(off, TextVerificationResult(TextVerificationStatus.STALE_OR_MISSING_TREE, false, detail = off.message), null)
         }
-        val currentPkg = accessibilityExecutor.foregroundPackage()
-        if (currentPkg != BridgeConstants.CHATGPT_PACKAGE) {
-            val launched = openChatGPT()
-            if (!launched.ok) return launched
-            delay(900L)
+
+        val fg = ensureChatGPTForeground(launchIfNeeded = launchIfNeeded, timeoutMs = 5_000L)
+        if (fg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
+            val label = formatForegroundLabel(fg)
+            val err = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT not in foreground ($label)", "NOT_FOREGROUND")
+            updateStage(RoundTripStage.INSERTION, StageStatus.BLOCKED, err.message, fg.detail)
+            updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "ChatGPT not foreground")
+            return Triple(err, TextVerificationResult(TextVerificationStatus.WRONG_FOREGROUND, false, detail = fg.detail), null)
         }
+
         val inspection = inspectChatGPTScreen()
-        if (!inspection.isChatGPTForeground) {
-            return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT is not in foreground", "NOT_FOREGROUND")
-        }
         if (inspection.isVoiceModeLikely) {
-            return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT is in Voice Mode (no text composer)", "VOICE_MODE_ACTIVE")
+            val err = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT is in Voice Mode (no text composer)", "VOICE_MODE_ACTIVE")
+            updateStage(RoundTripStage.INSERTION, StageStatus.BLOCKED, err.message)
+            updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "Voice Mode active")
+            return Triple(err, TextVerificationResult(TextVerificationStatus.FIELD_NOT_FOUND, false, detail = err.message), inspection)
         }
         val field = inspection.inputField
-            ?: return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT input field not found", "COMPOSER_NOT_FOUND")
-        val typed = accessibilityExecutor.setTextOnNode(field, message)
-        if (!typed.ok) return typed
+            ?: run {
+                val err = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "ChatGPT input field not found", "COMPOSER_NOT_FOUND")
+                updateStage(RoundTripStage.INSERTION, StageStatus.FAIL, err.message, inspection.notes.joinToString("; "))
+                updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "No composer node")
+                return Triple(err, TextVerificationResult(TextVerificationStatus.FIELD_NOT_FOUND, false, detail = err.message), inspection)
+            }
 
-        if (!autoSubmit) {
-            return typed.copy(message = "Inserted message into ChatGPT input field (awaiting user Send)")
-        }
-        delay(250L)
-        val afterType = inspectChatGPTScreen()
-        val sendBtn = afterType.sendButton
-            ?: return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Send button not located after typing", "SEND_BUTTON_NOT_FOUND")
-        val clicked = accessibilityExecutor.clickNode(sendBtn)
-        return if (clicked.ok) {
-            BridgeActionOutcome(true, ExecutionBackend.ACCESSIBILITY, "Message inserted and Send button activated")
+        // Stage 1: Insertion via existing preserved AndroidTextEntry path.
+        updateStage(RoundTripStage.INSERTION, StageStatus.RUNNING, "Inserting ${message.length} chars via AndroidTextEntry")
+        val insertOutcome = accessibilityExecutor.setTextOnNode(field, message)
+        val insertionStageOk = insertOutcome.ok || insertOutcome.errorCode == "SET_TEXT_UNVERIFIED"
+        updateStage(
+            RoundTripStage.INSERTION,
+            if (insertionStageOk) StageStatus.PASS else StageStatus.FAIL,
+            if (insertOutcome.ok) "Inserted ${message.length} chars" else "Insertion dispatched (AndroidTextEntry returned false; checking fresh node)",
+            "errorCode=${insertOutcome.errorCode ?: "none"}",
+            insertOutcome.durationMs,
+        )
+
+        // Stage 2: Fresh-node verification (never relies on stale node reference!).
+        updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.RUNNING, "Reacquiring fresh ChatGPT composer node")
+        val verification = if (insertOutcome.ok) {
+            val quickCheck = accessibilityExecutor.verifyTextInFreshComposer(message, timeoutMs = 1_500L)
+            if (quickCheck.verified) quickCheck else quickCheck.copy(
+                detail = "AndroidTextEntry verified; fresh check=${quickCheck.status} (${quickCheck.detail})",
+            )
         } else {
-            clicked
+            accessibilityExecutor.verifyTextInFreshComposer(message, timeoutMs = 3_000L)
         }
+
+        updateStage(
+            RoundTripStage.INSERTION_VERIFICATION,
+            if (verification.verified) StageStatus.PASS else StageStatus.FAIL,
+            "${verification.status.name} (len=${verification.observedLength}/${verification.expectedLength}, ${verification.attempts} tries)",
+            verification.detail,
+            verification.elapsedMs,
+        )
+
+        val finalOutcome = if (verification.verified) {
+            BridgeActionOutcome(
+                ok = true,
+                backend = ExecutionBackend.ACCESSIBILITY,
+                message = if (insertOutcome.ok) {
+                    "Inserted and verified (${verification.status.name})"
+                } else {
+                    "Inserted and verified via fresh node (${verification.status.name}) after stale AndroidTextEntry check"
+                },
+                durationMs = insertOutcome.durationMs + verification.elapsedMs,
+            )
+        } else {
+            BridgeActionOutcome(
+                ok = false,
+                backend = ExecutionBackend.ACCESSIBILITY,
+                message = "Insertion verification failed: ${verification.status.name} (observed=${verification.observedLength}/${verification.expectedLength})",
+                errorCode = "VERIFY_${verification.status.name}",
+                durationMs = insertOutcome.durationMs + verification.elapsedMs,
+            )
+        }
+
+        return Triple(finalOutcome, verification, inspectChatGPTScreen())
+    }
+
+    suspend fun sendMessageToChatGPT(message: String, autoSubmit: Boolean = false): BridgeActionOutcome {
+        val (insertRes, verification, _) = insertAndVerifyMessage(message, launchIfNeeded = true)
+        if (!verification.verified && !insertRes.ok) return insertRes
+        if (!autoSubmit) {
+            return insertRes.copy(message = "${insertRes.message} (awaiting manual Send)")
+        }
+
+        val sendOutcome = activateSendAndVerify(message, allowCoordFallback = true)
+        return sendOutcome
+    }
+
+    private suspend fun activateSendAndVerify(probeText: String, allowCoordFallback: Boolean): BridgeActionOutcome {
+        val start = System.currentTimeMillis()
+        updateStage(RoundTripStage.SENDING, StageStatus.RUNNING, "Locating Send button in fresh tree")
+        val fg = accessibilityExecutor.inspectForegroundWindow()
+        if (fg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
+            val msg = "ChatGPT not in foreground (${formatForegroundLabel(fg)})"
+            updateStage(RoundTripStage.SENDING, StageStatus.BLOCKED, msg, fg.detail)
+            return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, msg, "NOT_FOREGROUND")
+        }
+
+        // Wait briefly for Send button to appear/enable after text insertion.
+        var sendBtn = inspectChatGPTScreen().sendButton
+        var sendReason = inspectChatGPTScreen().sendButtonReason
+        if (sendBtn == null) {
+            val waitStart = System.currentTimeMillis()
+            ChatGPTResponseObserver.beginSession()
+            try {
+                while (sendBtn == null && System.currentTimeMillis() - waitStart < 1_800L) {
+                    ChatGPTResponseObserver.awaitEventOrTimeout(280L)
+                    val fresh = inspectChatGPTScreen()
+                    sendBtn = fresh.sendButton
+                    sendReason = fresh.sendButtonReason
+                }
+            } finally {
+                ChatGPTResponseObserver.endSession()
+            }
+        }
+
+        val target = sendBtn ?: run {
+            val msg = "Send button not located (composer non-empty check + explicit labels failed)"
+            updateStage(RoundTripStage.SENDING, StageStatus.FAIL, msg, durationMs = System.currentTimeMillis() - start)
+            return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, msg, "SEND_BUTTON_NOT_FOUND")
+        }
+
+        val clicked = accessibilityExecutor.clickSendWithFallback(target, allowCoordFallback = allowCoordFallback)
+        if (!clicked.ok) {
+            updateStage(RoundTripStage.SENDING, StageStatus.FAIL, "Send click failed: ${clicked.message}", sendReason, System.currentTimeMillis() - start)
+            return clicked
+        }
+
+        // Explicitly verify the message was actually sent before proceeding!
+        val sentCheck = accessibilityExecutor.waitForMessageSent(
+            probeText = probeText,
+            timeoutMs = 5_500L,
+            isCancelled = { securityManager.isEmergencyStopped },
+        )
+        updateStage(
+            RoundTripStage.SENDING,
+            if (sentCheck.verified) StageStatus.PASS else StageStatus.FAIL,
+            if (sentCheck.verified) sentCheck.detail else "Send clicked, but delivery not verified",
+            "$sendReason | cleared=${sentCheck.composerCleared} inChat=${sentCheck.probeVisibleInChat} streaming=${sentCheck.streamingStarted}",
+            System.currentTimeMillis() - start,
+        )
+        return if (sentCheck.verified) {
+            BridgeActionOutcome(true, ExecutionBackend.ACCESSIBILITY, sentCheck.detail, durationMs = System.currentTimeMillis() - start)
+        } else {
+            BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, sentCheck.detail, "SEND_NOT_VERIFIED", System.currentTimeMillis() - start)
+        }
+    }
+
+    private fun extractAndParseResponse(obs: StreamObservation): Pair<CommandParseResult, String?> {
+        val candidates = buildList {
+            obs.assistantText?.let { if (!ChatGPTNodeInspector.isDiagProbeText(it)) add(it) }
+            for (p in obs.candidatePayloads) {
+                if (!ChatGPTNodeInspector.isDiagProbeText(p) && p !in this) add(p)
+            }
+        }
+        var lastRejected: CommandParseResult.Rejected? = null
+        for (c in candidates) {
+            when (val res = CommandParser.parseFirst(c)) {
+                is CommandParseResult.Success -> return res to c
+                is CommandParseResult.Rejected -> lastRejected = res
+                is CommandParseResult.NotFound -> Unit
+            }
+        }
+        return (lastRejected ?: CommandParseResult.NotFound("No valid LUIMAS_V1 JSON found in ${candidates.size} assistant payload(s)")) to candidates.firstOrNull()
     }
 
     /** Runs safe non-destructive read-only diagnostics (T01–T07, T12). */
@@ -183,6 +378,174 @@ class ChatGPTCommunicationBridge(
         }
     }
 
+    /**
+     * Manual-send diagnostic mode (Requirement 12):
+     * 1. Opens ChatGPT and inserts `LUIMAS_DIAG_PROBE` (records Insertion + Insertion Verification).
+     * 2. Does NOT click Send — keeps ChatGPT in foreground for the user to tap Send manually.
+     * 3. Detects manual Send (`SENDING`), waits for assistant response (`RESPONSE_EXTRACTION`),
+     *    and strictly validates returned `LUIMAS_V1` JSON (`JSON_PARSING`).
+     */
+    suspend fun runManualSendDiagnostic(): DiagnosticTestResult {
+        val start = System.currentTimeMillis()
+        resetStages()
+        val session = sessionManager.startSession("Manual-Send Diagnostic", userAuthorized = true, maxSteps = 2)
+        val baseline = inspectChatGPTScreen().lastAssistantMessage?.text
+        val (insertRes, verifyRes, _) = insertAndVerifyMessage(BridgeConstants.DIAG_PROBE_MESSAGE, launchIfNeeded = true)
+
+        putResult(
+            DiagnosticTestResult(
+                id = DiagnosticTestId.T08,
+                status = if (verifyRes.verified) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = insertRes.message,
+                details = verifyRes.detail,
+                durationMs = verifyRes.elapsedMs,
+            ),
+        )
+        if (!verifyRes.verified) {
+            sessionManager.cancelActive("Manual-send aborted: insertion verification failed")
+            return putResult(
+                DiagnosticTestResult(
+                    DiagnosticTestId.T11, DiagnosticStatus.FAIL,
+                    "Manual-send stopped at insertion verify: ${verifyRes.status.name}",
+                    verifyRes.detail,
+                    durationMs = System.currentTimeMillis() - start,
+                ),
+            )
+        }
+
+        // Wait for user to press Send manually while keeping ChatGPT in foreground.
+        updateStage(RoundTripStage.SENDING, StageStatus.RUNNING, "Waiting for manual Send tap in ChatGPT (90s)")
+        val sentCheck = accessibilityExecutor.waitForMessageSent(
+            probeText = BridgeConstants.DIAG_PROBE_MESSAGE,
+            timeoutMs = BridgeConstants.DEFAULT_MANUAL_SEND_TIMEOUT_MS,
+            isCancelled = { securityManager.isEmergencyStopped || !session.isActive },
+        )
+        if (!sentCheck.verified) {
+            updateStage(RoundTripStage.SENDING, StageStatus.FAIL, sentCheck.detail, durationMs = sentCheck.elapsedMs)
+            sessionManager.cancelActive("Manual send timed out")
+            return putResult(
+                DiagnosticTestResult(
+                    DiagnosticTestId.T11, DiagnosticStatus.FAIL,
+                    "Manual Send not detected within timeout",
+                    sentCheck.detail,
+                    durationMs = System.currentTimeMillis() - start,
+                ),
+            )
+        }
+        updateStage(RoundTripStage.SENDING, StageStatus.PASS, "Manual send detected: ${sentCheck.detail}", durationMs = sentCheck.elapsedMs)
+        putResult(DiagnosticTestResult(DiagnosticTestId.T09, DiagnosticStatus.PASS, "Manual send verified", sentCheck.detail))
+
+        val result = observeExtractAndParse(baseline, session, start, modeLabel = "Manual-send")
+        sessionManager.completeActive()
+        return result
+    }
+
+    /**
+     * Observe-only response diagnostic: for when the user has already opened ChatGPT and
+     * sent the probe manually. Keeps ChatGPT in foreground and runs Extraction + JSON Parsing.
+     */
+    suspend fun observeOnlyManualResponse(): DiagnosticTestResult {
+        val start = System.currentTimeMillis()
+        resetStages()
+        updateStage(RoundTripStage.INSERTION, StageStatus.SKIPPED, "Observe-only mode (user sent manually)")
+        updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.SKIPPED, "Observe-only mode")
+        updateStage(RoundTripStage.SENDING, StageStatus.SKIPPED, "Observe-only mode")
+        val session = sessionManager.startSession("Observe-Only Response Diagnostic", userAuthorized = true, maxSteps = 1)
+        val fg = ensureChatGPTForeground(launchIfNeeded = true, timeoutMs = 5_000L)
+        if (fg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
+            sessionManager.cancelActive("ChatGPT not foreground")
+            val msg = "ChatGPT not in foreground (${formatForegroundLabel(fg)})"
+            updateStage(RoundTripStage.RESPONSE_EXTRACTION, StageStatus.BLOCKED, msg, fg.detail)
+            return putResult(DiagnosticTestResult(DiagnosticTestId.T10, DiagnosticStatus.BLOCKED, msg, fg.detail))
+        }
+        val result = observeExtractAndParse(baselineAssistantText = null, session = session, startMs = start, modeLabel = "Observe-only")
+        sessionManager.completeActive()
+        return result
+    }
+
+    private suspend fun observeExtractAndParse(
+        baselineAssistantText: String?,
+        session: TaskSession,
+        startMs: Long,
+        modeLabel: String,
+    ): DiagnosticTestResult {
+        val obsStart = System.currentTimeMillis()
+        updateStage(RoundTripStage.RESPONSE_EXTRACTION, StageStatus.RUNNING, "Observing ChatGPT for next non-probe assistant reply")
+        val obs = ChatGPTResponseObserver.awaitNextResponse(
+            baselineAssistantText = baselineAssistantText,
+            inspectNow = { inspectChatGPTScreen() },
+            isCancelled = { securityManager.isEmergencyStopped || !session.isActive },
+            timeoutMs = BridgeConstants.DEFAULT_RESPONSE_TIMEOUT_MS,
+        )
+        val extractedOk = obs.state == BridgeResponseState.COMPLETED && !obs.assistantText.isNullOrBlank()
+        updateStage(
+            RoundTripStage.RESPONSE_EXTRACTION,
+            if (extractedOk) StageStatus.PASS else StageStatus.FAIL,
+            "State=${obs.state}, streaming=${obs.streamingDetected}, events=${obs.eventsSeen}, leftFG=${obs.leftChatGPTForeground}",
+            obs.assistantText?.take(220) ?: obs.reason,
+            System.currentTimeMillis() - obsStart,
+        )
+        putResult(
+            DiagnosticTestResult(
+                id = DiagnosticTestId.T10,
+                status = if (extractedOk) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = "State=${obs.state}, streaming=${obs.streamingDetected}, events=${obs.eventsSeen}",
+                details = obs.assistantText?.take(220) ?: obs.reason,
+                durationMs = System.currentTimeMillis() - obsStart,
+            ),
+        )
+        if (!extractedOk) {
+            updateStage(RoundTripStage.JSON_PARSING, StageStatus.SKIPPED, "No completed assistant reply to parse")
+            return putResult(
+                DiagnosticTestResult(
+                    DiagnosticTestId.T11, DiagnosticStatus.FAIL,
+                    "$modeLabel stopped at response extraction: ${obs.reason}",
+                    obs.assistantText?.take(200) ?: "",
+                    durationMs = System.currentTimeMillis() - startMs,
+                ),
+            )
+        }
+
+        val parseStart = System.currentTimeMillis()
+        val (parsed, matchedPayload) = extractAndParseResponse(obs)
+        val parseOk = parsed is CommandParseResult.Success
+        val parseSummary = when (parsed) {
+            is CommandParseResult.Success -> "Valid LUIMAS_V1 JSON (task_id=${parsed.command.taskId}, action=${parsed.command.action})"
+            is CommandParseResult.Rejected -> "Rejected (${parsed.errorCode}): ${parsed.reason}"
+            is CommandParseResult.NotFound -> parsed.reason
+        }
+        updateStage(
+            RoundTripStage.JSON_PARSING,
+            if (parseOk) StageStatus.PASS else StageStatus.FAIL,
+            parseSummary,
+            matchedPayload?.take(220).orEmpty(),
+            System.currentTimeMillis() - parseStart,
+        )
+        putResult(
+            DiagnosticTestResult(
+                id = DiagnosticTestId.T06,
+                status = if (parseOk) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = parseSummary,
+                details = matchedPayload?.take(220).orEmpty(),
+            ),
+        )
+        return putResult(
+            DiagnosticTestResult(
+                id = DiagnosticTestId.T11,
+                status = if (parseOk) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = if (parseOk) "$modeLabel round trip PASS ($parseSummary)" else "$modeLabel JSON parse FAIL ($parseSummary)",
+                details = matchedPayload?.take(220) ?: obs.reason,
+                durationMs = System.currentTimeMillis() - startMs,
+            ),
+        )
+    }
+
+    private fun formatForegroundLabel(fg: ForegroundWindowReport): String = when {
+        fg.ownAppInFront -> "Luimas (${fg.packageName ?: "self"}) in foreground — switch to ChatGPT"
+        fg.packageName != null -> fg.packageName
+        else -> "none (${fg.detail})"
+    }
+
     private suspend fun runT01(): DiagnosticTestResult {
         val start = System.currentTimeMillis()
         if (!accessibilityExecutor.isAvailable() && !shizukuExecutor.isAvailable()) {
@@ -194,17 +557,31 @@ class ChatGPTCommunicationBridge(
                 ),
             )
         }
-        val fgA11y = if (accessibilityExecutor.isAvailable()) accessibilityExecutor.foregroundPackage() else null
-        val fgShizuku = if (fgA11y == null && shizukuExecutor.isAvailable()) shizukuExecutor.foregroundPackage() else null
-        val fg = fgA11y ?: fgShizuku
-        val backend = if (fgA11y != null) ExecutionBackend.ACCESSIBILITY else ExecutionBackend.SHIZUKU
+        val a11yReport = if (accessibilityExecutor.isAvailable()) accessibilityExecutor.inspectForegroundWindow() else null
+        val shizukuFg = if (shizukuExecutor.isAvailable()) shizukuExecutor.foregroundPackage() else null
+        val fg = when {
+            a11yReport?.packageName == BridgeConstants.CHATGPT_PACKAGE -> a11yReport.packageName
+            shizukuFg == BridgeConstants.CHATGPT_PACKAGE -> shizukuFg
+            a11yReport?.packageName != null -> a11yReport.packageName
+            else -> shizukuFg
+        }
+        val backend = if (a11yReport?.packageName == fg && fg != null) ExecutionBackend.ACCESSIBILITY else ExecutionBackend.SHIZUKU
         val ok = fg == BridgeConstants.CHATGPT_PACKAGE
+        val summary = when {
+            ok -> "Detected ${BridgeConstants.CHATGPT_PACKAGE} in foreground (${backend.displayName})"
+            a11yReport?.ownAppInFront == true -> "Luimas (${a11yReport.packageName}) is in foreground — switch to ChatGPT first"
+            else -> "Observed foreground: ${fg ?: "none"}"
+        }
+        val details = buildString {
+            a11yReport?.let { append("A11y: ${it.detail} | ") }
+            append("Shizuku: ${shizukuFg ?: "unavailable"}")
+        }
         return putResult(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T01,
                 status = if (ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = if (ok) "Detected ${BridgeConstants.CHATGPT_PACKAGE} in foreground" else "Observed foreground: ${fg ?: "none"}",
-                details = "Bring official ChatGPT app to foreground before running T01–T07, or use 'Open ChatGPT' first.",
+                summary = summary,
+                details = details,
                 backend = backend,
                 durationMs = System.currentTimeMillis() - start,
             ),
@@ -223,21 +600,21 @@ class ChatGPTCommunicationBridge(
             )
             return null
         }
-        val state = accessibilityExecutor.readScreen(maxNodes = 1200)
+        val fg = accessibilityExecutor.inspectForegroundWindow()
+        val state = accessibilityExecutor.readFreshSnapshot(maxNodes = 1200)
         val inspection = ChatGPTNodeInspector.inspect(state?.snapshot)
         val ok = state != null && state.nodeCount > 0 && inspection.isChatGPTForeground
-        val status = when {
-            ok -> DiagnosticStatus.PASS
-            state != null && !inspection.isChatGPTForeground -> DiagnosticStatus.FAIL
-            else -> DiagnosticStatus.FAIL
+        val summary = when {
+            ok -> "Retrieved ${inspection.totalNodeCount} nodes (truncated=${state?.truncated})"
+            fg.ownAppInFront -> "Luimas is in foreground (own window intentionally skipped; open ChatGPT first)"
+            else -> "Tree empty or wrong app (nodes=${inspection.totalNodeCount}, pkg=${fg.packageName ?: "null"})"
         }
         putResult(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T02,
-                status = status,
-                summary = if (ok) "Retrieved ${inspection.totalNodeCount} nodes (truncated=${state?.truncated})"
-                else "Tree empty or wrong app (nodes=${inspection.totalNodeCount}, pkg=${state?.packageName ?: "null"})",
-                details = inspection.notes.joinToString("; "),
+                status = if (ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = summary,
+                details = (inspection.notes + fg.detail).distinct().joinToString("; "),
                 backend = ExecutionBackend.ACCESSIBILITY,
                 durationMs = System.currentTimeMillis() - start,
             ),
@@ -249,14 +626,14 @@ class ChatGPTCommunicationBridge(
         if (inspection == null || !inspection.isChatGPTForeground) {
             return putResult(DiagnosticTestResult(DiagnosticTestId.T03, DiagnosticStatus.BLOCKED, "ChatGPT not in foreground / no tree"))
         }
-        val msg = inspection.lastAssistantMessage
+        val best = ChatGPTNodeInspector.bestAssistantResponseText(inspection)
         return putResult(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T03,
-                status = if (msg != null) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = if (msg != null) "Extracted assistant text (${msg.text.length} chars, conf=${"%.2f".format(msg.confidence)})"
-                else "No assistant response text detected on screen",
-                details = msg?.text?.take(200) ?: inspection.notes.joinToString("; "),
+                status = if (best != null) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = if (best != null) "Extracted non-probe assistant text (${best.length} chars)"
+                else "No non-probe assistant response text detected on screen",
+                details = best?.take(220) ?: inspection.notes.joinToString("; "),
             ),
         )
     }
@@ -272,7 +649,7 @@ class ChatGPTCommunicationBridge(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T04,
                 status = if (ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = "User=${hasUser} Assistant=${hasAssistant} (total candidates=${inspection.messages.size})",
+                summary = "User=$hasUser Assistant=$hasAssistant (total candidates=${inspection.messages.size})",
                 details = buildString {
                     inspection.lastUserMessage?.let { append("User(${it.reason}): ${it.text.take(80)}\n") }
                     inspection.lastAssistantMessage?.let { append("Assistant(${it.reason}): ${it.text.take(80)}") }
@@ -290,7 +667,7 @@ class ChatGPTCommunicationBridge(
                 id = DiagnosticTestId.T05,
                 status = DiagnosticStatus.PASS,
                 summary = "Streaming=${inspection.isStreamingLikely} (StopBtn=${inspection.stopButton != null}, events=${ChatGPTResponseObserver.eventsSeen})",
-                details = "Live streaming-to-completed transition is verified during T10/T11.",
+                details = "Live streaming-to-completed transition is verified during T10/T11/Manual-Send.",
             ),
         )
     }
@@ -298,16 +675,23 @@ class ChatGPTCommunicationBridge(
     private fun runT06(inspection: ChatGPTInspection?): DiagnosticTestResult {
         val sample = """{"protocol":"LUIMAS_V1","task_id":"diag_001","action":"open_app","parameters":{"package":"com.android.settings"}}"""
         val selfCheck = CommandParser.parseSingle(sample) is CommandParseResult.Success
-        val liveText = inspection?.lastAssistantMessage?.text.orEmpty()
-        val liveParse = if (liveText.isNotEmpty()) CommandParser.parseFirst(liveText) else null
+        val payloads = if (inspection != null && inspection.isChatGPTForeground) {
+            ChatGPTNodeInspector.extractAssistantPayloads(inspection)
+        } else emptyList()
+        var liveParse: CommandParseResult? = null
+        for (p in payloads) {
+            val r = CommandParser.parseFirst(p)
+            if (r is CommandParseResult.Success) { liveParse = r; break }
+            if (r is CommandParseResult.Rejected) liveParse = r
+        }
         return putResult(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T06,
                 status = if (selfCheck) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
                 summary = when (liveParse) {
-                    is CommandParseResult.Success -> "Parser OK + live command parsed (${liveParse.command.action})"
+                    is CommandParseResult.Success -> "Parser OK + live non-probe command parsed (${liveParse.command.action})"
                     is CommandParseResult.Rejected -> "Parser OK + live candidate rejected (${liveParse.errorCode})"
-                    else -> "Parser self-check=${if (selfCheck) "OK" else "FAIL"}; no live LUIMAS_V1 block on screen"
+                    else -> "Parser self-check=${if (selfCheck) "OK" else "FAIL"}; no live non-probe LUIMAS_V1 block on screen"
                 },
                 details = if (liveParse is CommandParseResult.Rejected) liveParse.reason else "",
             ),
@@ -325,22 +709,48 @@ class ChatGPTCommunicationBridge(
                 status = if (f != null) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
                 summary = if (f != null) "Located composer (${f.className ?: "node"}, id=${f.viewId ?: "none"})"
                 else "Composer field not found",
-                details = f?.let { "bounds=(${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}) hint=${it.hint ?: it.contentDescription ?: "none"}" } ?: "",
+                details = f?.let { "bounds=(${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}) hint=${it.hint ?: it.contentDescription ?: "none"} textLen=${it.text?.length ?: 0}" } ?: "",
             ),
         )
     }
 
     private suspend fun runT08InsertProbe(autoSubmit: Boolean): DiagnosticTestResult {
         val start = System.currentTimeMillis()
-        val probe = "LUIMAS_DIAG_PROBE: Reply ONLY with {\"protocol\":\"LUIMAS_V1\",\"task_id\":\"diag_rt_01\",\"action\":\"noop\",\"parameters\":{\"reason\":\"ok\"}}"
-        val outcome = sendMessageToChatGPT(probe, autoSubmit = autoSubmit)
+        resetStages()
+        val (insertOutcome, verify, _) = insertAndVerifyMessage(BridgeConstants.DIAG_PROBE_MESSAGE, launchIfNeeded = true)
+        if (!verify.verified) {
+            return putResult(
+                DiagnosticTestResult(
+                    id = DiagnosticTestId.T08,
+                    status = DiagnosticStatus.FAIL,
+                    summary = insertOutcome.message,
+                    details = verify.detail,
+                    backend = insertOutcome.backend,
+                    durationMs = System.currentTimeMillis() - start,
+                ),
+            )
+        }
+        if (!autoSubmit) {
+            updateStage(RoundTripStage.SENDING, StageStatus.SKIPPED, "T08 is insert-only")
+            return putResult(
+                DiagnosticTestResult(
+                    id = DiagnosticTestId.T08,
+                    status = DiagnosticStatus.PASS,
+                    summary = insertOutcome.message,
+                    details = verify.detail,
+                    backend = insertOutcome.backend,
+                    durationMs = System.currentTimeMillis() - start,
+                ),
+            )
+        }
+        val sent = activateSendAndVerify(BridgeConstants.DIAG_PROBE_MESSAGE, allowCoordFallback = true)
         return putResult(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T08,
-                status = if (outcome.ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = outcome.message,
-                details = "errorCode=${outcome.errorCode ?: "none"}",
-                backend = outcome.backend,
+                status = DiagnosticStatus.PASS,
+                summary = "${insertOutcome.message} | Send=${if (sent.ok) "PASS" else "FAIL"}",
+                details = "${verify.detail} | ${sent.message}",
+                backend = insertOutcome.backend,
                 durationMs = System.currentTimeMillis() - start,
             ),
         )
@@ -348,25 +758,19 @@ class ChatGPTCommunicationBridge(
 
     private suspend fun runT09SendProbe(): DiagnosticTestResult {
         val start = System.currentTimeMillis()
-        val inspection = inspectChatGPTScreen()
-        if (!inspection.isChatGPTForeground) {
-            return putResult(DiagnosticTestResult(DiagnosticTestId.T09, DiagnosticStatus.BLOCKED, "ChatGPT is not in foreground"))
+        val fg = ensureChatGPTForeground(launchIfNeeded = true, timeoutMs = 5_000L)
+        if (fg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
+            val msg = "ChatGPT not in foreground (${formatForegroundLabel(fg)})"
+            updateStage(RoundTripStage.SENDING, StageStatus.BLOCKED, msg, fg.detail)
+            return putResult(DiagnosticTestResult(DiagnosticTestId.T09, DiagnosticStatus.BLOCKED, msg, fg.detail))
         }
-        val sendBtn = inspection.sendButton
-            ?: return putResult(
-                DiagnosticTestResult(
-                    DiagnosticTestId.T09, DiagnosticStatus.FAIL,
-                    "Send button not located (type text first or check Voice button separation)",
-                    durationMs = System.currentTimeMillis() - start,
-                ),
-            )
-        val clicked = accessibilityExecutor.clickNode(sendBtn)
+        val sent = activateSendAndVerify(BridgeConstants.DIAG_PROBE_MESSAGE, allowCoordFallback = true)
         return putResult(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T09,
-                status = if (clicked.ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = if (clicked.ok) "Send button clicked" else clicked.message,
-                details = "desc=${sendBtn.contentDescription ?: "none"} id=${sendBtn.viewId ?: "none"}",
+                status = if (sent.ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = sent.message,
+                details = "errorCode=${sent.errorCode ?: "none"}",
                 durationMs = System.currentTimeMillis() - start,
             ),
         )
@@ -374,23 +778,28 @@ class ChatGPTCommunicationBridge(
 
     private suspend fun runT10ObserveResponse(): DiagnosticTestResult {
         val start = System.currentTimeMillis()
-        val before = inspectChatGPTScreen()
-        if (!before.isChatGPTForeground) {
-            return putResult(DiagnosticTestResult(DiagnosticTestId.T10, DiagnosticStatus.BLOCKED, "ChatGPT is not in foreground"))
+        val session = sessionManager.startSession("T10 Observe Response", userAuthorized = true, maxSteps = 1)
+        val fg = ensureChatGPTForeground(launchIfNeeded = true, timeoutMs = 5_000L)
+        if (fg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
+            sessionManager.cancelActive("ChatGPT not foreground")
+            val msg = "ChatGPT not in foreground (${formatForegroundLabel(fg)})"
+            return putResult(DiagnosticTestResult(DiagnosticTestId.T10, DiagnosticStatus.BLOCKED, msg, fg.detail))
         }
+        val before = inspectChatGPTScreen()
         val obs = ChatGPTResponseObserver.awaitNextResponse(
             baselineAssistantText = before.lastAssistantMessage?.text,
             inspectNow = { inspectChatGPTScreen() },
-            isCancelled = { securityManager.isEmergencyStopped },
+            isCancelled = { securityManager.isEmergencyStopped || !session.isActive },
             timeoutMs = BridgeConstants.DEFAULT_RESPONSE_TIMEOUT_MS,
         )
+        sessionManager.completeActive()
         val ok = obs.state == BridgeResponseState.COMPLETED && !obs.assistantText.isNullOrBlank()
         return putResult(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T10,
                 status = if (ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = "State=${obs.state}, streaming=${obs.streamingDetected}, events=${obs.eventsSeen}",
-                details = obs.assistantText?.take(200) ?: obs.reason,
+                summary = "State=${obs.state}, streaming=${obs.streamingDetected}, events=${obs.eventsSeen}, leftFG=${obs.leftChatGPTForeground}",
+                details = obs.assistantText?.take(220) ?: obs.reason,
                 durationMs = System.currentTimeMillis() - start,
             ),
         )
@@ -398,39 +807,66 @@ class ChatGPTCommunicationBridge(
 
     private suspend fun runT11RoundTrip(): DiagnosticTestResult {
         val start = System.currentTimeMillis()
+        resetStages()
         val session = sessionManager.startSession("Diagnostic T11 Round Trip", userAuthorized = true, maxSteps = 2)
-        val before = inspectChatGPTScreen()
-        val sent = runT08InsertProbe(autoSubmit = true)
-        if (sent.status != DiagnosticStatus.PASS) {
-            sessionManager.cancelActive("T08/T09 failed")
+        val fg = ensureChatGPTForeground(launchIfNeeded = true, timeoutMs = 5_000L)
+        if (fg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
+            sessionManager.cancelActive("ChatGPT not foreground")
             return putResult(
                 DiagnosticTestResult(
-                    DiagnosticTestId.T11, DiagnosticStatus.FAIL,
-                    "Round trip failed at insert/send stage: ${sent.summary}",
+                    DiagnosticTestId.T11, DiagnosticStatus.BLOCKED,
+                    "ChatGPT not in foreground (${formatForegroundLabel(fg)})",
+                    fg.detail,
                     durationMs = System.currentTimeMillis() - start,
                 ),
             )
         }
-        putResult(DiagnosticTestResult(DiagnosticTestId.T09, DiagnosticStatus.PASS, "Send activated during T11"))
-        val obs = ChatGPTResponseObserver.awaitNextResponse(
-            baselineAssistantText = before.lastAssistantMessage?.text,
-            inspectNow = { inspectChatGPTScreen() },
-            isCancelled = { securityManager.isEmergencyStopped || !session.isActive },
-            timeoutMs = BridgeConstants.DEFAULT_RESPONSE_TIMEOUT_MS,
-        )
-        val parsed = obs.assistantText?.let { CommandParser.parseFirst(it) }
-        val ok = obs.state == BridgeResponseState.COMPLETED && parsed is CommandParseResult.Success
-        sessionManager.completeActive()
-        return putResult(
+        val before = inspectChatGPTScreen().lastAssistantMessage?.text
+        val (insertRes, verifyRes, _) = insertAndVerifyMessage(BridgeConstants.DIAG_PROBE_MESSAGE, launchIfNeeded = false)
+        putResult(
             DiagnosticTestResult(
-                id = DiagnosticTestId.T11,
-                status = if (ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = if (ok) "Bidirectional round trip PASS (parsed ${(parsed as CommandParseResult.Success).command.action})"
-                else "Round trip incomplete: state=${obs.state}, parsed=${parsed?.javaClass?.simpleName ?: "none"}",
-                details = obs.assistantText?.take(200) ?: obs.reason,
-                durationMs = System.currentTimeMillis() - start,
+                id = DiagnosticTestId.T08,
+                status = if (verifyRes.verified) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = insertRes.message,
+                details = verifyRes.detail,
+                durationMs = verifyRes.elapsedMs,
             ),
         )
+        if (!verifyRes.verified) {
+            sessionManager.cancelActive("T08 verification failed")
+            return putResult(
+                DiagnosticTestResult(
+                    DiagnosticTestId.T11, DiagnosticStatus.FAIL,
+                    "Round trip stopped at insertion verify: ${verifyRes.status.name}",
+                    verifyRes.detail,
+                    durationMs = System.currentTimeMillis() - start,
+                ),
+            )
+        }
+
+        val sent = activateSendAndVerify(BridgeConstants.DIAG_PROBE_MESSAGE, allowCoordFallback = true)
+        putResult(
+            DiagnosticTestResult(
+                id = DiagnosticTestId.T09,
+                status = if (sent.ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
+                summary = sent.message,
+                details = "errorCode=${sent.errorCode ?: "none"}",
+            ),
+        )
+        if (!sent.ok) {
+            sessionManager.cancelActive("T09 send verification failed")
+            return putResult(
+                DiagnosticTestResult(
+                    DiagnosticTestId.T11, DiagnosticStatus.FAIL,
+                    "Round trip stopped at send stage: ${sent.message}",
+                    durationMs = System.currentTimeMillis() - start,
+                ),
+            )
+        }
+
+        val res = observeExtractAndParse(before, session, start, modeLabel = "T11 Auto")
+        sessionManager.completeActive()
+        return res
     }
 
     private fun runT12(inspection: ChatGPTInspection?): DiagnosticTestResult {
@@ -454,7 +890,7 @@ class ChatGPTCommunicationBridge(
         BridgeEventLog.record(
             level = if (result.status == DiagnosticStatus.FAIL) "WARN" else "INFO",
             tag = "Diagnostic",
-            message = "${result.id.code} ${result.status}: ${result.summary}",
+            message = "${result.id.code} ${result.status}: ${result.summary}" + if (result.details.isNotBlank()) " | ${result.details.take(240)}" else "",
             testId = result.id.code,
             backend = result.backend,
         )

@@ -20,6 +20,10 @@ class ShizukuAndRecoveryTest {
         assertTrue(ShizukuCommandValidator.validate(listOf("input", "keyevent", "4")) is ShizukuCommandValidator.Result.Allowed)
         assertTrue(ShizukuCommandValidator.validate(listOf("cmd", "package", "resolve-activity", "--brief", "com.android.settings")) is ShizukuCommandValidator.Result.Allowed)
         assertTrue(ShizukuCommandValidator.validate(listOf("am", "start", "-n", "com.android.settings/.Settings")) is ShizukuCommandValidator.Result.Allowed)
+        assertTrue(ShizukuCommandValidator.validate(listOf("dumpsys", "activity", "activities")) is ShizukuCommandValidator.Result.Allowed)
+        assertTrue(ShizukuCommandValidator.validate(listOf("dumpsys", "activity", "top")) is ShizukuCommandValidator.Result.Allowed)
+        assertTrue(ShizukuCommandValidator.validate(listOf("uiautomator", "dump", "--compressed", "/data/local/tmp/luimas_ui.xml")) is ShizukuCommandValidator.Result.Allowed)
+        assertTrue(ShizukuCommandValidator.validate(listOf("cat", "/data/local/tmp/luimas_ui.xml")) is ShizukuCommandValidator.Result.Allowed)
     }
 
     @Test
@@ -32,15 +36,33 @@ class ShizukuAndRecoveryTest {
         assertTrue(ShizukuCommandValidator.validate(listOf("input", "tap", "540;id", "100")) is ShizukuCommandValidator.Result.Denied)
         assertTrue(ShizukuCommandValidator.validate(listOf("am", "start", "-n", "com.foo/.Bar\nrm")) is ShizukuCommandValidator.Result.Denied)
         assertTrue(ShizukuCommandValidator.validate(listOf("input", "keyevent", "26")) is ShizukuCommandValidator.Result.Denied) // power button disallowed
+        assertTrue(ShizukuCommandValidator.validate(listOf("cat", "/etc/passwd")) is ShizukuCommandValidator.Result.Denied)
+        assertTrue(ShizukuCommandValidator.validate(listOf("uiautomator", "dump", "/sdcard/other.xml")) is ShizukuCommandValidator.Result.Denied)
     }
 
     @Test
-    fun parsesForegroundPackageFromDumpsysActivity() {
+    fun parsesForegroundPackageFromDumpsysActivityAndSkipsSystemUi() {
         val sample = """
+            mCurrentFocus=Window{abc u0 com.android.systemui/NotificationShade}
             topResumedActivity=ActivityRecord{1234abcd u0 com.openai.chatgpt/.MainActivity t99}
             mFocusedApp=ActivityRecord{1234abcd u0 com.openai.chatgpt/.MainActivity t99}
         """.trimIndent()
         assertEquals("com.openai.chatgpt", ShizukuExecutor.parseForegroundPackage(sample))
+
+        val oxygenSample = """
+            ResumedActivity: ActivityRecord{5678ef u0 com.openai.chatgpt/.MainActivity t42}
+        """.trimIndent()
+        assertEquals("com.openai.chatgpt", ShizukuExecutor.parseForegroundPackage(oxygenSample))
+    }
+
+    @Test
+    fun extractsAndUnescapesUiAutomatorXml() {
+        val raw = "UI hierchary dumped to: /dev/tty\n<?xml version='1.0'?><hierarchy rotation=\"0\"><node text=\"&quot;LUIMAS_V1&quot;\" content-desc=\"Send &amp; go\"/></hierarchy>\n"
+        val xml = ShizukuExecutor.extractXmlDocument(raw)
+        assertTrue(xml != null && xml.startsWith("<?xml") && xml.endsWith("</hierarchy>"))
+        val summary = ShizukuExecutor.summarizeXml(xml!!, 10)
+        assertTrue(summary.contains("\"LUIMAS_V1\""))
+        assertTrue(summary.contains("Send & go"))
     }
 
     @Test

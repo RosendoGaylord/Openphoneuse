@@ -41,16 +41,27 @@ object ShizukuCommandValidator {
                 else Result.Denied("Only 'wm size' is allowlisted")
             }
             "uiautomator" -> {
-                if (argv.size == 3 && argv[1] == "dump" && argv[2] == "/dev/tty") Result.Allowed(argv)
-                else Result.Denied("Only 'uiautomator dump /dev/tty' is allowlisted")
+                val fixedPath = "/data/local/tmp/luimas_ui.xml"
+                when {
+                    argv.size == 3 && argv[1] == "dump" && argv[2] == "/dev/tty" -> Result.Allowed(argv)
+                    argv.size == 3 && argv[1] == "dump" && argv[2] == fixedPath -> Result.Allowed(argv)
+                    argv.size == 4 && argv[1] == "dump" && argv[2] == "--compressed" && argv[3] == fixedPath -> Result.Allowed(argv)
+                    else -> Result.Denied("Only 'uiautomator dump /dev/tty' or fixed path '$fixedPath' is allowlisted")
+                }
+            }
+            "cat" -> {
+                if (argv.size == 2 && argv[1] == "/data/local/tmp/luimas_ui.xml") Result.Allowed(argv)
+                else Result.Denied("Only reading the fixed UI dump '/data/local/tmp/luimas_ui.xml' is allowlisted")
             }
             "dumpsys" -> {
                 if (argv.size == 3 && argv[1] == "window" && (argv[2] == "displays" || argv[2] == "windows")) {
                     Result.Allowed(argv)
+                } else if (argv.size == 3 && argv[1] == "activity" && (argv[2] == "activities" || argv[2] == "top")) {
+                    Result.Allowed(argv)
                 } else if (argv.size == 2 && argv[1] == "activity") {
                     Result.Allowed(argv)
                 } else {
-                    Result.Denied("Only read-only 'dumpsys window displays|windows' or 'dumpsys activity' is allowlisted")
+                    Result.Denied("Only read-only 'dumpsys window displays|windows' or 'dumpsys activity [activities|top]' is allowlisted")
                 }
             }
             "screencap" -> {

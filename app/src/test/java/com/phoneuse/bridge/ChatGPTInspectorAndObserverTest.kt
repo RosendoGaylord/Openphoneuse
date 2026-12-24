@@ -152,5 +152,154 @@ class ChatGPTInspectorAndObserverTest {
             timeoutMs = 45_000,
         )
         assertEquals(BridgeResponseState.TIMEOUT, s4.first)
+
+        // Probe echo containing LUIMAS_DIAG_PROBE must never trigger completion.
+        val probeEcho = ChatGPTResponseObserver.evaluateStep(
+            baselineAssistantText = "",
+            currentState = BridgeResponseState.WAITING_FOR_RESPONSE,
+            sawStreaming = false,
+            sample = ChatGPTResponseObserver.PollSample(
+                2_500,
+                BridgeConstants.DIAG_PROBE_MESSAGE,
+                stopButtonVisible = false,
+                lastTextChangeAtMs = 0,
+                nowMs = 2_500,
+            ),
+        )
+        assertEquals(BridgeResponseState.WAITING_FOR_RESPONSE, probeEcho.first)
+    }
+
+    @Test
+    fun diagnosticProbeIsAlwaysClassifiedAsUserNeverAssistant() {
+        val root = node(
+            path = emptyList(),
+            bounds = Bounds(0, 0, 1080, 2400),
+            children = listOf(
+                node(
+                    path = listOf(0),
+                    text = BridgeConstants.DIAG_PROBE_MESSAGE,
+                    bounds = Bounds(40, 400, 1020, 620),
+                ),
+                node(
+                    path = listOf(1),
+                    text = "Message ChatGPT",
+                    className = "android.widget.EditText",
+                    bounds = Bounds(40, 2060, 860, 2200),
+                    editable = true,
+                ),
+            ),
+        )
+        val snap = ScreenSnapshot(BridgeConstants.CHATGPT_PACKAGE, 1080, 2400, listOf(root))
+        val inspection = ChatGPTNodeInspector.inspect(snap)
+
+        assertEquals(ChatMessageRole.USER, inspection.lastUserMessage?.role)
+        assertNull(inspection.lastAssistantMessage)
+        assertTrue(ChatGPTNodeInspector.isProbeVisibleInChat(inspection))
+        assertTrue(ChatGPTNodeInspector.extractAssistantPayloads(inspection).isEmpty())
+    }
+
+    @Test
+    fun compareComposerTextHandlesExactNormalizedPartialAndEmpty() {
+        val expected = BridgeConstants.DIAG_PROBE_MESSAGE
+        assertEquals(TextVerificationStatus.EXACT_MATCH, ChatGPTNodeInspector.compareComposerText(expected, "Ask anything", expected))
+        assertEquals(
+            TextVerificationStatus.NORMALIZED_MATCH,
+            ChatGPTNodeInspector.compareComposerText("  $expected\u200B\n ", "Ask anything", expected),
+        )
+        assertEquals(
+            TextVerificationStatus.PARTIAL_MATCH,
+            ChatGPTNodeInspector.compareComposerText(expected.take(40), "Ask anything", expected),
+        )
+        assertEquals(TextVerificationStatus.EMPTY_FIELD, ChatGPTNodeInspector.compareComposerText("Ask anything", "Ask anything", expected))
+        assertEquals(TextVerificationStatus.MISMATCH, ChatGPTNodeInspector.compareComposerText("unrelated text", "Ask anything", expected))
+    }
+
+    @Test
+    fun detectsSendButtonInsideClickableWrapperAndComposerRowFallback() {
+        val wrappedRoot = node(
+            path = emptyList(),
+            bounds = Bounds(0, 0, 1080, 2400),
+            children = listOf(
+                node(
+                    path = listOf(0),
+                    text = "hello",
+                    hint = "Message",
+                    className = "android.widget.EditText",
+                    bounds = Bounds(40, 2060, 860, 2200),
+                    editable = true,
+                ),
+                node(
+                    path = listOf(1),
+                    className = "android.widget.FrameLayout",
+                    bounds = Bounds(920, 2070, 1040, 2190),
+                    clickable = true,
+                    children = listOf(
+                        node(
+                            path = listOf(1, 0),
+                            desc = "Send prompt",
+                            className = "android.widget.ImageView",
+                            bounds = Bounds(940, 2090, 1020, 2170),
+                            clickable = false,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val wrappedInsp = ChatGPTNodeInspector.inspect(ScreenSnapshot(BridgeConstants.CHATGPT_PACKAGE, 1080, 2400, listOf(wrappedRoot)))
+        assertNotNull(wrappedInsp.sendButton)
+        assertTrue(wrappedInsp.sendButton!!.clickable)
+
+        val unlabeledRowRoot = node(
+            path = emptyList(),
+            bounds = Bounds(0, 0, 1080, 2400),
+            children = listOf(
+                node(
+                    path = listOf(0),
+                    text = "hello world",
+                    hint = "Message",
+                    className = "android.widget.EditText",
+                    bounds = Bounds(40, 2060, 820, 2200),
+                    editable = true,
+                ),
+                node(
+                    path = listOf(1),
+                    desc = "Voice",
+                    className = "android.widget.ImageButton",
+                    bounds = Bounds(840, 2070, 920, 2190),
+                    clickable = true,
+                ),
+                node(
+                    path = listOf(2),
+                    desc = null,
+                    className = "android.widget.ImageButton",
+                    bounds = Bounds(940, 2070, 1040, 2190),
+                    clickable = true,
+                ),
+            ),
+        )
+        val rowInsp = ChatGPTNodeInspector.inspect(ScreenSnapshot(BridgeConstants.CHATGPT_PACKAGE, 1080, 2400, listOf(unlabeledRowRoot)))
+        assertNotNull(rowInsp.sendButton)
+        assertEquals(940, rowInsp.sendButton!!.bounds.left)
+    }
+
+    @Test
+    fun reassemblesMultiNodeComposeJsonReply() {
+        val root = node(
+            path = emptyList(),
+            bounds = Bounds(0, 0, 1080, 2400),
+            children = listOf(
+                node(listOf(0), text = BridgeConstants.DIAG_PROBE_MESSAGE, bounds = Bounds(40, 300, 1020, 500)),
+                node(listOf(1), text = """{"protocol":"LUIMAS_V1",""", bounds = Bounds(40, 600, 980, 660)),
+                node(listOf(2), text = """"task_id":"diag_rt_01",""", bounds = Bounds(40, 665, 980, 725)),
+                node(listOf(3), text = """"action":"noop","parameters":{"reason":"ok"}}""", bounds = Bounds(40, 730, 980, 790)),
+                node(listOf(4), desc = "Copy", bounds = Bounds(40, 820, 120, 880), clickable = true),
+            ),
+        )
+        val insp = ChatGPTNodeInspector.inspect(ScreenSnapshot(BridgeConstants.CHATGPT_PACKAGE, 1080, 2400, listOf(root)))
+        val payloads = ChatGPTNodeInspector.extractAssistantPayloads(insp)
+        val parsed = payloads.firstNotNullOfOrNull { CommandParser.parseFirst(it) as? CommandParseResult.Success }
+        assertNotNull(parsed)
+        assertEquals(BridgeAction.NOOP, parsed!!.action)
+        assertEquals("diag_rt_01", parsed.command.taskId)
     }
 }

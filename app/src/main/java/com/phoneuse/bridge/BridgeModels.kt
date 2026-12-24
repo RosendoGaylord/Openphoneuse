@@ -167,14 +167,88 @@ interface BridgeExecutor {
     fun cancelActive()
 }
 
+data class ForegroundWindowReport(
+    val packageName: String?,
+    val ownAppInFront: Boolean,
+    val activeWindowPackage: String?,
+    val windowPackages: List<String>,
+    val activeIsSystem: Boolean,
+    val keyboardVisible: Boolean,
+    val nodeCount: Int,
+    val source: String,
+    val detail: String = "",
+)
+
+enum class TextVerificationStatus {
+    EXACT_MATCH,
+    NORMALIZED_MATCH,
+    PARTIAL_MATCH,
+    EMPTY_FIELD,
+    MISMATCH,
+    FIELD_NOT_FOUND,
+    WRONG_FOREGROUND,
+    STALE_OR_MISSING_TREE,
+}
+
+data class TextVerificationResult(
+    val status: TextVerificationStatus,
+    val verified: Boolean,
+    val observedPreview: String = "",
+    val observedLength: Int = 0,
+    val expectedLength: Int = 0,
+    val attempts: Int = 0,
+    val elapsedMs: Long = 0L,
+    val detail: String = "",
+)
+
+data class SendVerificationResult(
+    val verified: Boolean,
+    val composerCleared: Boolean = false,
+    val probeVisibleInChat: Boolean = false,
+    val streamingStarted: Boolean = false,
+    val elapsedMs: Long = 0L,
+    val detail: String = "",
+)
+
+enum class RoundTripStage(val label: String) {
+    INSERTION("Insertion"),
+    INSERTION_VERIFICATION("Insertion verify"),
+    SENDING("Sending"),
+    RESPONSE_EXTRACTION("Response extract"),
+    JSON_PARSING("JSON parsing"),
+}
+
+enum class StageStatus {
+    PENDING,
+    RUNNING,
+    PASS,
+    FAIL,
+    BLOCKED,
+    SKIPPED,
+}
+
+data class StageReport(
+    val stage: RoundTripStage,
+    val status: StageStatus,
+    val summary: String,
+    val details: String = "",
+    val durationMs: Long = 0L,
+    val timestampMs: Long = System.currentTimeMillis(),
+)
+
 object BridgeConstants {
     const val CHATGPT_PACKAGE = "com.openai.chatgpt"
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     const val SETTINGS_PACKAGE = "com.android.settings"
     const val PROTOCOL_VERSION = "LUIMAS_V1"
+    const val DIAG_PROBE_MARKER = "LUIMAS_DIAG_PROBE"
+    const val DIAG_PROBE_TASK_ID = "diag_rt_01"
+    const val DIAG_PROBE_MESSAGE =
+        """$DIAG_PROBE_MARKER: Reply ONLY with {"protocol":"LUIMAS_V1","task_id":"$DIAG_PROBE_TASK_ID","action":"noop","parameters":{"reason":"ok"}}"""
     const val MAX_COMMAND_CHARS = 16_384
     const val MAX_RESULT_CHARS = 8_000
     const val DEFAULT_ACTION_TIMEOUT_MS = 10_000L
     const val DEFAULT_RESPONSE_TIMEOUT_MS = 45_000L
+    const val DEFAULT_MANUAL_SEND_TIMEOUT_MS = 90_000L
     const val DEFAULT_STREAM_QUIET_MS = 1_800L
 }

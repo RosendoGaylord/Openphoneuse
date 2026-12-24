@@ -15,26 +15,67 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
     override fun isAvailable(): Boolean = manager.refreshStatus().isUsable
 
     override suspend fun foregroundPackage(): String? {
+        val compact = manager.execAllowlisted(listOf("dumpsys", "activity", "activities"), timeoutMs = 5_000L)
+        if (compact.ok) {
+            parseForegroundPackage(compact.stdout)?.let { return it }
+        }
+        val win = manager.execAllowlisted(listOf("dumpsys", "window", "displays"), timeoutMs = 4_000L)
+        if (win.ok) {
+            parseForegroundPackage(win.stdout)?.let { return it }
+        }
         val res = manager.execAllowlisted(listOf("dumpsys", "activity"), timeoutMs = 5_000L)
-        if (!res.ok) return null
-        return parseForegroundPackage(res.stdout)
+        if (res.ok) return parseForegroundPackage(res.stdout)
+        return null
+    }
+
+    suspend fun dumpUiXml(): Pair<String?, String> {
+        // 1. Direct stdout dump (fastest when pseudo-tty works).
+        val tty = manager.execAllowlisted(listOf("uiautomator", "dump", "/dev/tty"), timeoutMs = 8_000L)
+        if (tty.ok) {
+            val extracted = extractXmlDocument(tty.stdout)
+            if (extracted != null) return extracted to "/dev/tty"
+        }
+        // 2. Compressed dump to fixed temp path + read (reliable on Android 16 / OxygenOS 16).
+        val fixedPath = "/data/local/tmp/luimas_ui.xml"
+        val compressedDump = manager.execAllowlisted(listOf("uiautomator", "dump", "--compressed", fixedPath), timeoutMs = 10_000L)
+        if (compressedDump.ok) {
+            val read = manager.execAllowlisted(listOf("cat", fixedPath), timeoutMs = 5_000L)
+            if (read.ok) {
+                val extracted = extractXmlDocument(read.stdout)
+                if (extracted != null) return extracted to "compressed:$fixedPath"
+            }
+        }
+        // 3. Uncompressed dump to fixed temp path + read.
+        val plainDump = manager.execAllowlisted(listOf("uiautomator", "dump", fixedPath), timeoutMs = 10_000L)
+        if (plainDump.ok) {
+            val read = manager.execAllowlisted(listOf("cat", fixedPath), timeoutMs = 5_000L)
+            if (read.ok) {
+                val extracted = extractXmlDocument(read.stdout)
+                if (extracted != null) return extracted to fixedPath
+            }
+        }
+        val reason = listOfNotNull(
+            tty.errorCode ?: tty.stderr.takeIf { it.isNotBlank() },
+            compressedDump.errorCode ?: compressedDump.stderr.takeIf { it.isNotBlank() },
+            plainDump.errorCode ?: plainDump.stderr.takeIf { it.isNotBlank() },
+        ).joinToString(" | ").ifBlank { "no valid XML returned" }
+        return null to reason
     }
 
     override suspend fun readScreen(maxNodes: Int): BridgeScreenState? {
         val start = System.currentTimeMillis()
-        val xmlRes = manager.execAllowlisted(listOf("uiautomator", "dump", "/dev/tty"), timeoutMs = 8_000L)
-        if (!xmlRes.ok) {
-            BridgeEventLog.warn("ShizukuExecutor", "uiautomator dump failed: ${xmlRes.stderr}", backend = backend)
+        val (xml, source) = dumpUiXml()
+        if (xml == null) {
+            BridgeEventLog.warn("ShizukuExecutor", "UI hierarchy dump failed: $source", backend = backend)
             return null
         }
-        val xml = xmlRes.stdout.substringAfter("<?xml", "").let { if (it.isEmpty()) xmlRes.stdout else "<?xml$it" }
         val pkg = Regex("""package="([^"]+)"""").find(xml)?.groupValues?.get(1) ?: foregroundPackage()
         val nodeMatches = Regex("""<node\s""").findAll(xml).count()
         val summary = summarizeXml(xml, maxNodes)
         val size = displaySize()
         BridgeEventLog.info(
             "ShizukuExecutor",
-            "UI hierarchy dumped ($nodeMatches nodes, pkg=${pkg ?: "?"}) in ${System.currentTimeMillis() - start}ms",
+            "UI hierarchy dumped ($nodeMatches nodes, pkg=${pkg ?: "?"}, src=$source) in ${System.currentTimeMillis() - start}ms",
             backend = backend,
         )
         return BridgeScreenState(
@@ -177,8 +218,15 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
         lines.add("wm size: ${if (wm.ok) wm.stdout.trim() else "FAIL (${wm.errorCode ?: wm.stderr})"}")
         val fg = foregroundPackage()
         lines.add("foreground: ${fg ?: "unavailable"}")
-        val ui = manager.execAllowlisted(listOf("uiautomator", "dump", "/dev/tty"), timeoutMs = 8_000L)
-        lines.add("uiautomator dump: ${if (ui.ok) "OK (${ui.stdout.length} chars)" else "FAIL (${ui.errorCode ?: ui.stderr})"}")
+        val (xml, src) = dumpUiXml()
+        lines.add(
+            if (xml != null) {
+                val count = Regex("""<node\s""").findAll(xml).count()
+                "uiautomator dump: OK ($count nodes, ${xml.length} chars, src=$src)"
+            } else {
+                "uiautomator dump: FAIL ($src)"
+            },
+        )
         val cap = captureScreenshot()
         lines.add("screencap -p: ${if (cap != null) "OK (${cap.size} bytes PNG)" else "FAIL/BLOCKED"}")
         return lines.joinToString("\n")
@@ -189,17 +237,50 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
     }
 
     companion object {
+        private val systemOverlayPackages = setOf("com.android.systemui", "android")
+
+        internal fun extractXmlDocument(raw: String): String? {
+            if (raw.isBlank()) return null
+            val xmlStart = raw.indexOf("<?xml")
+            val hierStart = raw.indexOf("<hierarchy")
+            val start = when {
+                xmlStart >= 0 -> xmlStart
+                hierStart >= 0 -> hierStart
+                else -> return null
+            }
+            val endTag = "</hierarchy>"
+            val endIdx = raw.lastIndexOf(endTag)
+            if (endIdx < start) return null
+            return raw.substring(start, endIdx + endTag.length)
+        }
+
+        internal fun unescapeXml(value: String): String =
+            value.replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&#10;", "\n")
+                .replace("&#13;", "\r")
+                .replace("&amp;", "&")
+
         internal fun parseForegroundPackage(dumpsys: String): String? {
             val patterns = listOf(
                 Regex("""topResumedActivity=ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
+                Regex("""ResumedActivity:\s*ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
                 Regex("""mResumedActivity:\s*ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
+                Regex("""mFocusedApp=ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
+                Regex("""mFocusedApp=AppWindowToken\{[^}]*\s([a-zA-Z0-9._]+)/"""),
                 Regex("""mCurrentFocus=Window\{[^}]*\s([a-zA-Z0-9._]+)/"""),
             )
+            var fallback: String? = null
             for (p in patterns) {
-                val found = p.find(dumpsys)?.groupValues?.get(1)
-                if (found != null) return found
+                for (m in p.findAll(dumpsys)) {
+                    val pkg = m.groupValues[1]
+                    if (pkg !in systemOverlayPackages) return pkg
+                    if (fallback == null) fallback = pkg
+                }
             }
-            return null
+            return fallback
         }
 
         internal fun summarizeXml(xml: String, maxNodes: Int): String {
@@ -208,12 +289,12 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
             val items = LinkedHashSet<String>()
             for (m in textRegex.findAll(xml)) {
                 if (items.size >= maxNodes) break
-                val t = m.groupValues[1].trim()
+                val t = unescapeXml(m.groupValues[1]).trim()
                 if (t.isNotEmpty()) items.add(t)
             }
             for (m in descRegex.findAll(xml)) {
                 if (items.size >= maxNodes) break
-                val d = m.groupValues[1].trim()
+                val d = unescapeXml(m.groupValues[1]).trim()
                 if (d.isNotEmpty()) items.add("[desc] $d")
             }
             return items.joinToString("\n").take(BridgeConstants.MAX_RESULT_CHARS)

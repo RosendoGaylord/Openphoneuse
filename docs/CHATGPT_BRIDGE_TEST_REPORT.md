@@ -11,7 +11,21 @@
 - **Gradle `:app:assembleDebug`:** **PASS** (`app/build/outputs/apk/debug/app-debug.apk`, 180 MB, debug-signed, SHA-256 `ec237f9880fa01aae0d5b7466482f8466b6217d8838b9935b88cfe3e0ca8fabe`).
 - **Gradle `:app:testDebugUnitTest`:** **PASS** — **2,002 total tests**, **0 failures**, **0 errors**, 1 skipped (**23/23** new tests in `com.phoneuse.bridge.*`).
 - **Signing status:** No maintainer release keystore (`~/.openphoneuse/keystore.properties` or `RELEASE_*` env vars) is present in this environment; APK is signed with the standard Android debug key for experimental device testing.
-- **On-device verification:** **NOT TESTED** (physical OnePlus 12R required).
+- **On-device verification:** **Round 1 tested on OnePlus 12R (Android 16)** — see findings below; Round 2 retest pending.
+
+## Physical-Device Findings — Round 1 (OnePlus 12R, Android 16)
+
+Confirmed by user on commit `a5c0afa`:
+- Luimas successfully opens the official `com.openai.chatgpt` app.
+- Luimas successfully inserts the complete `LUIMAS_DIAG_PROBE` message into the ChatGPT composer.
+- Manual Send delivers the exact probe; ChatGPT returns valid `LUIMAS_V1` JSON.
+
+Discrepancies observed & root causes fixed in this update:
+1. **T01/T02/T09 (`Observed foreground: none`, `nodes=0, pkg=null`):** `AccessibilityTreeReader` skips `OWN_PACKAGE` (`ai.luimas.assistant`) and returns `packageName=null, ownAppInFront=true`. Fixed via `AccessibilityExecutor.inspectForegroundWindow()` checking `ownAppInFront`, `rootInActiveWindow`, and `service.windows` independently, plus `awaitForegroundPackage()`.
+2. **T08/T11 (`Text entry verification failed` false negative):** Existing `AndroidTextEntry` insertion visibly succeeded, but its tight 390 ms stale-node poll (`field.refresh()` + `Rect.intersects(bounds, ...)`) failed on ChatGPT's Jetpack Compose multi-line re-layout / keyboard shift. Preserved `AndroidTextEntry` insertion unchanged and added `verifyTextInFreshComposer()` with fresh-node reacquisition and bounded event-driven waiting.
+3. **Probe echo misclassification:** `LUIMAS_DIAG_PROBE` itself contains `"protocol":"LUIMAS_V1"`, so it could be mistaken for an assistant reply. Added explicit `isDiagProbeText()` guards in `ChatGPTNodeInspector` and `ChatGPTResponseObserver`.
+4. **Shizuku foreground/XML truncation:** `dumpsys activity` exceeds `ShizukuShellService`'s 256 KB cap and `/dev/tty` can fail inside `ProcessBuilder`. Added allowlisted `dumpsys activity activities`, `dumpsys window displays`, and fixed-path `/data/local/tmp/luimas_ui.xml` dump/read fallback with XML entity unescaping.
+5. **Send detection, delivery verification & multi-node JSON:** Added clickable-wrapper and non-empty composer-row Send button detection, `waitForMessageSent()` verification, multi-node Compose JSON block reassembly, independent 5-stage reporting (`Insertion`, `Insertion verify`, `Sending`, `Response extract`, `JSON parsing`), and **Manual Send Mode** / **Observe Reply** controls.
 
 ---
 
