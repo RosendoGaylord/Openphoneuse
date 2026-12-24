@@ -724,4 +724,109 @@ class AccessibilityExecutor : BridgeExecutor {
         }
         return all.firstOrNull { it.focused } ?: all.firstOrNull()
     }
+
+    /**
+     * Narrowly-scoped Accessibility text entry & fresh-node readback verification for Luimas's own
+     * "Safe test field" (since `AccessibilityTreeReader` intentionally skips OWN_PACKAGE during
+     * general automation). Never inspects chat messages or sensitive controls.
+     */
+    suspend fun typeAndVerifyOwnSafeField(
+        text: String,
+        targetLabel: String = "Safe test field",
+    ): BridgeActionOutcome = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        val s = service() ?: return@withContext BridgeActionOutcome(
+            false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF",
+        )
+        val ownPkg = s.packageName
+        val needle = targetLabel.lowercase(java.util.Locale.ROOT)
+        val target = findOwnSafeFieldNode(s, ownPkg, needle)
+            ?: return@withContext BridgeActionOutcome(
+                false, backend, "Safe test field node not visible in Luimas window", "SAFE_FIELD_NODE_NOT_FOUND",
+                durationMs = System.currentTimeMillis() - start,
+            )
+
+        val args = android.os.Bundle().apply {
+            putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val dispatched = runCatching {
+            target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }.getOrDefault(false)
+        if (!dispatched) {
+            return@withContext BridgeActionOutcome(
+                false, backend, "ACTION_SET_TEXT rejected on Safe test field", "SET_TEXT_REJECTED",
+                durationMs = System.currentTimeMillis() - start,
+            )
+        }
+
+        // Fresh-node readback verification (never trusts dispatch return value or stale node).
+        val deadline = System.currentTimeMillis() + 1_200L
+        var observed = ""
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(120L)
+            val fresh = findOwnSafeFieldNode(s, ownPkg, needle) ?: continue
+            observed = fresh.text?.toString().orEmpty()
+            if (observed == text) {
+                return@withContext BridgeActionOutcome(
+                    ok = true,
+                    backend = backend,
+                    message = "Safe test field updated & verified via Accessibility readback (${observed.length}/${text.length} chars)",
+                    durationMs = System.currentTimeMillis() - start,
+                    data = mapOf(
+                        "verification_mode" to "accessibility_readback",
+                        "verified_length" to observed.length.toString(),
+                        "expected_length" to text.length.toString(),
+                    ),
+                )
+            }
+        }
+        BridgeActionOutcome(
+            ok = false,
+            backend = backend,
+            message = "Safe test field readback mismatch (expected ${text.length} chars, saw ${observed.length} chars)",
+            errorCode = "SAFE_FIELD_VERIFY_FAILED",
+            durationMs = System.currentTimeMillis() - start,
+        )
+    }
+
+    private fun findOwnSafeFieldNode(
+        s: PhoneUseAccessibilityService,
+        ownPkg: String,
+        needle: String,
+    ): android.view.accessibility.AccessibilityNodeInfo? {
+        val roots = ArrayList<android.view.accessibility.AccessibilityNodeInfo>()
+        runCatching {
+            s.windows.forEach { w ->
+                val r = w.root
+                if (r != null && r.packageName?.toString() == ownPkg) roots.add(r)
+            }
+        }
+        if (roots.isEmpty()) {
+            runCatching {
+                s.rootInActiveWindow?.takeIf { it.packageName?.toString() == ownPkg }?.let(roots::add)
+            }
+        }
+        val stack = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+        roots.forEach(stack::addLast)
+        var visited = 0
+        while (stack.isNotEmpty() && visited < 400) {
+            val n = stack.removeLast()
+            visited++
+            val editable = n.isEditable && n.isVisibleToUser && n.isEnabled && !n.isPassword
+            if (editable) {
+                val desc = n.contentDescription?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty()
+                val hint = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    n.hintText?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty()
+                } else ""
+                val parentDesc = runCatching { n.parent?.contentDescription?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty() }.getOrDefault("")
+                if (desc.contains(needle) || hint.contains(needle) || parentDesc.contains(needle)) {
+                    return n
+                }
+            }
+            for (i in n.childCount - 1 downTo 0) {
+                runCatching { n.getChild(i) }.getOrNull()?.let(stack::addLast)
+            }
+        }
+        return null
+    }
 }

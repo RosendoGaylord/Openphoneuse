@@ -39,13 +39,13 @@ object ActionVerifier {
                         VerificationVerdict.VERIFIED,
                         "Foreground package confirmed as '$observed'",
                         before?.structuralHash,
-                        after?.structuralHash,
+                        after.structuralHash,
                     )
                     observed != null -> VerificationOutcome(
                         VerificationVerdict.FAILED,
                         "Expected '$target' in foreground, observed '$observed'",
                         before?.structuralHash,
-                        after?.structuralHash,
+                        after.structuralHash,
                     )
                     else -> VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
@@ -100,6 +100,23 @@ object ActionVerifier {
             }
 
             BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT -> {
+                val mode = outcome.data["verification_mode"]
+                if (mode == "accessibility_readback") {
+                    return VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message,
+                        before?.structuralHash,
+                        after?.structuralHash,
+                    )
+                }
+                if (mode == "in_process_callback") {
+                    return VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        outcome.message,
+                        before?.structuralHash,
+                        after?.structuralHash,
+                    )
+                }
                 val expected = str("text").orEmpty()
                 if (after?.snapshot == null) {
                     return VerificationOutcome(
@@ -159,25 +176,57 @@ object ActionVerifier {
             }
 
             BridgeAction.SEARCH_WEB -> {
+                val query = str("query").orEmpty()
                 val observedPkg = after?.packageName
-                if (observedPkg != null && observedPkg != before?.packageName) {
-                    VerificationOutcome(
+                val textMatchesQuery = query.isNotBlank() && after?.compressedText?.contains(query, ignoreCase = true) == true
+                val switchedApp = observedPkg != null && observedPkg != before?.packageName
+                when {
+                    switchedApp && textMatchesQuery -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
-                        "Browser opened search in '$observedPkg'",
+                        "Browser '$observedPkg' opened with search query '$query'",
                         before?.structuralHash,
-                        after?.structuralHash,
+                        after.structuralHash,
                     )
-                } else {
-                    VerificationOutcome(
+                    switchedApp -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
-                        outcome.message.ifBlank { "Search intent dispatched" },
+                        "Search opened in '$observedPkg' (query text not confirmed in compressed view)",
+                        before?.structuralHash,
+                        after.structuralHash,
+                    )
+                    textMatchesQuery -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        "Search query '$query' observed on screen",
+                        before?.structuralHash,
+                        after.structuralHash,
+                    )
+                    else -> VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        "Search intent dispatched but browser/search state could not be confirmed",
                         before?.structuralHash,
                         after?.structuralHash,
                     )
                 }
             }
 
-            BridgeAction.SPEAK,
+            BridgeAction.SPEAK -> {
+                val ttsState = outcome.data["tts_state"]
+                if (ttsState == "speaking") {
+                    VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message,
+                        before?.structuralHash,
+                        after?.structuralHash,
+                    )
+                } else {
+                    VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        outcome.message.ifBlank { "TTS dispatched; active speech not confirmed" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                    )
+                }
+            }
+
             BridgeAction.REQUEST_CONFIRMATION,
             BridgeAction.WAIT,
             BridgeAction.FINISH,

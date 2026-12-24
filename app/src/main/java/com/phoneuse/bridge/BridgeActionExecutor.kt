@@ -51,6 +51,36 @@ class BridgeActionExecutor(
         }.getOrNull()
     }
 
+    /**
+     * Restores [packageName] to the foreground before executing a follow-up device action
+     * after returning from ChatGPT, verifying that [packageName] actually became foreground.
+     */
+    suspend fun restoreTargetApp(packageName: String): BridgeActionOutcome {
+        val current = bridge.accessibilityExecutor.inspectForegroundWindow()
+        if (current.packageName == packageName) {
+            return BridgeActionOutcome(true, ExecutionBackend.ACCESSIBILITY, "Target app '$packageName' already in foreground")
+        }
+        val launched = if (bridge.accessibilityExecutor.isAvailable()) {
+            bridge.accessibilityExecutor.openApp(packageName)
+        } else if (bridge.shizukuExecutor.isAvailable()) {
+            bridge.shizukuExecutor.openApp(packageName)
+        } else {
+            launchViaContext(packageName)
+        }
+        if (!launched.ok) return launched
+        val after = bridge.accessibilityExecutor.awaitForegroundPackage(packageName, timeoutMs = 4_000L)
+        return if (after.packageName == packageName) {
+            BridgeActionOutcome(true, launched.backend, "Restored target app '$packageName' to foreground")
+        } else {
+            BridgeActionOutcome(
+                ok = false,
+                backend = launched.backend,
+                message = "Tried to restore '$packageName', observed '${after.packageName ?: "unknown"}'",
+                errorCode = "TARGET_RESTORE_FAILED",
+            )
+        }
+    }
+
     /** Executes one already-validated [BridgeCommand] and verifies the actual post-action result. */
     suspend fun execute(
         command: BridgeCommand,
@@ -190,9 +220,26 @@ class BridgeActionExecutor(
                 val text = str("text").orEmpty()
                 val hint = str("target_hint") ?: str("content_desc")
                 val resId = str("resource_id")
-                if (safeFieldCallback != null && hint?.contains("safe test field", ignoreCase = true) == true) {
-                    val ok = safeFieldCallback(text)
-                    BridgeActionOutcome(ok, ExecutionBackend.ACCESSIBILITY, if (ok) "Entered text in safe local test field" else "Safe test field rejected text")
+                if (hint?.contains("safe test field", ignoreCase = true) == true) {
+                    val ownAttempt = bridge.accessibilityExecutor.typeAndVerifyOwnSafeField(text, targetLabel = hint)
+                    if (ownAttempt.ok) {
+                        ownAttempt
+                    } else if (safeFieldCallback != null) {
+                        val ok = safeFieldCallback(text)
+                        BridgeActionOutcome(
+                            ok = ok,
+                            backend = ExecutionBackend.NONE,
+                            message = if (ok) {
+                                "In-process safe field callback wrote ${text.length} chars (Accessibility path unavailable: ${ownAttempt.errorCode ?: ownAttempt.message})"
+                            } else {
+                                "Safe test field rejected text"
+                            },
+                            errorCode = if (ok) "IN_PROCESS_ONLY" else "SAFE_FIELD_FAILED",
+                            data = mapOf("verification_mode" to "in_process_callback", "expected_length" to text.length.toString()),
+                        )
+                    } else {
+                        ownAttempt
+                    }
                 } else {
                     bridge.accessibilityExecutor.typeText(text, targetHint = hint, resourceId = resId, index = intVal("index"))
                 }
@@ -218,8 +265,29 @@ class BridgeActionExecutor(
                 val text = str("text").orEmpty()
                 val lang = str("language") ?: prefs.voiceLanguageTag
                 val safe = bridge.securityManager.redactSensitiveScreenText(text)
-                ReadAloud.speak(context, safe, lang)
-                BridgeActionOutcome(true, ExecutionBackend.NONE, "Speaking (${safe.length} chars, lang=$lang)")
+                if (safe.isBlank()) {
+                    BridgeActionOutcome(false, ExecutionBackend.NONE, "Nothing speakable after blank/redaction check", "EMPTY_TTS_TEXT")
+                } else {
+                    ReadAloud.speak(context, safe, lang)
+                    var started = ReadAloud.speaking.value
+                    var waited = 0L
+                    while (!started && waited < 400L) {
+                        delay(80L)
+                        waited += 80L
+                        started = ReadAloud.speaking.value
+                    }
+                    val ttsState = if (started) "speaking" else "queued_or_unavailable"
+                    BridgeActionOutcome(
+                        ok = true,
+                        backend = ExecutionBackend.NONE,
+                        message = if (started) {
+                            "TTS actively speaking (${safe.length} chars, lang=$lang)"
+                        } else {
+                            "TTS dispatched (${safe.length} chars, lang=$lang); engine not yet reporting active speech"
+                        },
+                        data = mapOf("tts_state" to ttsState, "char_count" to safe.length.toString(), "language" to lang),
+                    )
+                }
             }
 
             BridgeAction.REQUEST_CONFIRMATION -> {

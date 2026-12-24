@@ -7,7 +7,13 @@ import kotlinx.serialization.json.JsonObject
 sealed interface CommandParseResult {
     data class Success(val command: BridgeCommand, val action: BridgeAction, val rawJson: String) : CommandParseResult
     data class NotFound(val reason: String) : CommandParseResult
-    data class Rejected(val errorCode: String, val reason: String, val rawCandidate: String) : CommandParseResult
+    data class Rejected(
+        val errorCode: String,
+        val reason: String,
+        val rawCandidate: String,
+        val action: BridgeAction? = null,
+        val expectedSchema: String? = null,
+    ) : CommandParseResult
 }
 
 /**
@@ -62,17 +68,38 @@ object CommandParser {
             return CommandParseResult.NotFound("JSON object has no protocol field")
         }
 
+        val hintedAction = (jsonObj["action"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it.isString }?.content?.let { BridgeAction.fromWire(it) }
+
         val command = try {
             BridgeJson.strict.decodeFromString(BridgeCommand.serializer(), trimmed)
         } catch (e: SerializationException) {
-            return CommandParseResult.Rejected("SCHEMA_ERROR", "Schema decode failed: ${e.message?.take(160)}", trimmed.take(160))
+            return CommandParseResult.Rejected(
+                "SCHEMA_ERROR",
+                "Schema decode failed: ${e.message?.take(160)}",
+                trimmed.take(160),
+                action = hintedAction,
+                expectedSchema = BridgeActionRegistry.schemaHintForError(hintedAction),
+            )
         } catch (e: IllegalArgumentException) {
-            return CommandParseResult.Rejected("SCHEMA_ERROR", "Schema decode failed: ${e.message?.take(160)}", trimmed.take(160))
+            return CommandParseResult.Rejected(
+                "SCHEMA_ERROR",
+                "Schema decode failed: ${e.message?.take(160)}",
+                trimmed.take(160),
+                action = hintedAction,
+                expectedSchema = BridgeActionRegistry.schemaHintForError(hintedAction),
+            )
         }
 
         return when (val validation = BridgeSchemaValidator.validate(command, jsonObj)) {
             is CommandValidationResult.Valid -> CommandParseResult.Success(validation.command, validation.action, trimmed)
-            is CommandValidationResult.Invalid -> CommandParseResult.Rejected(validation.errorCode, validation.reason, trimmed.take(160))
+            is CommandValidationResult.Invalid -> CommandParseResult.Rejected(
+                validation.errorCode,
+                validation.reason,
+                trimmed.take(160),
+                action = validation.action,
+                expectedSchema = validation.expectedSchema,
+            )
         }
     }
 

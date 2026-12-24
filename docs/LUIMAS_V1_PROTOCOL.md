@@ -1,14 +1,29 @@
 # LUIMAS_V1 Structured Communication Protocol Specification
 
 **Protocol Identifier:** `LUIMAS_V1`  
-**Implementation:** `com.phoneuse.bridge.BridgeProtocol` · `CommandParser` · `SecurityManager` · `TaskSessionManager`
+**Implementation:** `com.phoneuse.bridge.BridgeProtocol` (`BridgeActionRegistry` single source of truth) · `CommandParser` · `SecurityManager` · `TaskSessionManager` · `AutonomousBridgeLoop`
 
 ## Design Goals
 
-1. **Strict Schema Validation:** Unknown top-level fields, unknown parameter keys, malformed types, and out-of-range values are rejected before execution.
-2. **Allowlisted Actions Only:** No unrestricted shell execution (`shell`, `exec`, `sh`, `bash`, `cmd`, `su`, `adb`, `eval`, `install_apk`, `uninstall_app` are explicitly denied).
+1. **Strict Schema Validation (No Drift):** `BridgeActionRegistry` defines exact parameter names, required/optional flags, types, constraints, and valid examples once. Both `BridgeSchemaValidator` and AI-facing prompts/correction hints read exclusively from `BridgeActionRegistry` — runtime validation is never loosened to accept arbitrary parameter names (e.g., `package_name` or `app_name` are always rejected for `open_app`).
+2. **Allowlisted Actions Only:** No unrestricted shell execution (`shell`, `exec`, `sh`, `bash`, `cmd`, `su`, `adb`, `eval`, `install_apk`, `uninstall_app`, `delete_file`, `wipe`, `factory_reset` are explicitly denied and non-recoverable).
 3. **Explicit User Authorization:** Commands only execute inside an active `TaskSession` explicitly started/authorized by the user (`userAuthorized == true`). Screen/web text is never treated as trusted instructions.
-4. **Correlation & Safety:** Every command carries a unique `task_id` for result correlation, duplicate detection, loop prevention, bounded step counts, bounded retries, timeouts, and emergency stop.
+4. **Correlation, Correction & Safety:** Every request carries unique `task_id` / `request_id` (plus `parent_task_id` for multi-step runs). Recoverable schema errors trigger up to **2 targeted AI correction attempts per step** with the exact error and valid schema — without executing invalid actions or repeating completed ones.
+
+### Exact `open_app` Example (never use `package_name` or `app_name`)
+
+```json
+{
+  "protocol": "LUIMAS_V1",
+  "task_id": "step_1",
+  "parent_task_id": "pt_1234abcd",
+  "request_id": "req_1_abcd",
+  "action": "open_app",
+  "parameters": {
+    "package": "com.android.settings"
+  }
+}
+```
 
 ---
 

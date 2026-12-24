@@ -163,12 +163,297 @@ object BridgeJson {
 
 sealed interface CommandValidationResult {
     data class Valid(val command: BridgeCommand, val action: BridgeAction) : CommandValidationResult
-    data class Invalid(val errorCode: String, val reason: String) : CommandValidationResult
+    data class Invalid(
+        val errorCode: String,
+        val reason: String,
+        val action: BridgeAction? = null,
+        val expectedSchema: String? = null,
+    ) : CommandValidationResult
+}
+
+data class ParamSchema(
+    val name: String,
+    val type: String,
+    val required: Boolean,
+    val constraints: String,
+)
+
+data class ActionSchema(
+    val action: BridgeAction,
+    val description: String,
+    val params: List<ParamSchema>,
+    val exampleJson: String,
+    val notes: String = "",
+) {
+    val allowedParamNames: Set<String> = params.mapTo(LinkedHashSet()) { it.name }
+
+    /** Compact single-line representation used in AI prompts and correction messages. */
+    fun compactSpec(): String {
+        val paramPart = if (params.isEmpty()) {
+            "{}"
+        } else {
+            params.joinToString(", ") { p ->
+                val mark = if (p.required) "*" else "?"
+                "${p.name}$mark:${p.type}"
+            }
+        }
+        return "${action.wireName}($paramPart)"
+    }
+
+    /** Detailed targeted hint sent back to ChatGPT on validation errors for this action. */
+    fun correctionHint(): String = buildString {
+        append("Valid schema for '${action.wireName}': ")
+        if (params.isEmpty()) {
+            append("parameters must be empty {}.")
+        } else {
+            append(
+                params.joinToString("; ") { p ->
+                    val req = if (p.required) "REQUIRED" else "optional"
+                    "${p.name} ($req, ${p.type}: ${p.constraints})"
+                },
+            )
+            append(".")
+        }
+        if (notes.isNotEmpty()) append(" $notes")
+        append(" Example: $exampleJson")
+    }
+}
+
+/**
+ * Single source of truth for LUIMAS_V1 action parameter schemas.
+ * Both [BridgeSchemaValidator] and AI-facing prompts in [AutonomousBridgeLoop] read from here
+ * so runtime validation and prompt instructions can never drift.
+ */
+object BridgeActionRegistry {
+    val schemas: Map<BridgeAction, ActionSchema> = listOf(
+        ActionSchema(
+            action = BridgeAction.OPEN_APP,
+            description = "Launch an Android app by exact package name (NOT app_name or package_name)",
+            params = listOf(
+                ParamSchema("package", "string", required = true, constraints = "valid Android package name, e.g. com.android.settings"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_1","action":"open_app","parameters":{"package":"com.android.settings"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.INSPECT_SCREEN,
+            description = "Inspect current target app UI hierarchy (redacted)",
+            params = listOf(
+                ParamSchema("max_nodes", "int", required = false, constraints = "10..2000"),
+                ParamSchema("include_bounds", "bool", required = false, constraints = "true|false"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_2","action":"inspect_screen","parameters":{"max_nodes":120}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.READ_SCREEN,
+            description = "Read visible text from current target app (redacted)",
+            params = listOf(
+                ParamSchema("max_nodes", "int", required = false, constraints = "10..2000"),
+                ParamSchema("include_bounds", "bool", required = false, constraints = "true|false"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_2","action":"read_screen","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.CLICK_ELEMENT,
+            description = "Click a UI element semantically (prefer target_text, content_desc, or resource_id)",
+            params = listOf(
+                ParamSchema("target_text", "string", required = false, constraints = "non-blank visible text"),
+                ParamSchema("content_desc", "string", required = false, constraints = "non-blank accessibility label"),
+                ParamSchema("resource_id", "string", required = false, constraints = "non-blank viewId"),
+                ParamSchema("index", "int", required = false, constraints = ">= 0"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"click_element","parameters":{"target_text":"Network & internet"}}""",
+            notes = "At least one of target_text, content_desc, resource_id, or index is required.",
+        ),
+        ActionSchema(
+            action = BridgeAction.ENTER_TEXT,
+            description = "Type text into a non-sensitive input field",
+            params = listOf(
+                ParamSchema("text", "string", required = true, constraints = "max 2000 chars"),
+                ParamSchema("target_hint", "string", required = false, constraints = "field hint/label"),
+                ParamSchema("resource_id", "string", required = false, constraints = "viewId"),
+                ParamSchema("content_desc", "string", required = false, constraints = "accessibility label"),
+                ParamSchema("index", "int", required = false, constraints = ">= 0"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"enter_text","parameters":{"text":"hello","target_hint":"Search"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.SCROLL,
+            description = "Scroll the current target screen",
+            params = listOf(
+                ParamSchema("direction", "string", required = true, constraints = "up|down|left|right"),
+                ParamSchema("amount", "int", required = false, constraints = "1..5"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"scroll","parameters":{"direction":"down","amount":1}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.GO_BACK,
+            description = "Navigate back in the current target app",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_4","action":"go_back","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.GO_HOME,
+            description = "Go to the Android home screen",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_4","action":"go_home","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.WAIT,
+            description = "Pause briefly for UI settling",
+            params = listOf(
+                ParamSchema("duration_ms", "int", required = true, constraints = "100..10000"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_4","action":"wait","parameters":{"duration_ms":500}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.SEARCH_WEB,
+            description = "Open browser with a Google search query",
+            params = listOf(
+                ParamSchema("query", "string", required = true, constraints = "1..300 non-blank chars"),
+                ParamSchema("browser_package", "string", required = false, constraints = "valid Android package"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_2","action":"search_web","parameters":{"query":"Android 16 features"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.SPEAK,
+            description = "Speak text aloud via Luimas TTS",
+            params = listOf(
+                ParamSchema("text", "string", required = true, constraints = "1..1000 non-blank chars"),
+                ParamSchema("language", "string", required = false, constraints = "BCP-47 tag, e.g. en-IN, bn-IN, hi-IN, en-US"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"speak","parameters":{"text":"Settings opened","language":"en-IN"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.REQUEST_CONFIRMATION,
+            description = "Pause and ask the user to Approve/Deny a sensitive action",
+            params = listOf(
+                ParamSchema("reason", "string", required = true, constraints = "1..500 non-blank chars"),
+                ParamSchema("category", "string", required = false, constraints = "MONEY|SECURITY|DELETE|SEND|BOOKING|PRIVACY|OTHER"),
+                ParamSchema("pending_action", "string", required = false, constraints = "description of action awaiting approval"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"request_confirmation","parameters":{"category":"BOOKING","reason":"Confirm booking"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.TASK_COMPLETE,
+            description = "Finish the task after required device actions are verified",
+            params = listOf(
+                ParamSchema("summary", "string", required = false, constraints = "short summary of verified outcome"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_done","action":"task_complete","parameters":{"summary":"Opened Settings and verified screen"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.TASK_FAILED,
+            description = "Abort the task safely with an explanation",
+            params = listOf(
+                ParamSchema("reason", "string", required = true, constraints = "non-blank failure reason"),
+                ParamSchema("error_code", "string", required = false, constraints = "short machine code"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_fail","action":"task_failed","parameters":{"reason":"Target app not installed"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.NOOP,
+            description = "No-op acknowledgement (used for diagnostics)",
+            params = listOf(
+                ParamSchema("reason", "string", required = false, constraints = "optional note"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"diag_01","action":"noop","parameters":{"reason":"ok"}}""",
+        ),
+        // Phase 1 backward-compatible aliases (still validated strictly, not preferred in new prompts)
+        ActionSchema(
+            action = BridgeAction.TYPE_TEXT,
+            description = "Alias of enter_text (backward compatibility)",
+            params = listOf(
+                ParamSchema("text", "string", required = true, constraints = "max 2000 chars"),
+                ParamSchema("target_hint", "string", required = false, constraints = "field hint/label"),
+                ParamSchema("resource_id", "string", required = false, constraints = "viewId"),
+                ParamSchema("content_desc", "string", required = false, constraints = "accessibility label"),
+                ParamSchema("index", "int", required = false, constraints = ">= 0"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"type_text","parameters":{"text":"hello"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.TAP,
+            description = "Legacy tap (prefer click_element)",
+            params = listOf(
+                ParamSchema("index", "int", required = false, constraints = ">= 0"),
+                ParamSchema("target_text", "string", required = false, constraints = "non-blank text"),
+                ParamSchema("x", "int", required = false, constraints = "0..10000"),
+                ParamSchema("y", "int", required = false, constraints = "0..10000"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"tap","parameters":{"target_text":"OK"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.BACK,
+            description = "Alias of go_back",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_4","action":"back","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.HOME,
+            description = "Alias of go_home",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_4","action":"home","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.FINISH,
+            description = "Alias of task_complete",
+            params = listOf(
+                ParamSchema("summary", "string", required = false, constraints = "short summary"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_done","action":"finish","parameters":{"summary":"Done"}}""",
+        ),
+    ).associateBy { it.action }
+
+    /** Preferred Phase 2 actions advertised in AI prompts (omits legacy aliases to keep prompts compact). */
+    val promptActions: List<BridgeAction> = listOf(
+        BridgeAction.OPEN_APP,
+        BridgeAction.INSPECT_SCREEN,
+        BridgeAction.READ_SCREEN,
+        BridgeAction.CLICK_ELEMENT,
+        BridgeAction.ENTER_TEXT,
+        BridgeAction.SCROLL,
+        BridgeAction.GO_BACK,
+        BridgeAction.GO_HOME,
+        BridgeAction.WAIT,
+        BridgeAction.SEARCH_WEB,
+        BridgeAction.SPEAK,
+        BridgeAction.REQUEST_CONFIRMATION,
+        BridgeAction.TASK_COMPLETE,
+        BridgeAction.TASK_FAILED,
+        BridgeAction.NOOP,
+    )
+
+    fun schemaFor(action: BridgeAction): ActionSchema = schemas.getValue(action)
+
+    /**
+     * Compact schema catalog generated directly from [schemas] for AI prompts.
+     * Uses `*` for required params and `?` for optional params.
+     */
+    fun compactPromptCatalog(): String = buildString {
+        append("Schemas (*=required, ?=optional; NO extra keys): ")
+        append(promptActions.joinToString(" | ") { schemaFor(it).compactSpec() })
+        append(". ")
+        append("Rules: scroll direction=up|down|left|right (amount 1..5); ")
+        append("click_element needs >=1 of target_text/content_desc/resource_id/index; ")
+        append("open_app uses EXACTLY {\"package\":\"com.android.settings\"} (never package_name/app_name); ")
+        append("request_confirmation category=MONEY|SECURITY|DELETE|SEND|BOOKING|PRIVACY|OTHER; ")
+        append("wait duration_ms=100..10000; ")
+        append("keep task_id unique per step (match ^[a-zA-Z0-9._-]{1,64}$); echo parent_task_id & request_id if included. ")
+        append("Examples: ")
+        append("""open_app=>{"protocol":"LUIMAS_V1","task_id":"s1","action":"open_app","parameters":{"package":"com.android.settings"}}; """)
+        append("""done=>{"protocol":"LUIMAS_V1","task_id":"s2","action":"task_complete","parameters":{"summary":"verified"}}; """)
+        append("""fail=>{"protocol":"LUIMAS_V1","task_id":"s2","action":"task_failed","parameters":{"reason":"why"}}.""")
+    }
+
+    /** Generates a concise correction hint for the specific rejected action (or full catalog if unknown). */
+    fun schemaHintForError(action: BridgeAction?): String =
+        action?.let { schemaFor(it).correctionHint() } ?: compactPromptCatalog()
 }
 
 /**
  * Strict schema validator for LUIMAS_V1 commands (Phase 1 + Phase 2 actions).
  * Rejects unknown top-level keys, unknown parameter keys, shell actions, and malformed bounds.
+ * Reads allowed parameter keys exclusively from [BridgeActionRegistry].
  */
 object BridgeSchemaValidator {
     private val taskIdRegex = Regex("""^[a-zA-Z0-9._-]{1,64}$""")
@@ -182,28 +467,8 @@ object BridgeSchemaValidator {
         "requires_confirmation", "timestamp_ms",
     )
 
-    private val allowedParamKeys: Map<BridgeAction, Set<String>> = mapOf(
-        BridgeAction.NOOP to setOf("reason"),
-        BridgeAction.OPEN_APP to setOf("package"),
-        BridgeAction.READ_SCREEN to setOf("max_nodes", "include_bounds"),
-        BridgeAction.INSPECT_SCREEN to setOf("max_nodes", "include_bounds"),
-        BridgeAction.SCROLL to setOf("direction", "amount"),
-        BridgeAction.TYPE_TEXT to setOf("text", "target_hint", "resource_id", "content_desc", "index"),
-        BridgeAction.ENTER_TEXT to setOf("text", "target_hint", "resource_id", "content_desc", "index"),
-        BridgeAction.TAP to setOf("index", "target_text", "x", "y"),
-        BridgeAction.CLICK_ELEMENT to setOf("index", "target_text", "resource_id", "content_desc"),
-        BridgeAction.BACK to emptySet(),
-        BridgeAction.GO_BACK to emptySet(),
-        BridgeAction.HOME to emptySet(),
-        BridgeAction.GO_HOME to emptySet(),
-        BridgeAction.WAIT to setOf("duration_ms"),
-        BridgeAction.SEARCH_WEB to setOf("query", "browser_package"),
-        BridgeAction.SPEAK to setOf("text", "language"),
-        BridgeAction.REQUEST_CONFIRMATION to setOf("category", "reason", "pending_action"),
-        BridgeAction.FINISH to setOf("summary"),
-        BridgeAction.TASK_COMPLETE to setOf("summary"),
-        BridgeAction.TASK_FAILED to setOf("reason", "error_code"),
-    )
+    private val allowedParamKeys: Map<BridgeAction, Set<String>> =
+        BridgeActionRegistry.schemas.mapValues { it.value.allowedParamNames }
 
     private val forbiddenActions = setOf(
         "shell", "exec", "sh", "bash", "cmd", "su", "run_shell", "adb", "eval",
@@ -217,6 +482,7 @@ object BridgeSchemaValidator {
                 return CommandValidationResult.Invalid(
                     "UNKNOWN_FIELD",
                     "Unknown command field(s): ${unknownTop.sorted().joinToString()}",
+                    expectedSchema = "Allowed top-level keys: ${allowedTopKeys.sorted().joinToString()}",
                 )
             }
         }
@@ -224,6 +490,7 @@ object BridgeSchemaValidator {
             return CommandValidationResult.Invalid(
                 "UNSUPPORTED_PROTOCOL",
                 "Expected protocol '${BridgeConstants.PROTOCOL_VERSION}', got '${command.protocol}'",
+                expectedSchema = "Set \"protocol\": \"${BridgeConstants.PROTOCOL_VERSION}\"",
             )
         }
         if (!taskIdRegex.matches(command.taskId)) {
@@ -243,23 +510,24 @@ object BridgeSchemaValidator {
             ?: return CommandValidationResult.Invalid(
                 "UNKNOWN_ACTION",
                 "Unsupported action '${command.action}'",
+                expectedSchema = BridgeActionRegistry.compactPromptCatalog(),
             )
         if (command.stepIndex != null && command.stepIndex !in 0..1000) {
-            return CommandValidationResult.Invalid("INVALID_STEP_INDEX", "step_index out of range 0..1000")
+            return CommandValidationResult.Invalid("INVALID_STEP_INDEX", "step_index out of range 0..1000", action = action)
         }
         command.sessionId?.let {
             if (!taskIdRegex.matches(it)) {
-                return CommandValidationResult.Invalid("INVALID_SESSION_ID", "session_id must match ${taskIdRegex.pattern}")
+                return CommandValidationResult.Invalid("INVALID_SESSION_ID", "session_id must match ${taskIdRegex.pattern}", action = action)
             }
         }
         command.parentTaskId?.let {
             if (!taskIdRegex.matches(it)) {
-                return CommandValidationResult.Invalid("INVALID_PARENT_TASK_ID", "parent_task_id must match ${taskIdRegex.pattern}")
+                return CommandValidationResult.Invalid("INVALID_PARENT_TASK_ID", "parent_task_id must match ${taskIdRegex.pattern}", action = action)
             }
         }
         command.requestId?.let {
             if (!taskIdRegex.matches(it)) {
-                return CommandValidationResult.Invalid("INVALID_REQUEST_ID", "request_id must match ${taskIdRegex.pattern}")
+                return CommandValidationResult.Invalid("INVALID_REQUEST_ID", "request_id must match ${taskIdRegex.pattern}", action = action)
             }
         }
 
@@ -269,11 +537,18 @@ object BridgeSchemaValidator {
             return CommandValidationResult.Invalid(
                 "UNKNOWN_PARAMETER",
                 "Unknown parameter(s) for '${action.wireName}': ${unknownParams.sorted().joinToString()}",
+                action = action,
+                expectedSchema = BridgeActionRegistry.schemaHintForError(action),
             )
         }
 
         val paramError = validateParameters(action, command.parameters)
-        if (paramError != null) return paramError
+        if (paramError != null) {
+            return paramError.copy(
+                action = action,
+                expectedSchema = BridgeActionRegistry.schemaHintForError(action),
+            )
+        }
 
         return CommandValidationResult.Valid(command.copy(action = action.wireName), action)
     }

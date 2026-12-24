@@ -246,6 +246,9 @@ object BridgeConstants {
     const val DIAG_PROBE_TASK_ID = "diag_rt_01"
     const val DIAG_PROBE_MESSAGE =
         """$DIAG_PROBE_MARKER: Reply ONLY with {"protocol":"LUIMAS_V1","task_id":"$DIAG_PROBE_TASK_ID","action":"noop","parameters":{"reason":"ok"}}"""
+
+    fun buildDiagProbeMessage(taskId: String): String =
+        """$DIAG_PROBE_MARKER: Reply ONLY with {"protocol":"$PROTOCOL_VERSION","task_id":"$taskId","action":"noop","parameters":{"reason":"ok"}}"""
     const val MAX_COMMAND_CHARS = 16_384
     const val MAX_RESULT_CHARS = 8_000
     const val DEFAULT_ACTION_TIMEOUT_MS = 10_000L

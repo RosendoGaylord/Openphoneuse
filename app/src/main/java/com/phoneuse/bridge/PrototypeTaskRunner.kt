@@ -16,7 +16,7 @@ enum class PrototypeTask(val number: Int, val title: String, val description: St
 enum class Phase2TestTask(val code: String, val title: String, val description: String) {
     A_OPEN_SETTINGS("A", "Open Android Settings", "Launch com.android.settings and verify foreground"),
     B_OPEN_CALCULATOR("B", "Open Calculator", "Resolve installed Calculator app and verify foreground"),
-    C_SAFE_LOCAL_TEXT("C", "Enter text in safe field", "Insert non-sensitive text into Luimas safe local EditText"),
+    C_SAFE_LOCAL_TEXT("C", "Enter text in safe field", "Type & verify non-sensitive text in Luimas Safe test field"),
     D_BROWSER_SEARCH("D", "Browser Google search", "Open browser and run harmless query 'Android 16 features'"),
     E_READ_ALOUD("E", "Read screen aloud (TTS)", "Read redacted visible screen summary via existing ReadAloud"),
     F_SCROLL_VERIFY("F", "Scroll & verify movement", "Scroll down and verify structural/text hash change"),
@@ -25,8 +25,8 @@ enum class Phase2TestTask(val code: String, val title: String, val description: 
 
 /**
  * Executes scoped prototype tasks (Phase 1 tasks 1–6 and Phase 2 real-world tasks A–G)
- * with strict session gating, ActionVerifier evidence, ErrorRecoveryManager fallback,
- * and emergency stop checks.
+ * with strict session gating, accurate [TaskSessionManager] step accounting, [ActionVerifier]
+ * evidence, [ErrorRecoveryManager] fallback, and emergency stop checks.
  */
 class PrototypeTaskRunner(
     private val bridge: ChatGPTCommunicationBridge,
@@ -50,22 +50,47 @@ class PrototypeTaskRunner(
         val result = when (task) {
             Phase2TestTask.A_OPEN_SETTINGS -> {
                 val cmd = BridgeCommand("LUIMAS_V1", taskId, "open_app", buildJsonObject { put("package", BridgeConstants.SETTINGS_PACKAGE) })
-                exec.execute(cmd, BridgeAction.OPEN_APP, session).first
+                admitOrReject(cmd)?.let { return finishFail(taskId, it.reason, it.errorCode) }
+                exec.execute(cmd, BridgeAction.OPEN_APP, bridge.sessionManager.current() ?: session).first
             }
             Phase2TestTask.B_OPEN_CALCULATOR -> {
                 val pkg = exec.findCalculatorPackage()
                     ?: return finishFail(taskId, "No installed Calculator app found", "CALCULATOR_NOT_FOUND")
                 val cmd = BridgeCommand("LUIMAS_V1", taskId, "open_app", buildJsonObject { put("package", pkg) })
-                exec.execute(cmd, BridgeAction.OPEN_APP, session).first
+                admitOrReject(cmd)?.let { return finishFail(taskId, it.reason, it.errorCode) }
+                exec.execute(cmd, BridgeAction.OPEN_APP, bridge.sessionManager.current() ?: session).first
             }
-            Phase2TestTask.C_SAFE_LOCAL_TEXT -> runSafeType(taskId, safeFieldWriter)
+            Phase2TestTask.C_SAFE_LOCAL_TEXT -> {
+                val sample = "LUIMAS_SAFE_TEST_${taskId.takeLast(5)}"
+                val cmd = BridgeCommand(
+                    "LUIMAS_V1",
+                    taskId,
+                    "enter_text",
+                    buildJsonObject {
+                        put("text", sample)
+                        put("target_hint", "Safe test field")
+                    },
+                )
+                admitOrReject(cmd)?.let { return finishFail(taskId, it.reason, it.errorCode) }
+                exec.execute(
+                    command = cmd,
+                    action = BridgeAction.ENTER_TEXT,
+                    session = bridge.sessionManager.current() ?: session,
+                    safeFieldCallback = safeFieldWriter,
+                ).first
+            }
             Phase2TestTask.D_BROWSER_SEARCH -> {
                 val cmd = BridgeCommand("LUIMAS_V1", taskId, "search_web", buildJsonObject { put("query", "Android 16 features") })
-                exec.execute(cmd, BridgeAction.SEARCH_WEB, session).first
+                admitOrReject(cmd)?.let { return finishFail(taskId, it.reason, it.errorCode) }
+                exec.execute(cmd, BridgeAction.SEARCH_WEB, bridge.sessionManager.current() ?: session).first
             }
             Phase2TestTask.E_READ_ALOUD -> {
                 val readCmd = BridgeCommand("LUIMAS_V1", "${taskId}_read", "read_screen", buildJsonObject { put("max_nodes", 60) })
-                val (readRes, _) = exec.execute(readCmd, BridgeAction.READ_SCREEN, session)
+                admitOrReject(readCmd)?.let { return finishFail(taskId, it.reason, it.errorCode) }
+                val (readRes, _) = exec.execute(readCmd, BridgeAction.READ_SCREEN, bridge.sessionManager.current() ?: session)
+                if (readRes.status != BridgeResult.STATUS_SUCCESS) {
+                    return finishFail(taskId, "Cannot read aloud: ${readRes.result}", readRes.errorCode ?: "READ_FAILED")
+                }
                 val preview = readRes.data?.get("screen_preview")?.toString()?.trim('"')?.take(360)
                     ?: readRes.result
                 val safeText = bridge.securityManager.redactSensitiveScreenText(preview)
@@ -78,7 +103,8 @@ class PrototypeTaskRunner(
                         put("language", prefs?.voiceLanguageTag ?: "en-IN")
                     },
                 )
-                exec.execute(speakCmd, BridgeAction.SPEAK, session).first
+                admitOrReject(speakCmd)?.let { return finishFail(taskId, it.reason, it.errorCode) }
+                exec.execute(speakCmd, BridgeAction.SPEAK, bridge.sessionManager.current() ?: session).first
             }
             Phase2TestTask.F_SCROLL_VERIFY -> runScrollPage(taskId)
             Phase2TestTask.G_MULTI_CYCLE_AI -> {
@@ -94,7 +120,7 @@ class PrototypeTaskRunner(
                 if (snap.state == AutonomousLoopState.COMPLETED && snap.aiCyclesCompleted >= 2) {
                     BridgeResult.success(
                         taskId,
-                        "Multi-cycle task PASS (${snap.aiCyclesCompleted} AI cycles): ${snap.lastResult}",
+                        "Multi-cycle task PASS (${snap.aiCyclesCompleted} AI cycles, ${snap.correctionAttempts} correction(s)): ${snap.lastResult}",
                         ExecutionBackend.ACCESSIBILITY,
                         verified = true,
                     )
@@ -109,16 +135,27 @@ class PrototypeTaskRunner(
                     BridgeResult.failure(
                         taskId,
                         if (snap.state == AutonomousLoopState.CANCELLED) BridgeResult.STATUS_CANCELLED else BridgeResult.STATUS_ERROR,
-                        "Loop ended as ${snap.state} after ${snap.aiCyclesCompleted} cycle(s): ${snap.lastError}",
+                        "Loop ended as ${snap.state} after ${snap.aiCyclesCompleted} cycle(s) (${snap.correctionAttempts} correction(s)): ${snap.lastError}",
                         "MULTI_CYCLE_${snap.state.name}",
                     )
                 }
             }
         }
-        if (session.isActive) bridge.sessionManager.completeActive()
-        BridgeEventLog.info("Phase2Task", "Finished ${task.code}: status=${result.status} verified=${result.verified}", taskId = taskId)
+        val finalSession = bridge.sessionManager.current()
+        if (finalSession?.isActive == true) bridge.sessionManager.completeActive()
+        BridgeEventLog.info(
+            "Phase2Task",
+            "Finished ${task.code}: status=${result.status} verified=${result.verified} steps=${finalSession?.stepsExecuted ?: 0}",
+            taskId = taskId,
+        )
         return result
     }
+
+    private fun admitOrReject(cmd: BridgeCommand): AdmissionResult.Rejected? =
+        when (val res = bridge.sessionManager.admitCommand(cmd)) {
+            is AdmissionResult.Accepted -> null
+            is AdmissionResult.Rejected -> res
+        }
 
     private fun finishFail(taskId: String, message: String, code: String): BridgeResult {
         bridge.sessionManager.cancelActive(message)
@@ -134,7 +171,7 @@ class PrototypeTaskRunner(
         if (bridge.securityManager.isEmergencyStopped) {
             return BridgeResult.failure(taskId, BridgeResult.STATUS_CANCELLED, "Emergency stop is active", "EMERGENCY_STOPPED")
         }
-        val session = bridge.sessionManager.startSession("Prototype ${task.number}: ${task.title}", userAuthorized = true, maxSteps = 8)
+        bridge.sessionManager.startSession("Prototype ${task.number}: ${task.title}", userAuthorized = true, maxSteps = 8)
         BridgeEventLog.info("PrototypeTask", "Starting ${task.title}", taskId = taskId)
 
         val result = when (task) {
@@ -146,10 +183,11 @@ class PrototypeTaskRunner(
             PrototypeTask.MULTI_STEP_ROUND_TRIP -> runMultiStep(taskId, sendToChatGPT)
         }
 
-        if (session.isActive) bridge.sessionManager.completeActive()
+        val finalSession = bridge.sessionManager.current()
+        if (finalSession?.isActive == true) bridge.sessionManager.completeActive()
         BridgeEventLog.info(
             "PrototypeTask",
-            "Finished ${task.title}: status=${result.status} verified=${result.verified}",
+            "Finished ${task.title}: status=${result.status} verified=${result.verified} steps=${finalSession?.stepsExecuted ?: 0}",
             taskId = taskId,
         )
         return result
@@ -162,10 +200,18 @@ class PrototypeTaskRunner(
             action = BridgeAction.OPEN_APP.wireName,
             parameters = buildJsonObject { put("package", BridgeConstants.SETTINGS_PACKAGE) },
         )
+        admitOrReject(cmd)?.let { return BridgeResult.failure(taskId, it.status, it.reason, it.errorCode) }
         return executeWithFallback(cmd, BridgeAction.OPEN_APP)
     }
 
     private suspend fun runReadScreen(taskId: String): BridgeResult {
+        val cmd = BridgeCommand(
+            protocol = BridgeConstants.PROTOCOL_VERSION,
+            taskId = taskId,
+            action = BridgeAction.READ_SCREEN.wireName,
+            parameters = buildJsonObject { put("max_nodes", 120) },
+        )
+        admitOrReject(cmd)?.let { return BridgeResult.failure(taskId, it.status, it.reason, it.errorCode) }
         val exec = pickAvailableExecutors(BridgeAction.READ_SCREEN)
         for (executor in exec) {
             if (bridge.securityManager.isEmergencyStopped) {
@@ -178,7 +224,7 @@ class PrototypeTaskRunner(
                     taskId = taskId,
                     result = "Read ${state.nodeCount} nodes from ${state.packageName ?: "unknown"} via ${executor.backend.displayName}",
                     executor = executor.backend,
-                    verified = true,
+                    verified = state.nodeCount > 0 || state.screenshotBytes != null,
                     truncated = state.truncated,
                     data = buildJsonObject {
                         put("package", state.packageName ?: "")
@@ -198,36 +244,51 @@ class PrototypeTaskRunner(
             action = BridgeAction.SCROLL.wireName,
             parameters = buildJsonObject { put("direction", "down") },
         )
+        admitOrReject(cmd)?.let { return BridgeResult.failure(taskId, it.status, it.reason, it.errorCode) }
         return executeWithFallback(cmd, BridgeAction.SCROLL)
     }
 
     private suspend fun runSafeType(taskId: String, safeFieldWriter: ((String) -> Boolean)?): BridgeResult {
         val sample = "LUIMAS_SAFE_TEST_${taskId.takeLast(5)}"
-        if (safeFieldWriter != null) {
-            val ok = safeFieldWriter(sample)
-            return if (ok) {
-                BridgeResult.success(taskId, "Entered '$sample' into local safe test field", ExecutionBackend.ACCESSIBILITY, verified = true)
-            } else {
-                BridgeResult.failure(taskId, BridgeResult.STATUS_ERROR, "Safe test field rejected text", "SAFE_FIELD_FAILED")
-            }
-        }
-        val outcome = bridge.accessibilityExecutor.typeText(sample, targetHint = "Safe test field")
-        val after = bridge.accessibilityExecutor.readFreshSnapshot(100)
         val cmd = BridgeCommand(
             protocol = BridgeConstants.PROTOCOL_VERSION,
             taskId = taskId,
             action = BridgeAction.TYPE_TEXT.wireName,
-            parameters = buildJsonObject { put("text", sample) },
+            parameters = buildJsonObject {
+                put("text", sample)
+                put("target_hint", "Safe test field")
+            },
         )
-        val v = ActionVerifier.verify(cmd, BridgeAction.TYPE_TEXT, outcome, null, after)
-        return if (outcome.ok && v.verdict == VerificationVerdict.VERIFIED) {
-            BridgeResult.success(taskId, v.evidence, outcome.backend, verified = true)
-        } else {
-            BridgeResult.failure(taskId, BridgeResult.STATUS_ERROR, v.evidence, outcome.errorCode ?: "TYPE_VERIFY_FAILED", outcome.backend)
+        admitOrReject(cmd)?.let { return BridgeResult.failure(taskId, it.status, it.reason, it.errorCode) }
+
+        val ownAttempt = bridge.accessibilityExecutor.typeAndVerifyOwnSafeField(sample, targetLabel = "Safe test field")
+        if (ownAttempt.ok) {
+            return BridgeResult.success(taskId, ownAttempt.message, ownAttempt.backend, verified = true)
         }
+        if (safeFieldWriter != null) {
+            val ok = safeFieldWriter(sample)
+            return if (ok) {
+                BridgeResult.success(
+                    taskId,
+                    "In-process safe field callback wrote ${sample.length} chars (Accessibility path unavailable: ${ownAttempt.errorCode ?: ownAttempt.message})",
+                    ExecutionBackend.NONE,
+                    verified = false,
+                )
+            } else {
+                BridgeResult.failure(taskId, BridgeResult.STATUS_ERROR, "Safe test field rejected text", "SAFE_FIELD_FAILED")
+            }
+        }
+        return BridgeResult.failure(taskId, BridgeResult.STATUS_ERROR, ownAttempt.message, ownAttempt.errorCode ?: "TYPE_VERIFY_FAILED", ownAttempt.backend)
     }
 
     private suspend fun runReturnResult(taskId: String, sendToChatGPT: Boolean): BridgeResult {
+        val cmd = BridgeCommand(
+            protocol = BridgeConstants.PROTOCOL_VERSION,
+            taskId = taskId,
+            action = BridgeAction.NOOP.wireName,
+            parameters = buildJsonObject { put("reason", "feedback_delivery") },
+        )
+        admitOrReject(cmd)?.let { return BridgeResult.failure(taskId, it.status, it.reason, it.errorCode) }
         val payloadResult = BridgeResult.success(
             taskId = taskId,
             result = "Luimas prototype feedback test OK",
@@ -256,7 +317,7 @@ class PrototypeTaskRunner(
             taskId = taskId,
             result = "Multi-step complete: Settings=${step1.status}, Read=${step2.status}, Scroll=${step3.status}",
             executor = ExecutionBackend.ACCESSIBILITY,
-            verified = step1.verified == true && step2.verified == true,
+            verified = step1.verified == true && step2.verified == true && step3.verified == true,
             data = buildJsonObject {
                 put("step1_open", step1.status)
                 put("step2_read", step2.status)
