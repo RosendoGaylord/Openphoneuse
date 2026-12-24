@@ -101,6 +101,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         }
         // IdleWaiter keeps only the event types that mean the app's screen changed.
         idleWaiter.onEvent(e.packageName, type, e.windowId, e.className)
+        com.phoneuse.bridge.ChatGPTResponseObserver.onAccessibilityEvent(e)
     }
 
     /**

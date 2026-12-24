@@ -160,3 +160,19 @@ Ask for only the relevant phone checks. Do not request all of these every turn.
 - Use a real, ephemeral IPv4 loopback origin for pinned read-only model/runtime assets so nested workers and WASM can fetch without relying on WebView request interception. Random per-engine path; exact asset allowlist, same-origin CSP, no reply text or PCM over HTTP; private WebMessagePort remains the synthesis bridge. Existing localhost-only cleartext allowance is unchanged.
 - The old downloaded pack is retained. A completed preview is required before the engine is considered ready; the verification is scoped to the engine revision and WebView version. Failed synthesis invalidates it; normal voice input uses system/Kokoro until verified. Preview initialization errors are surfaced, and live voice resumes listening after a speech timeout.
 - Android device verification pending: open Voice Studio, preview Bengali Satvik and Charvi, confirm Ready and audio, select a voice, test a Bengali live command, switch to Kokoro and System. Check cold start and restart. Do not claim native Mithi: inference remains on-device WASM/WebView.
+
+## Experimental ChatGPT Android Communication Bridge · 24 December
+
+- **Branch:** `experiment/chatgpt-android-bridge` (branched from `feature/local-task-memory` at `5460bc1`). **Do not merge into `main` or `feature/local-task-memory` until physical-device verification succeeds.**
+- **Scope:** Added an isolated, non-root experimental bridge targeting official unmodified `com.openai.chatgpt` without private API interception, token extraction, or external AI API keys. Preserves all existing Luimas features (including screenshot-based AI analysis, voice, routines, and memory).
+- **Modules added (`app/src/main/java/com/phoneuse/bridge/` + `aidl/` + `ui/bridge/`):**
+  - `BridgeProtocol.kt` & `CommandParser.kt` (`LUIMAS_V1` strict schema validation, allowlisted actions only, zero shell exposure)
+  - `SecurityManager.kt` & `TaskSessionManager.kt` (user-authorized sessions, `RiskGuard` confirmation gates, duplicate detection, loop prevention, Emergency Stop)
+  - `ChatGPTNodeInspector.kt` & `ChatGPTResponseObserver.kt` (heuristic composer/send/stop/message role/Voice Mode inspector + streaming stability observer)
+  - `ChatGPTCommunicationBridge.kt` & `ResultFeedbackManager.kt` (diagnostic suite T01–T12 + clipboard/Accessibility return path)
+  - `AccessibilityExecutor.kt`, `ShizukuExecutor.kt`, `VisionFallbackExecutor.kt`, `ActionVerifier.kt`, `ErrorRecoveryManager.kt`, `PrototypeTaskRunner.kt`, `BridgeGraph.kt`, `BridgeEventLog.kt`
+  - Optional Shizuku `UserService` (`dev.rikka.shizuku:api:13.1.5`, `IShizukuShellService.aidl`, `ShizukuShellService.kt`, `ShizukuCommandValidator.kt`, `ShizukuManager.kt`) — avoids deprecated `Shizuku#newProcess`; falls back cleanly to Accessibility Service when absent or disconnected.
+  - Diagnostics UI: **Settings → ChatGPT Bridge (Experimental)** (`ChatGPTBridgeScreen.kt`).
+- **Docs added:** [docs/CHATGPT_BRIDGE_FEASIBILITY.md](docs/CHATGPT_BRIDGE_FEASIBILITY.md), [docs/LUIMAS_V1_PROTOCOL.md](docs/LUIMAS_V1_PROTOCOL.md), [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Automated verification:** `:app:assembleDebug` succeeded (180 MB debug-signed APK, SHA-256 `ec237f9880fa01aae0d5b7466482f8466b6217d8838b9935b88cfe3e0ca8fabe`); `:app:testDebugUnitTest` passed **2,002 tests** (0 failures, 0 errors, 1 skipped; **23/23** new `com.phoneuse.bridge.*` tests).
+- **Physical device tests:** **NOT TESTED** on OnePlus 12R (Android 16) yet. Follow the checklist in `docs/CHATGPT_BRIDGE_TEST_REPORT.md` and copy redacted logs from the diagnostic screen.

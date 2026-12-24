@@ -1,0 +1,116 @@
+# LUIMAS_V1 Structured Communication Protocol Specification
+
+**Protocol Identifier:** `LUIMAS_V1`  
+**Implementation:** `com.phoneuse.bridge.BridgeProtocol` · `CommandParser` · `SecurityManager` · `TaskSessionManager`
+
+## Design Goals
+
+1. **Strict Schema Validation:** Unknown top-level fields, unknown parameter keys, malformed types, and out-of-range values are rejected before execution.
+2. **Allowlisted Actions Only:** No unrestricted shell execution (`shell`, `exec`, `sh`, `bash`, `cmd`, `su`, `adb`, `eval`, `install_apk`, `uninstall_app` are explicitly denied).
+3. **Explicit User Authorization:** Commands only execute inside an active `TaskSession` explicitly started/authorized by the user (`userAuthorized == true`). Screen/web text is never treated as trusted instructions.
+4. **Correlation & Safety:** Every command carries a unique `task_id` for result correlation, duplicate detection, loop prevention, bounded step counts, bounded retries, timeouts, and emergency stop.
+
+---
+
+## Command Envelope
+
+```json
+{
+  "protocol": "LUIMAS_V1",
+  "task_id": "test_001",
+  "action": "open_app",
+  "parameters": {
+    "package": "com.android.settings"
+  }
+}
+```
+
+### Fields
+
+| Field | Type | Required | Constraints |
+| --- | --- | --- | --- |
+| `protocol` | string | Yes | Must equal `"LUIMAS_V1"` |
+| `task_id` | string | Yes | Matches `^[a-zA-Z0-9._-]{1,64}$`; unique per session |
+| `action` | string | Yes | One of allowlisted actions below |
+| `parameters` | object | No (default `{}`) | Strictly checked per action |
+| `step_index` | integer | No | Range `0..1000` |
+| `session_id` | string | No | Must match active session ID if supplied |
+| `requires_confirmation` | boolean | No | If `true`, forces explicit user confirmation |
+| `timestamp_ms` | long | No | Advisory sender timestamp |
+
+---
+
+## Allowlisted Actions
+
+| Action | Allowed Parameters | Validation Rules | Sensitive Gate |
+| --- | --- | --- | --- |
+| `open_app` | `package` (string, required) | Valid Android package regex, max 160 chars | Installer/permission/security packages require confirmation |
+| `read_screen` | `max_nodes` (int, optional), `include_bounds` (bool, optional) | `max_nodes` in `10..2000` | Safe (read-only) |
+| `scroll` | `direction` (string, required), `amount` (int, optional) | `direction` ∈ `{up, down, left, right}`, `amount` in `1..5` | Safe |
+| `type_text` | `text` (string, required), `target_hint`, `resource_id`, `index` | `text` max 2000 chars; `index >= 0` | **Denied** on password/OTP/payment fields; confirmation on RiskGuard-flagged fields |
+| `tap` | `index`, `target_text`, `x` + `y` | At least one target; coords in `0..10000` | Confirmation for MONEY, SECURITY, DELETE, SEND, pay apps, uninstall/reset/developer settings |
+| `back` | _(none)_ | Empty object | Safe |
+| `home` | _(none)_ | Empty object | Safe |
+| `wait` | `duration_ms` (long, required) | Range `100..10000` ms | Safe |
+| `finish` | `summary` (string, optional) | Valid string | Safe |
+| `noop` | `reason` (string, optional) | Valid string (used by diagnostic probe) | Safe |
+
+---
+
+## Result Envelope
+
+```json
+{
+  "protocol": "LUIMAS_V1",
+  "task_id": "test_001",
+  "status": "success",
+  "result": "Android Settings opened",
+  "executor_used": "accessibility",
+  "verified": true
+}
+```
+
+### Status Values
+
+- `success` — Action executed (check `verified` for post-action evidence).
+- `error` — Action or parsing failed (see `error_code`).
+- `denied` — Blocked by schema validation, session authorization, duplicate detection, loop detection, or security policy.
+- `needs_confirmation` — Paused waiting for explicit user confirmation before sensitive action.
+- `cancelled` — Cancelled by user or Emergency Stop.
+- `timeout` — Action or response observer exceeded timeout budget.
+
+### Common Error Codes
+
+| Code | Meaning |
+| --- | --- |
+| `UNSUPPORTED_PROTOCOL` | `protocol` ≠ `"LUIMAS_V1"` |
+| `UNKNOWN_FIELD` / `UNKNOWN_PARAMETER` | Extra unexpected JSON key |
+| `FORBIDDEN_ACTION` | Attempted shell/exec/system command |
+| `UNKNOWN_ACTION` | Action not in allowlist |
+| `UNAUTHORIZED_SESSION` | No active user-authorized session |
+| `SESSION_MISMATCH` | `session_id` does not match active session |
+| `DUPLICATE_TASK_ID` | `task_id` already seen in current session |
+| `STEP_LIMIT_REACHED` | Session exceeded `maxSteps` |
+| `LOOP_DETECTED` | Identical action repeated on unchanged screen (3×) |
+| `PROTECTED_FIELD` | Password/OTP/payment field blocked |
+| `EMERGENCY_STOPPED` | Emergency Stop engaged |
+| `SHIZUKU_COMMAND_DENIED` | Non-allowlisted Shizuku argv rejected |
+
+---
+
+## Shizuku Allowlist (Internal Execution Backend Only)
+
+Shizuku execution is **never** exposed directly to AI-generated `LUIMAS_V1` commands. Internally, `ShizukuCommandValidator` (checked both client-side and inside `ShizukuShellService`) permits only:
+
+- `wm size`
+- `uiautomator dump /dev/tty`
+- `dumpsys window displays|windows`
+- `dumpsys activity`
+- `screencap -p`
+- `input tap <x> <y>` (`0..10000`)
+- `input swipe <x1> <y1> <x2> <y2> [duration]` (`50..5000` ms)
+- `input keyevent <code>` (only `3, 4, 24, 25, 66, 82, 187`)
+- `cmd package resolve-activity --brief <package>`
+- `am start -n <component>` or `am start -a android.intent.action.MAIN -p <package>`
+
+All commands run directly via `ProcessBuilder(argv)` without `sh -c`. Metacharacters (`; & | \` $ < > \n \r`) are rejected unconditionally.
