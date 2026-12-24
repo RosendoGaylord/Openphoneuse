@@ -47,6 +47,7 @@ data class DiagnosticTestResult(
     val backend: ExecutionBackend = ExecutionBackend.ACCESSIBILITY,
     val durationMs: Long = 0L,
     val timestampMs: Long = System.currentTimeMillis(),
+    val testRunId: String? = null,
 )
 
 data class BridgeScreenState(

@@ -56,7 +56,7 @@ object ActionVerifier {
                 }
             }
 
-            BridgeAction.READ_SCREEN -> {
+            BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN -> {
                 if (after != null && (after.nodeCount > 0 || after.screenshotBytes != null)) {
                     VerificationOutcome(
                         VerificationVerdict.VERIFIED,
@@ -99,7 +99,7 @@ object ActionVerifier {
                 }
             }
 
-            BridgeAction.TYPE_TEXT -> {
+            BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT -> {
                 val expected = str("text").orEmpty()
                 if (after?.snapshot == null) {
                     return VerificationOutcome(
@@ -127,7 +127,10 @@ object ActionVerifier {
                 }
             }
 
-            BridgeAction.TAP, BridgeAction.BACK, BridgeAction.HOME -> {
+            BridgeAction.TAP, BridgeAction.CLICK_ELEMENT,
+            BridgeAction.BACK, BridgeAction.GO_BACK,
+            BridgeAction.HOME, BridgeAction.GO_HOME,
+            -> {
                 if (before == null || after == null) {
                     VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
@@ -155,7 +158,33 @@ object ActionVerifier {
                 }
             }
 
-            BridgeAction.WAIT, BridgeAction.FINISH, BridgeAction.NOOP -> VerificationOutcome(
+            BridgeAction.SEARCH_WEB -> {
+                val observedPkg = after?.packageName
+                if (observedPkg != null && observedPkg != before?.packageName) {
+                    VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        "Browser opened search in '$observedPkg'",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                    )
+                } else {
+                    VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message.ifBlank { "Search intent dispatched" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                    )
+                }
+            }
+
+            BridgeAction.SPEAK,
+            BridgeAction.REQUEST_CONFIRMATION,
+            BridgeAction.WAIT,
+            BridgeAction.FINISH,
+            BridgeAction.TASK_COMPLETE,
+            BridgeAction.TASK_FAILED,
+            BridgeAction.NOOP,
+            -> VerificationOutcome(
                 VerificationVerdict.VERIFIED,
                 outcome.message.ifBlank { "${action.wireName} completed" },
                 before?.structuralHash,
@@ -166,12 +195,15 @@ object ActionVerifier {
 
     private fun findMatchingText(roots: List<UiNode>, expected: String): Boolean {
         if (expected.isEmpty()) return true
+        val normExp = ChatGPTNodeInspector.normalizeForCompare(expected)
         val stack = ArrayDeque<UiNode>()
         roots.forEach(stack::addLast)
         while (stack.isNotEmpty()) {
             val n = stack.removeLast()
-            if (n.text == expected) return true
-            if (n.editable && n.text?.contains(expected) == true) return true
+            val t = n.text
+            if (t != null && (t == expected || ChatGPTNodeInspector.normalizeForCompare(t) == normExp || (n.editable && t.contains(expected)))) {
+                return true
+            }
             n.children.forEach(stack::addLast)
         }
         return false

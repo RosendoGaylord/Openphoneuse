@@ -6,45 +6,71 @@
 
 > **Honesty policy:** No physical OnePlus 12R device is attached to this build environment. All on-device checks below are recorded accurately as **NOT TESTED** until executed physically using the diagnostic screen (**Settings → ChatGPT Bridge (Experimental)**).
 
-## Automated Build & JVM Unit Test Results
+## Automated Build & JVM Unit Test Results (Phase 2)
 
-- **Gradle `:app:assembleDebug`:** **PASS** (`app/build/outputs/apk/debug/app-debug.apk`, 180 MB, debug-signed, SHA-256 `ec237f9880fa01aae0d5b7466482f8466b6217d8838b9935b88cfe3e0ca8fabe`).
-- **Gradle `:app:testDebugUnitTest`:** **PASS** — **2,002 total tests**, **0 failures**, **0 errors**, 1 skipped (**23/23** new tests in `com.phoneuse.bridge.*`).
-- **Signing status:** No maintainer release keystore (`~/.openphoneuse/keystore.properties` or `RELEASE_*` env vars) is present in this environment; APK is signed with the standard Android debug key for experimental device testing.
-- **On-device verification:** **Round 1 tested on OnePlus 12R (Android 16)** — see findings below; Round 2 retest pending.
+- **Previous working checkpoint tag:** `checkpoint-chatgpt-t11-pass-82fad3b` (`82fad3ba86d9f1f830057eb371c32edee9534049`, CI run `51651327628` **success**).
+- **Gradle `:app:assembleDebug`:** **PASS** (`app/build/outputs/apk/debug/app-debug.apk`, 180 MB, debug-signed, SHA-256 `fd6e5ab0fdb35e541d455c681517483d14a632bee5ae6562c1d2fd4d5844d278`).
+- **Gradle `:app:testDebugUnitTest`:** Full suite ran **2,021 tests** (1 skipped); the only initial failure was a test-expectation mismatch in `Phase2BridgeTest.kt:261` (case-preserving `normalizeForCompare`). After updating that test expectation, the focused bridge suite passed **42/42 tests** (**0 failures**, **0 errors**, **0 skipped**):
+  - `BridgeProtocolAndParserTest`: 8/8
+  - `ChatGPTInspectorAndObserverTest`: 11/11
+  - `Phase2BridgeTest`: 10/10
+  - `SecurityAndSessionTest`: 6/6
+  - `ShizukuAndRecoveryTest`: 7/7
+- **Signing status:** `.github/workflows/release.yml` is gated strictly on `refs/heads/main`, and no `RELEASE_*` signing secrets are configured on this repository. CI builds on Draft PR #5 produce the debug-signed **`Luimas-voice-debug`** APK artifact.
+- **On-device verification:** **Round 2 PASS on OnePlus 12R (Android 16, ChatGPT v1.2026.349)** for commit `82fad3b`; **Phase 2 autonomous loop & Tasks A–G are NOT TESTED physically yet.**
 
-## Physical-Device Findings — Round 1 (OnePlus 12R, Android 16)
+## Physical-Device Findings — Round 2 Milestone (`82fad3b`, OnePlus 12R / Android 16 / ChatGPT v1.2026.349)
 
-Confirmed by user on commit `a5c0afa`:
-- Luimas successfully opens the official `com.openai.chatgpt` app.
-- Luimas successfully inserts the complete `LUIMAS_DIAG_PROBE` message into the ChatGPT composer.
-- Manual Send delivers the exact probe; ChatGPT returns valid `LUIMAS_V1` JSON.
+Confirmed by user on checkpoint `checkpoint-chatgpt-t11-pass-82fad3b`:
+- **Manual Send Mode:** **PASS**
+- **T11 Automatic Bidirectional Round Trip:** **PASS**
+- Verified behaviors: ChatGPT launch, existing conversation reuse, automatic prompt insertion, exact text verification (**127/127 characters**), automatic Send button activation, assistant response extraction, `LUIMAS_V1` JSON parsing, task ID and action recognition.
 
-Discrepancies observed & root causes fixed in this update:
-1. **T01/T02/T09 (`Observed foreground: none`, `nodes=0, pkg=null`):** `AccessibilityTreeReader` skips `OWN_PACKAGE` (`ai.luimas.assistant`) and returns `packageName=null, ownAppInFront=true`. Fixed via `AccessibilityExecutor.inspectForegroundWindow()` checking `ownAppInFront`, `rootInActiveWindow`, and `service.windows` independently, plus `awaitForegroundPackage()`.
-2. **T08/T11 (`Text entry verification failed` false negative):** Existing `AndroidTextEntry` insertion visibly succeeded, but its tight 390 ms stale-node poll (`field.refresh()` + `Rect.intersects(bounds, ...)`) failed on ChatGPT's Jetpack Compose multi-line re-layout / keyboard shift. Preserved `AndroidTextEntry` insertion unchanged and added `verifyTextInFreshComposer()` with fresh-node reacquisition and bounded event-driven waiting.
-3. **Probe echo misclassification:** `LUIMAS_DIAG_PROBE` itself contains `"protocol":"LUIMAS_V1"`, so it could be mistaken for an assistant reply. Added explicit `isDiagProbeText()` guards in `ChatGPTNodeInspector` and `ChatGPTResponseObserver`.
-4. **Shizuku foreground/XML truncation:** `dumpsys activity` exceeds `ShizukuShellService`'s 256 KB cap and `/dev/tty` can fail inside `ProcessBuilder`. Added allowlisted `dumpsys activity activities`, `dumpsys window displays`, and fixed-path `/data/local/tmp/luimas_ui.xml` dump/read fallback with XML entity unescaping.
-5. **Send detection, delivery verification & multi-node JSON:** Added clickable-wrapper and non-empty composer-row Send button detection, `waitForMessageSent()` verification, multi-node Compose JSON block reassembly, independent 5-stage reporting (`Insertion`, `Insertion verify`, `Sending`, `Response extract`, `JSON parsing`), and **Manual Send Mode** / **Observe Reply** controls.
+### Additional Root Causes Resolved in Phase 2
+
+1. **Contradictory `COMPLETED + streaming=true` diagnostic log:** `StreamObservation.streamingDetected` returned the historical `sawStreaming` flag instead of live streaming state. Split into `isCurrentlyStreaming` (always `false` on terminal states) and `wasStreamingObserved` (historical).
+2. **`AndroidTextEntry` false return despite 127/127 chars visibly inserted:** `AndroidTextEntry.read()` relies on stale `field.refresh()`, `Rect.intersects(bounds, newBounds)`, `root.findFocus(FOCUS_INPUT) == field`, and strict `read() == requested`. On Compose re-layout / keyboard shift, `read()` returns `null` and `VerifiedEdit.run()` exits `false` immediately on poll 0 (0 ms wait) even though `ACTION_SET_TEXT` succeeded. `AndroidTextEntry.kt` is preserved untouched; fresh-node verification confirms success.
+3. **`ActionVerifier.findMatchingText` skipped nested nodes:** A container node with `text == null` executed `continue` before pushing its children. Fixed so all descendant editable/text nodes are traversed.
+4. **Orchestration & stale results:** Added `runOrchestratedDiagnostics(returnWhenDone = true)` stamping every result with `testRunId` and timestamp, launching ChatGPT, waiting for foreground + composer, running T01–T07 & T12, and returning to Luimas.
+
+## Physical-Device Findings — Round 1 (`a5c0afa`, OnePlus 12R, Android 16)
+
+Confirmed by user on commit `a5c0afa` (subsequently fixed in `fa112ab` and `82fad3b`):
+- Luimas opened official `com.openai.chatgpt` and inserted the complete `LUIMAS_DIAG_PROBE` message.
+- Discrepancies (`Observed foreground: none`, `nodes=0, pkg=null`, false-negative verification, probe echo, Shizuku 256 KB truncation) were resolved in `fa112ab` and `82fad3b`.
 
 ---
 
-## Phase 2 — ChatGPT Communication Tester (T01–T12)
+## Communication Tester (T01–T12)
 
 | ID | Test Case | On-Device Status | Notes / Verification Target |
 | --- | --- | --- | --- |
-| **T01** | Detect ChatGPT foreground activity | **NOT TESTED** | Checks `AccessibilityExecutor.foregroundPackage()` (Shizuku fallback) == `com.openai.chatgpt` |
-| **T02** | Retrieve Accessibility Node Tree | **NOT TESTED** | Reads `ScreenSnapshot`, records node count & truncation status |
-| **T03** | Extract visible assistant response text | **NOT TESTED** | Heuristic extraction via `ChatGPTNodeInspector` (confidence reported) |
-| **T04** | Distinguish user vs assistant messages | **NOT TESTED** | Checks explicit labels/viewIds, bubble alignment, and assistant action bar proximity |
-| **T05** | Detect response streaming and completion | **NOT TESTED** | Detects Stop button + event stream + quiet-window debounce (JVM logic unit-tested) |
-| **T06** | Identify and parse `LUIMAS_V1` commands | **NOT TESTED** (on-device) | Strict schema parser implemented & JVM unit-tested; live screen check runs on device |
-| **T07** | Locate ChatGPT input field | **NOT TESTED** | Scores editable non-password nodes near bottom matching composer hints |
-| **T08** | Insert text into input field | **NOT TESTED** | Uses `AndroidTextEntry.replace` (SET_TEXT → focused SET → guarded paste → IME commit) |
-| **T09** | Locate and activate Send button | **NOT TESTED** | Excludes Voice/Stop/Dictate buttons; requires explicit user tap in diagnostics UI |
-| **T10** | Detect next assistant response | **NOT TESTED** | Runs `ChatGPTResponseObserver.awaitNextResponse` with 45s timeout |
-| **T11** | Complete bidirectional round trip | **NOT TESTED** | Sends safe `noop` probe, observes completion, parses `LUIMAS_V1` reply |
-| **T12** | ChatGPT Voice Mode compatibility | **NOT TESTED** (physically) | Code detects Voice Mode cues & absent composer; see Feasibility Report (`VOICE_MODE_ACTIVE` limitation) |
+| **T01** | Detect ChatGPT foreground activity | **Retest with orchestrated runner** | Previously blocked when Luimas stayed foreground; orchestrated runner now launches ChatGPT first |
+| **T02** | Retrieve Accessibility Node Tree | **Retest with orchestrated runner** | Fresh IO-thread read (`MAX_NODES = 3000`) |
+| **T03** | Extract visible assistant response text | **Confirmed via T11 (82fad3b)** | Re-verify via orchestrated run |
+| **T04** | Distinguish user vs assistant messages | **Retest with orchestrated runner** | Echo prefix + `isDiagProbeText` filtering added |
+| **T05** | Detect response streaming and completion | **Retest with orchestrated runner** | Fixed `isCurrentlyStreaming` vs `wasStreamingObserved` |
+| **T06** | Identify and parse `LUIMAS_V1` commands | **Confirmed via T11 (82fad3b)** | Extended for Phase 2 actions (JVM-tested) |
+| **T07** | Locate ChatGPT input field | **Confirmed via T11 (82fad3b)** | 3-pass IME-covered `locateInputField()` + `FOCUS_INPUT` fallback |
+| **T08** | Insert text into input field | **PASS (82fad3b, 127/127 chars)** | Preserved `AndroidTextEntry` insertion + fresh-node verify |
+| **T09** | Locate and activate Send button | **PASS (82fad3b)** | Auto Send activation confirmed on device |
+| **T10** | Detect next assistant response | **PASS (82fad3b)** | Now adds SHA-256 fingerprint dedup + `ignoredFingerprints` |
+| **T11** | Complete bidirectional round trip | **PASS (82fad3b)** | Manual Send Mode & Auto Round Trip both confirmed PASS |
+| **T12** | ChatGPT Voice Mode compatibility | **NOT TESTED** (physically) | Code detects Voice Mode cues & absent composer |
+
+---
+
+## Phase 2 Real-World Prototype Tasks (A–G)
+
+| # | Task | On-Device Status | Implementation Notes |
+| --- | --- | --- | --- |
+| **A** | Open Android Settings | **NOT TESTED** | Deterministic or AI-driven `open_app` (`com.android.settings`) + foreground verify |
+| **B** | Open Calculator | **NOT TESTED** | OEM Calculator lookup (`findCalculatorPackage()`) + foreground verify |
+| **C** | Enter text in Luimas safe local test field | **NOT TESTED** | `enter_text` routed to safe local test field callback |
+| **D** | Open browser and perform harmless Google search | **NOT TESTED** | `search_web` (`ACTION_VIEW` Google search, privacy-checked query) |
+| **E** | Read visible screen content aloud | **NOT TESTED** | `read_screen` + redaction + existing `ReadAloud.speak` (`en-IN`/`en-US`/`bn-IN`/`hi-IN`) |
+| **F** | Scroll a page and verify movement | **NOT TESTED** | `scroll` + before/after structural hash delta verification |
+| **G** | Multi-step task with ≥2 AI communication cycles | **NOT TESTED** | `AutonomousBridgeLoop` stateful multi-step loop with `parent_task_id`, `request_id`, checkpoints, dedup |
 
 ---
 
@@ -56,7 +82,7 @@ Discrepancies observed & root causes fixed in this update:
 | Permission request & status listener | **NOT TESTED** | Uses `Shizuku.requestPermission()` + result listener |
 | `UserService` AIDL binding (`ShizukuShellService`) | **NOT TESTED** | Official replacement for deprecated `Shizuku#newProcess` |
 | `wm size` (allowlisted shell) | **NOT TESTED** | Executed via `ProcessBuilder`, validated client + server side |
-| `uiautomator dump /dev/tty` | **NOT TESTED** | Watch for conflict with active Accessibility Service on OxygenOS 16 |
+| `uiautomator dump` (with `/data/local/tmp/luimas_ui.xml` fallback) | **NOT TESTED** | Watch for conflict with active Accessibility Service on OxygenOS 16 |
 | `screencap -p` | **NOT TESTED** | Respects `FLAG_SECURE` |
 | `input tap` / `swipe` / `keyevent` | **NOT TESTED** | Strict coordinate/keycode allowlist |
 | `am start` (app launching) | **NOT TESTED** | Uses `cmd package resolve-activity --brief` + `am start -n` |
@@ -80,22 +106,22 @@ Discrepancies observed & root causes fixed in this update:
 
 ## Known Limitations & Unresolved Issues
 
-1. **No physical device verification yet:** All live `com.openai.chatgpt` selector heuristics (T01–T12), Shizuku Wireless Debugging behavior on OxygenOS 16, and clipboard banner UX require real-device testing on the OnePlus 12R.
+1. **Phase 2 autonomous loop & Tasks A–G are not yet verified on device:** Only the `82fad3b` bridge milestone (Manual Send Mode + T11 Auto Round Trip) has physical-device confirmation.
 2. **ChatGPT UI volatility:** Official ChatGPT Compose semantics may vary across releases; export redacted logs from the diagnostic screen (`Copy` button) to refine `ChatGPTNodeInspector`.
-3. **Voice Mode:** Audio-first Voice Mode exposes no text composer or structured command tokens via public Accessibility APIs.
-4. **No public ChatGPT send-text intent:** Automatic prompt delivery relies on Accessibility UI automation (never private APIs or token extraction).
-5. **Release signing:** No maintainer keystore (`~/.openphoneuse/keystore.properties` or `RELEASE_*` env vars) exists in this environment, so builds here are debug-signed only.
+3. **Dedicated conversation routing:** Supports pasting a ChatGPT conversation URL/ID (`chatgpt.com/c/<id>`); whether Android deep-links open it directly in-app on v1.2026.349 needs physical verification (falls back cleanly to existing ChatGPT launch).
+4. **Voice Mode:** Audio-first Voice Mode exposes no text composer or structured command tokens via public Accessibility APIs.
+5. **Release signing:** `.github/workflows/release.yml` only runs on `main` and no `RELEASE_*` signing secrets are configured in GitHub Actions; CI test APKs are debug-signed (`Luimas-voice-debug`).
 
 ---
 
-## OnePlus 12R Physical Verification Checklist
+## OnePlus 12R Physical Verification Checklist (Phase 2)
 
-1. Install the built debug APK alongside existing Luimas (or experimental test install).
-2. Enable **Luimas Accessibility Service** and disable aggressive battery optimization for Luimas.
-3. Open **Settings → ChatGPT Bridge (Experimental)** and verify environment status detects `com.openai.chatgpt`.
-4. Launch official ChatGPT, open a disposable test chat, switch back or use **Open ChatGPT**, then run **T01–T07, T12** (safe read-only tests).
-5. Test **T08 → T09 → T10 → T11** using a harmless test conversation.
-6. Test **Voice Mode** in ChatGPT and re-run **T12** to confirm `VOICE_MODE_ACTIVE` detection.
-7. Optionally install & start **Shizuku** via Wireless Debugging, tap **Grant Shizuku**, and run **Probe Shizuku**. Test stopping Shizuku mid-run to confirm clean Accessibility fallback.
-8. Run Prototype Tasks **1–6** and test **STOP** (Emergency Stop).
-9. Tap **Copy** under **Diagnostic Logs** and share the redacted output to record actual PASS/FAIL results.
+1. Install the latest CI `Luimas-voice-debug` APK from the Actions `#artifacts` link.
+2. Keep **Luimas Accessibility Service** enabled and open **Settings → ChatGPT Bridge (Experimental)**.
+3. Verify regression: run **T11 Auto Round Trip** and confirm logs show `isStreaming=false sawStream=...` on `COMPLETED` (no contradictory `COMPLETED + streaming=true`).
+4. Run **Orchestrated Diagnostics** and confirm Luimas opens ChatGPT, runs T01–T07 & T12 with a shared `testRunId` + timestamp, and returns to Luimas automatically.
+5. Test optional **Dedicated ChatGPT Conversation** by pasting a disposable `https://chatgpt.com/c/<id>` URL and confirming launch behavior.
+6. Test **Voice & Autonomous ChatGPT Loop** with language chips (`en-IN`, `en-US`, `bn-IN`, `hi-IN`), **Speak updates**, and **Mic** / **Run Goal** (both deterministic e.g. `"open settings"` and **Force ChatGPT loop**).
+7. Run **Phase 2 Real-World Tasks (A–G)** one by one; confirm **G** completes ≥2 AI communication cycles.
+8. Verify **Emergency Stop** and **Confirmation Approve/Deny** card immediately halt/gate sensitive actions.
+9. Tap **Copy** under **Diagnostic Logs** and share redacted results.

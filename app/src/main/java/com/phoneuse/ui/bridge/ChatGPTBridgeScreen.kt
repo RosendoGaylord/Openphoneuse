@@ -1,10 +1,13 @@
 package com.phoneuse.ui.bridge
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,22 +48,38 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.phoneuse.app.ReadAloud
+import com.phoneuse.bridge.AutonomousLoopState
 import com.phoneuse.bridge.BridgeConstants
 import com.phoneuse.bridge.BridgeEventLog
 import com.phoneuse.bridge.BridgeGraph
+import com.phoneuse.bridge.BridgePrefs
 import com.phoneuse.bridge.DiagnosticStatus
 import com.phoneuse.bridge.DiagnosticTestId
+import com.phoneuse.bridge.Phase2TestTask
 import com.phoneuse.bridge.PrototypeTask
 import com.phoneuse.bridge.RoundTripStage
 import com.phoneuse.bridge.ShizukuState
 import com.phoneuse.bridge.StageStatus
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.voice.VoiceRecognizer
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val VOICE_LANG_CHOICES = listOf(
+    "en-IN" to "EN-IN",
+    "en-US" to "EN-US",
+    "bn-IN" to "BN-IN",
+    "hi-IN" to "HI-IN",
+)
 
 /**
- * Experimental diagnostics & test console for the official ChatGPT Android bridge,
- * optional Shizuku backend, LUIMAS_V1 protocol, and Phase 6 prototype tasks.
+ * Experimental diagnostics & Phase 2 autonomous control console for the official ChatGPT
+ * Android bridge, optional Shizuku backend, LUIMAS_V1 protocol, voice loop, and prototype tasks.
  */
 @Composable
 fun ChatGPTBridgeScreen(
@@ -76,6 +95,7 @@ fun ChatGPTBridgeScreen(
     val shizukuStatus by graph.shizukuManager.status.collectAsState()
     val testResults by graph.bridge.diagnosticResults.collectAsState()
     val stageReports by graph.bridge.stageReports.collectAsState()
+    val loopSnap by graph.autonomousLoop.snapshot.collectAsState()
     val logs by BridgeEventLog.flow.collectAsState()
 
     var chatGptInfo by remember { mutableStateOf(graph.bridge.queryChatGPTPackage()) }
@@ -85,10 +105,47 @@ fun ChatGPTBridgeScreen(
     var shizukuProbeOutput by remember { mutableStateOf("") }
     var sendFeedbackToChatGpt by remember { mutableStateOf(false) }
 
-    DisposableEffect(graph) {
-        graph.shizukuManager.refreshStatus()
-        onDispose { }
+    var dedicatedConvInput by remember { mutableStateOf(graph.prefs.dedicatedConversationId) }
+    var goalInput by remember { mutableStateOf("") }
+    var forceChatGptLoop by remember { mutableStateOf(false) }
+    var speakProgress by remember { mutableStateOf(graph.prefs.speakProgress) }
+    var selectedLang by remember { mutableStateOf(graph.prefs.voiceLanguageTag) }
+    var voicePartial by remember { mutableStateOf("") }
+    var isListening by remember { mutableStateOf(false) }
+
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
+
+    val recognizer = remember(context) {
+        VoiceRecognizer(
+            context = context,
+            onText = { heard ->
+                isListening = false
+                voicePartial = ""
+                goalInput = heard
+                Toast.makeText(context, "Heard: $heard", Toast.LENGTH_SHORT).show()
+            },
+            onPartial = { p -> voicePartial = p },
+            onInterrupted = { },
+            onAudioActivity = { },
+        )
     }
+
+    DisposableEffect(graph, recognizer) {
+        graph.shizukuManager.refreshStatus()
+        onDispose {
+            recognizer.destroy()
+        }
+    }
+
+    val loopRunning = loopSnap.state in setOf(
+        AutonomousLoopState.PLANNING,
+        AutonomousLoopState.AWAITING_CHATGPT,
+        AutonomousLoopState.VALIDATING,
+        AutonomousLoopState.EXECUTING,
+        AutonomousLoopState.VERIFYING,
+        AutonomousLoopState.AWAITING_CONFIRMATION,
+        AutonomousLoopState.RETURNING_RESULT,
+    )
 
     Column(
         modifier = modifier
@@ -98,20 +155,12 @@ fun ChatGPTBridgeScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         // Header
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) {
                 Text("‹ Back", color = c.accentText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.weight(1f))
-            Text(
-                "ChatGPT Bridge",
-                color = c.text,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Text("ChatGPT Bridge", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = {
                 chatGptInfo = graph.bridge.queryChatGPTPackage()
@@ -121,15 +170,11 @@ fun ChatGPTBridgeScreen(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Experimental · Non-root · Official com.openai.chatgpt (unmodified)",
-            color = c.textSub,
-            fontSize = 12.sp,
-        )
+        Spacer(Modifier.height(4.dp))
+        Text("Phase 2 · Non-root · Official com.openai.chatgpt (unmodified)", color = c.textSub, fontSize = 12.sp)
         Spacer(Modifier.height(12.dp))
 
-        // Emergency stop bar
+        // Emergency Stop bar
         Row(
             Modifier
                 .fillMaxWidth()
@@ -147,7 +192,7 @@ fun ChatGPTBridgeScreen(
                     fontSize = 14.sp,
                 )
                 Text(
-                    busyLabel?.let { "Running: $it" } ?: "Idle · User authorization required for tasks",
+                    busyLabel?.let { "Running: $it" } ?: if (loopRunning) "Loop: ${loopSnap.state}" else "Idle · Authorization enforced",
                     color = c.textSub,
                     fontSize = 12.sp,
                 )
@@ -163,9 +208,11 @@ fun ChatGPTBridgeScreen(
                 Button(
                     onClick = {
                         graph.securityManager.triggerEmergencyStop("Emergency Stop pressed in Bridge UI")
+                        graph.autonomousLoop.cancel("Emergency Stop")
                         graph.sessionManager.cancelActive("Emergency Stop")
                         graph.accessibilityExecutor.cancelActive()
                         graph.shizukuExecutor.cancelActive()
+                        ReadAloud.stop()
                         emergencyStopped = true
                         busyLabel = null
                     },
@@ -176,10 +223,36 @@ fun ChatGPTBridgeScreen(
             }
         }
 
+        // Explicit confirmation card when sensitive action / request_confirmation pauses the loop
+        loopSnap.pendingConfirmation?.let { pending ->
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x22B06000))
+                    .border(1.dp, Color(0xFFB06000), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+            ) {
+                Text("Confirmation Required · ${pending.category}", color = Color(0xFFB06000), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(pending.reason, color = c.text, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { graph.autonomousLoop.answerConfirmation(true) }, modifier = Modifier.weight(1f)) {
+                        Text("Approve", fontSize = 13.sp)
+                    }
+                    OutlinedButton(onClick = { graph.autonomousLoop.answerConfirmation(false) }, modifier = Modifier.weight(1f)) {
+                        Text("Deny", color = c.danger, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
 
-        // Status Card
-        SectionTitle("Environment Status")
+        // Environment Status
+        SectionTitle("Environment & Dedicated Conversation")
         CardBox {
             StatusRow("Accessibility Service", if (a11yConnected) "Connected" else "Off", a11yConnected)
             StatusRow(
@@ -193,7 +266,31 @@ fun ChatGPTBridgeScreen(
                 shizukuStatus.isUsable,
             )
             Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = dedicatedConvInput,
+                onValueChange = { dedicatedConvInput = it },
+                label = { Text("Dedicated ChatGPT URL or ID (optional)") },
+                placeholder = { Text("Leave blank to reuse open chat") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val id = BridgePrefs.extractConversationId(dedicatedConvInput)
+                        graph.prefs.dedicatedConversationId = id
+                        dedicatedConvInput = id
+                        Toast.makeText(
+                            context,
+                            if (id.isNotEmpty()) "Dedicated conversation saved" else "Reusing existing open chat",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save Chat", fontSize = 12.sp, color = c.text)
+                }
                 OutlinedButton(
                     onClick = {
                         scope.launch {
@@ -206,11 +303,8 @@ fun ChatGPTBridgeScreen(
                     Text("Open ChatGPT", fontSize = 12.sp, color = c.text)
                 }
                 if (shizukuStatus.state == ShizukuState.PERMISSION_REQUIRED) {
-                    Button(
-                        onClick = { graph.shizukuManager.requestPermission() },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Grant Shizuku", fontSize = 12.sp)
+                    Button(onClick = { graph.shizukuManager.requestPermission() }, modifier = Modifier.weight(1f)) {
+                        Text("Grant", fontSize = 12.sp)
                     }
                 } else {
                     OutlinedButton(
@@ -225,25 +319,119 @@ fun ChatGPTBridgeScreen(
                         enabled = busyLabel == null,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Probe Shizuku", fontSize = 12.sp, color = c.text)
+                        Text("Probe Shizuku", fontSize = 11.sp, color = c.text)
                     }
                 }
             }
             if (shizukuProbeOutput.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    shizukuProbeOutput,
-                    color = c.textSub,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
+                Text(shizukuProbeOutput, color = c.textSub, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
         }
 
         Spacer(Modifier.height(16.dp))
 
-        // Safe local test field (Prototype Task #4)
-        SectionTitle("Safe Local Test Field (Task 4)")
+        // Phase 2 Voice Command & Continuous Bidirectional Loop
+        SectionTitle("Voice & Autonomous ChatGPT Loop")
+        CardBox {
+            OutlinedTextField(
+                value = goalInput,
+                onValueChange = { goalInput = it },
+                label = { Text("Task goal (type or speak)") },
+                placeholder = { Text("e.g. Open Settings or Open Android Settings and inspect") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (voicePartial.isNotBlank()) {
+                Text("Listening: $voicePartial", color = c.accentText, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((tag, label) in VOICE_LANG_CHOICES) {
+                    val active = selectedLang == tag
+                    OutlinedButton(
+                        onClick = {
+                            selectedLang = tag
+                            graph.prefs.voiceLanguageTag = tag
+                        },
+                    ) {
+                        Text(label, fontSize = 11.sp, color = if (active) c.accentText else c.textSub, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Force ChatGPT loop (skip local fast-path)", color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(checked = forceChatGptLoop, onCheckedChange = { forceChatGptLoop = it })
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Speak updates via TTS (ReadAloud)", color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Switch(checked = speakProgress, onCheckedChange = {
+                    speakProgress = it
+                    graph.prefs.speakProgress = it
+                })
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (isListening) {
+                            recognizer.cancel()
+                            isListening = false
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                Toast.makeText(context, "Grant microphone permission in Settings first", Toast.LENGTH_SHORT).show()
+                            } else {
+                                isListening = true
+                                recognizer.startCommand(selectedLang, 6, 4)
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (isListening) "Stop Mic" else "Speak Goal", fontSize = 12.sp, color = c.text)
+                }
+                Button(
+                    onClick = {
+                        val goal = goalInput.trim()
+                        if (goal.isEmpty()) {
+                            Toast.makeText(context, "Enter or speak a goal first", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        busyLabel = "Autonomous Loop"
+                        scope.launch {
+                            val res = graph.autonomousLoop.runGoal(goal, forceChatGPTLoop = forceChatGptLoop, speakUpdates = speakProgress)
+                            Toast.makeText(context, "${res.state}: ${res.lastResult.ifBlank { res.lastError }}", Toast.LENGTH_LONG).show()
+                            busyLabel = null
+                        }
+                    },
+                    enabled = busyLabel == null && !emergencyStopped,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Run Goal", fontSize = 12.sp)
+                }
+            }
+            if (loopSnap.parentTaskId.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "State=${loopSnap.state} · Parent=${loopSnap.parentTaskId} · Step=${loopSnap.stepIndex}/${loopSnap.maxSteps} · AI Cycles=${loopSnap.aiCyclesCompleted} · Checkpoints=${loopSnap.checkpoints.size}",
+                    color = c.textSub,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+                if (loopSnap.lastResult.isNotBlank()) {
+                    Text("Result: ${loopSnap.lastResult}", color = c.text, fontSize = 11.sp)
+                }
+                if (loopSnap.lastError.isNotBlank()) {
+                    Text("Error: ${loopSnap.lastError}", color = c.danger, fontSize = 11.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Safe Local Test Field
+        SectionTitle("Safe Local Test Field (Task C / Task 4)")
         CardBox {
             OutlinedTextField(
                 value = safeTestText,
@@ -255,12 +443,6 @@ fun ChatGPTBridgeScreen(
                     .fillMaxWidth()
                     .semantics { contentDescription = "Safe test field" },
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Used only for verifying LUIMAS_V1 text entry safely inside Luimas.",
-                color = c.textSub,
-                fontSize = 11.sp,
-            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -268,12 +450,6 @@ fun ChatGPTBridgeScreen(
         // Round-Trip Stage Breakdown & Manual-Send Diagnostic Mode
         SectionTitle("Round-Trip Stages & Manual-Send Mode")
         CardBox {
-            Text(
-                "Note: When running T01/T02 directly here, Luimas itself is in foreground. Use 'Open ChatGPT' or the modes below to test ChatGPT while keeping it in front.",
-                color = c.textSub,
-                fontSize = 11.sp,
-            )
-            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
@@ -293,7 +469,6 @@ fun ChatGPTBridgeScreen(
                 OutlinedButton(
                     onClick = {
                         busyLabel = "Observe Reply Only"
-                        Toast.makeText(context, "Opening ChatGPT to observe next reply", Toast.LENGTH_SHORT).show()
                         scope.launch {
                             val res = graph.bridge.observeOnlyManualResponse()
                             Toast.makeText(context, "${res.status}: ${res.summary}", Toast.LENGTH_LONG).show()
@@ -310,7 +485,6 @@ fun ChatGPTBridgeScreen(
             OutlinedButton(
                 onClick = {
                     busyLabel = "Live Tree Dump"
-                    Toast.makeText(context, "Opening ChatGPT to capture live node diagnostics…", Toast.LENGTH_SHORT).show()
                     scope.launch {
                         graph.bridge.captureChatGPTLiveComparison(launchIfNeeded = true)
                         Toast.makeText(context, "Live tree dump added to Diagnostic Logs", Toast.LENGTH_LONG).show()
@@ -322,7 +496,7 @@ fun ChatGPTBridgeScreen(
             ) {
                 Text("Capture Live ChatGPT Tree (A11y + Shizuku)", fontSize = 12.sp, color = c.text)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             for (stage in RoundTripStage.entries) {
                 val report = stageReports[stage]
                 val st = report?.status ?: StageStatus.PENDING
@@ -333,22 +507,12 @@ fun ChatGPTBridgeScreen(
                     StageStatus.BLOCKED -> Color(0xFFB06000)
                     StageStatus.PENDING, StageStatus.SKIPPED -> c.textSub
                 }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(stage.label, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text(report?.summary ?: "Not run", color = c.textSub, fontSize = 11.sp)
                     }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(stColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(stColor.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
                         Text(st.name, color = stColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -357,11 +521,26 @@ fun ChatGPTBridgeScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Communication Tester (T01–T12)
+        // Communication Tester (T01–T12) with Orchestration
         SectionTitle("Communication Tester (T01–T12)")
         CardBox {
+            Button(
+                onClick = {
+                    busyLabel = "Orchestrated T01–T07, T12"
+                    scope.launch {
+                        val runId = graph.bridge.runOrchestratedDiagnostics(returnWhenDone = true)
+                        Toast.makeText(context, "Orchestrated run $runId complete", Toast.LENGTH_SHORT).show()
+                        busyLabel = null
+                    }
+                },
+                enabled = busyLabel == null && !emergencyStopped,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Run Orchestrated (→ ChatGPT → Return)", fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                OutlinedButton(
                     onClick = {
                         busyLabel = "Read-only T01–T07, T12"
                         scope.launch {
@@ -372,7 +551,7 @@ fun ChatGPTBridgeScreen(
                     enabled = busyLabel == null && !emergencyStopped,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Run Safe Tests", fontSize = 12.sp)
+                    Text("Run Here", fontSize = 12.sp, color = c.text)
                 }
                 OutlinedButton(
                     onClick = {
@@ -398,40 +577,17 @@ fun ChatGPTBridgeScreen(
                     DiagnosticStatus.BLOCKED -> Color(0xFFB06000)
                     DiagnosticStatus.NOT_TESTED -> c.textSub
                 }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val ts = r?.timestampMs?.let { synchronized(timeFmt) { timeFmt.format(Date(it)) } }.orEmpty()
+                val runMeta = r?.testRunId?.let { " · $it @ $ts" } ?: ""
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            "${id.code} · ${id.title}",
-                            color = c.text,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            r?.summary ?: "Not run yet",
-                            color = c.textSub,
-                            fontSize = 11.sp,
-                        )
+                        Text("${id.code} · ${id.title}", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${r?.summary ?: "Not run yet"}$runMeta", color = c.textSub, fontSize = 11.sp)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(badgeColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            status.name.replace('_', ' '),
-                            color = badgeColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(badgeColor.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                        Text(status.name.replace('_', ' '), color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
-                    Spacer(Modifier.width(4.dp))
                     TextButton(
                         onClick = {
                             busyLabel = id.code
@@ -450,8 +606,41 @@ fun ChatGPTBridgeScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Phase 6 Prototype Tasks
-        SectionTitle("Prototype Tasks (1–6)")
+        // Phase 2 Real-World Prototype Tests (A–G)
+        SectionTitle("Phase 2 Real-World Tasks (A–G)")
+        CardBox {
+            for (task in Phase2TestTask.entries) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${task.code}. ${task.title}", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(task.description, color = c.textSub, fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            busyLabel = "Task ${task.code}"
+                            scope.launch {
+                                val res = graph.prototypeRunner.executePhase2(
+                                    task = task,
+                                    safeFieldWriter = if (task == Phase2TestTask.C_SAFE_LOCAL_TEXT) {
+                                        { value -> safeTestText = value; safeTestText == value }
+                                    } else null,
+                                )
+                                Toast.makeText(context, "${res.status}: ${res.result}", Toast.LENGTH_LONG).show()
+                                busyLabel = null
+                            }
+                        },
+                        enabled = busyLabel == null && !emergencyStopped,
+                    ) {
+                        Text("Run", fontSize = 12.sp, color = c.text)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Phase 1 Prototype Tasks (1–6) preserved
+        SectionTitle("Phase 1 Prototype Tasks (1–6)")
         CardBox {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Insert result back into ChatGPT", color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -459,12 +648,7 @@ fun ChatGPTBridgeScreen(
             }
             Spacer(Modifier.height(6.dp))
             for (task in PrototypeTask.entries) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("${task.number}. ${task.title}", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text(task.description, color = c.textSub, fontSize = 11.sp)
@@ -513,9 +697,8 @@ fun ChatGPTBridgeScreen(
             if (logs.isEmpty()) {
                 Text("No diagnostic entries yet.", color = c.textSub, fontSize = 12.sp)
             } else {
-                val tail = logs.takeLast(40).joinToString("\n") { it.formatLine() }
                 Text(
-                    tail,
+                    logs.takeLast(50).joinToString("\n") { it.formatLine() },
                     color = c.textSub,
                     fontSize = 10.sp,
                     lineHeight = 14.sp,
@@ -563,18 +746,8 @@ private fun CardBox(content: @Composable () -> Unit) {
 @Composable
 private fun StatusRow(label: String, value: String, ok: Boolean) {
     val c = pu
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (ok) Color(0xFF1E8E3E) else Color(0xFFB06000)),
-        )
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (ok) Color(0xFF1E8E3E) else Color(0xFFB06000)))
         Spacer(Modifier.width(8.dp))
         Text(label, color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
         Text(value, color = c.textSub, fontSize = 12.sp)

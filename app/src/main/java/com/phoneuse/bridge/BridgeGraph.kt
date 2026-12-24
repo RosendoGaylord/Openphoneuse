@@ -4,14 +4,16 @@ import android.content.Context
 import com.phoneuse.bridge.shizuku.ShizukuManager
 
 /**
- * Lazy container for the experimental ChatGPT Android Communication Bridge.
+ * Lazy container for the experimental ChatGPT Android Communication Bridge (Phase 1 + Phase 2).
  * Kept isolated from [com.phoneuse.app.AppGraph] so existing Luimas workflows remain untouched
- * until the user explicitly opens the Bridge diagnostics screen.
+ * until the user explicitly opens the Bridge screen.
  */
 object BridgeGraph {
     @Volatile
     private var initialized = false
 
+    lateinit var prefs: BridgePrefs
+        private set
     lateinit var shizukuManager: ShizukuManager
         private set
     lateinit var accessibilityExecutor: AccessibilityExecutor
@@ -28,6 +30,10 @@ object BridgeGraph {
         private set
     lateinit var bridge: ChatGPTCommunicationBridge
         private set
+    lateinit var actionExecutor: BridgeActionExecutor
+        private set
+    lateinit var autonomousLoop: AutonomousBridgeLoop
+        private set
     lateinit var feedbackManager: ResultFeedbackManager
         private set
     lateinit var prototypeRunner: PrototypeTaskRunner
@@ -38,6 +44,7 @@ object BridgeGraph {
             synchronized(this) {
                 if (!initialized) {
                     val app = context.applicationContext
+                    prefs = BridgePrefs(app)
                     shizukuManager = ShizukuManager(app)
                     accessibilityExecutor = AccessibilityExecutor()
                     shizukuExecutor = ShizukuExecutor(shizukuManager)
@@ -54,9 +61,12 @@ object BridgeGraph {
                         securityManager = securityManager,
                         sessionManager = sessionManager,
                         errorRecoveryManager = errorRecoveryManager,
+                        prefs = prefs,
                     )
+                    actionExecutor = BridgeActionExecutor(app, bridge, prefs)
+                    autonomousLoop = AutonomousBridgeLoop(app, bridge, actionExecutor, prefs)
                     feedbackManager = ResultFeedbackManager(app)
-                    prototypeRunner = PrototypeTaskRunner(bridge, feedbackManager)
+                    prototypeRunner = PrototypeTaskRunner(bridge, feedbackManager, actionExecutor, autonomousLoop, prefs)
                     initialized = true
                 }
             }

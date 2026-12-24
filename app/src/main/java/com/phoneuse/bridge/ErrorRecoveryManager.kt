@@ -10,7 +10,12 @@ class ErrorRecoveryManager(
     private val maxRetries: Int = 2,
     private val baseBackoffMs: Long = 250L,
 ) {
-    private val nonIdempotentActions = setOf(BridgeAction.TYPE_TEXT, BridgeAction.TAP)
+    private val nonIdempotentActions = setOf(
+        BridgeAction.TYPE_TEXT,
+        BridgeAction.ENTER_TEXT,
+        BridgeAction.TAP,
+        BridgeAction.CLICK_ELEMENT,
+    )
 
     fun decide(
         action: BridgeAction,
@@ -69,16 +74,19 @@ class ErrorRecoveryManager(
     ): ExecutionBackend? {
         // Vision fallback is strictly read-only here (never blind autonomous taps without user review).
         val order = when (action) {
-            BridgeAction.READ_SCREEN -> listOf(
+            BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN -> listOf(
                 ExecutionBackend.ACCESSIBILITY,
                 ExecutionBackend.SHIZUKU,
                 ExecutionBackend.VISION_FALLBACK,
             )
-            BridgeAction.OPEN_APP, BridgeAction.SCROLL, BridgeAction.BACK, BridgeAction.HOME -> listOf(
+            BridgeAction.OPEN_APP, BridgeAction.SCROLL,
+            BridgeAction.BACK, BridgeAction.GO_BACK,
+            BridgeAction.HOME, BridgeAction.GO_HOME,
+            -> listOf(
                 ExecutionBackend.ACCESSIBILITY,
                 ExecutionBackend.SHIZUKU,
             )
-            BridgeAction.TAP -> listOf(ExecutionBackend.ACCESSIBILITY)
+            BridgeAction.TAP, BridgeAction.CLICK_ELEMENT -> listOf(ExecutionBackend.ACCESSIBILITY)
             else -> emptyList()
         }
         val idx = order.indexOf(current)

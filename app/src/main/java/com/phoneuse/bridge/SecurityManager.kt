@@ -15,14 +15,16 @@ sealed interface SecurityDecision {
 }
 
 /**
- * Enforces execution safety rules for ChatGPT-originated LUIMAS_V1 commands.
+ * Enforces execution safety and privacy rules for ChatGPT-originated LUIMAS_V1 commands.
  * Reuses Luimas's existing [RiskGuard] and [TextEntryPolicy].
  *
  * Guarantees:
  * - Commands execute only inside an explicitly user-authorized task session.
  * - Arbitrary screen text or web content is never treated as trusted instructions.
- * - Sensitive actions (payments, sends, deletes, installs, security settings, credentials)
- *   require explicit user confirmation.
+ * - Explicit confirmation required for: payments/purchases, ticket booking confirmations,
+ *   sending emails/messages, deleting files/data, sensitive security settings, and external
+ *   sharing of private data.
+ * - Passwords, OTPs, auth tokens, and sensitive screen contents are redacted before outbound transfer.
  * - Unrestricted shell execution is strictly prohibited.
  * - Emergency stop halts execution immediately.
  */
@@ -76,6 +78,13 @@ class SecurityManager {
         fun str(key: String) = (params[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
         return when (action) {
+            BridgeAction.REQUEST_CONFIRMATION -> {
+                if (userConfirmedSensitive) SecurityDecision.Allowed
+                else SecurityDecision.RequiresConfirmation(
+                    str("category")?.uppercase(Locale.ROOT) ?: "OTHER",
+                    str("reason") ?: "AI requested explicit confirmation before continuing",
+                )
+            }
             BridgeAction.OPEN_APP -> {
                 val pkg = str("package")?.lowercase(Locale.ROOT).orEmpty()
                 if (pkg in blockedInstallOrSecurityPackages) {
@@ -88,8 +97,8 @@ class SecurityManager {
                     SecurityDecision.Allowed
                 }
             }
-            BridgeAction.TYPE_TEXT -> {
-                val hint = listOfNotNull(str("target_hint"), str("resource_id"), targetLabel).joinToString(" ")
+            BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT -> {
+                val hint = listOfNotNull(str("target_hint"), str("content_desc"), str("resource_id"), targetLabel).joinToString(" ")
                 if (targetIsPasswordOrProtected || TextEntryPolicy.isProtected(hint)) {
                     return SecurityDecision.Denied(
                         "PROTECTED_FIELD",
@@ -100,50 +109,84 @@ class SecurityManager {
                 if (risk != null && risk.category in sensitiveCategories && !userConfirmedSensitive) {
                     SecurityDecision.RequiresConfirmation(
                         risk.category.name,
-                        "Typing into a ${risk.category.name.lowercase(Locale.ROOT)} control requires explicit confirmation",
+                        "Entering text into a ${risk.category.name.lowercase(Locale.ROOT)} control requires explicit confirmation",
                     )
                 } else {
                     SecurityDecision.Allowed
                 }
             }
-            BridgeAction.TAP -> {
-                val label = listOfNotNull(str("target_text"), targetLabel).joinToString(" ").trim()
+            BridgeAction.TAP, BridgeAction.CLICK_ELEMENT -> {
+                val label = listOfNotNull(str("target_text"), str("content_desc"), targetLabel).joinToString(" ").trim()
                 val risk = RiskGuard.match(label, currentPackage)
                 if (risk != null && risk.category in sensitiveCategories && !userConfirmedSensitive) {
                     return SecurityDecision.RequiresConfirmation(
                         risk.category.name,
-                        "Tapping '${label.take(60)}' classified as ${risk.category.name} requires explicit user confirmation",
+                        "Activating '${label.take(60)}' classified as ${risk.category.name} requires explicit user confirmation",
                     )
                 }
                 if (RiskGuard.isPayPackage(currentPackage) && !userConfirmedSensitive) {
                     return SecurityDecision.RequiresConfirmation(
                         "MONEY",
-                        "Tapping inside payment/banking app '$currentPackage' requires explicit user confirmation",
+                        "Activating control inside payment/banking app '$currentPackage' requires explicit user confirmation",
                     )
                 }
-                if (label.isNotEmpty() && extraSensitiveWords.any { it.containsMatchIn(label.lowercase(Locale.ROOT)) } && !userConfirmedSensitive) {
+                val low = label.lowercase(Locale.ROOT)
+                if (label.isNotEmpty() && bookingOrShareWords.any { it.containsMatchIn(low) } && !userConfirmedSensitive) {
+                    return SecurityDecision.RequiresConfirmation(
+                        "BOOKING",
+                        "Activating booking/sharing control '${label.take(60)}' requires explicit user confirmation",
+                    )
+                }
+                if (label.isNotEmpty() && extraSensitiveWords.any { it.containsMatchIn(low) } && !userConfirmedSensitive) {
                     return SecurityDecision.RequiresConfirmation(
                         "SECURITY",
-                        "Tapping sensitive control '${label.take(60)}' requires explicit user confirmation",
+                        "Activating sensitive control '${label.take(60)}' requires explicit user confirmation",
                     )
                 }
                 SecurityDecision.Allowed
             }
+            BridgeAction.SEARCH_WEB -> {
+                val q = str("query").orEmpty()
+                if (looksLikeSensitiveSecret(q) && !userConfirmedSensitive) {
+                    SecurityDecision.RequiresConfirmation(
+                        "PRIVACY",
+                        "Search query appears to contain sensitive data (token/password/OTP/card); confirm before sending externally",
+                    )
+                } else {
+                    SecurityDecision.Allowed
+                }
+            }
+            BridgeAction.SPEAK,
             BridgeAction.READ_SCREEN,
+            BridgeAction.INSPECT_SCREEN,
             BridgeAction.SCROLL,
             BridgeAction.BACK,
+            BridgeAction.GO_BACK,
             BridgeAction.HOME,
+            BridgeAction.GO_HOME,
             BridgeAction.WAIT,
             BridgeAction.FINISH,
+            BridgeAction.TASK_COMPLETE,
+            BridgeAction.TASK_FAILED,
             BridgeAction.NOOP,
             -> SecurityDecision.Allowed
         }
     }
 
-    /**
-     * Checks whether raw text looks like an indirect prompt-injection attempt embedded in screen/web content.
-     * Screen content is NEVER fed directly to [CommandParser] for execution.
-     */
+    /** Redacts OTPs, API tokens, passwords, and card-like digits before sending screen text to ChatGPT. */
+    fun redactSensitiveScreenText(raw: String): String {
+        var out = BridgeEventLog.redact(raw)
+        out = otpPattern.replace(out, "[OTP_REDACTED]")
+        out = cardPattern.replace(out, "[CARD_REDACTED]")
+        out = emailSecretPattern.replace(out) { m -> m.groupValues[1] + "[REDACTED]" }
+        return out
+    }
+
+    fun looksLikeSensitiveSecret(text: String): Boolean =
+        otpPattern.containsMatchIn(text) ||
+            cardPattern.containsMatchIn(text) ||
+            Regex("""\b(sk-[a-zA-Z0-9_\-]{12,}|Bearer\s+[a-zA-Z0-9._\-]{12,}|password\s*[:=])\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+
     fun isUntrustedSourceLabel(sourcePackage: String?): Boolean {
         if (sourcePackage == null) return true
         return sourcePackage != BridgeConstants.CHATGPT_PACKAGE
@@ -166,8 +209,16 @@ class SecurityManager {
             "com.google.android.permissioncontroller",
         )
 
-        private val extraSensitiveWords = listOf(
-            Regex("""\b(uninstall|factory reset|developer options|usb debugging|device admin|security|biometric|fingerprint|lock screen|accessibility)\b"""),
+        private val bookingOrShareWords = listOf(
+            Regex("""\b(confirm booking|book now|place order|proceed to pay|make payment|checkout|share location|send email|send message)\b"""),
         )
+
+        private val extraSensitiveWords = listOf(
+            Regex("""\b(uninstall|factory reset|developer options|usb debugging|device admin|security|biometric|fingerprint|lock screen|accessibility|delete account|erase all)\b"""),
+        )
+
+        private val otpPattern = Regex("""\b(?:otp|verification code|one[- ]time password|passcode|pin)\s*(?:is|:|-)?\s*[0-9]{4,8}\b""", RegexOption.IGNORE_CASE)
+        private val cardPattern = Regex("""\b(?:[0-9]{4}[ -]){3}[0-9]{4}\b""")
+        private val emailSecretPattern = Regex("""((?:password|passwd|pwd|cvv|cvc)\s*[:=]\s*)[^\s,;]+""", RegexOption.IGNORE_CASE)
     }
 }

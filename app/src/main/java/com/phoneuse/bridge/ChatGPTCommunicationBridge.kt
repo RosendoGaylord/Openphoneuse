@@ -38,7 +38,14 @@ class ChatGPTCommunicationBridge(
     val securityManager: SecurityManager,
     val sessionManager: TaskSessionManager,
     val errorRecoveryManager: ErrorRecoveryManager,
+    private val prefs: BridgePrefs? = null,
 ) {
+    private val runCounter = java.util.concurrent.atomic.AtomicInteger(0)
+
+    @Volatile
+    var activeTestRunId: String? = null
+        private set
+
     private val _results = MutableStateFlow<Map<DiagnosticTestId, DiagnosticTestResult>>(
         DiagnosticTestId.entries.associateWith {
             DiagnosticTestResult(it, DiagnosticStatus.NOT_TESTED, "Not run yet")
@@ -171,11 +178,40 @@ class ChatGPTCommunicationBridge(
         return full
     }
 
+    /**
+     * Brings ChatGPT to foreground, opening the optional dedicated Luimas conversation URL if
+     * configured in [BridgePrefs], otherwise reusing the existing conversation.
+     */
+    suspend fun ensureDedicatedOrExistingChatGPT(timeoutMs: Long = 5_000L): ForegroundWindowReport {
+        val dedicated = prefs?.dedicatedConversationId.orEmpty()
+        if (dedicated.isNotBlank()) {
+            val opened = openConversationDeepLink(dedicated)
+            if (opened) {
+                return accessibilityExecutor.awaitForegroundPackage(BridgeConstants.CHATGPT_PACKAGE, timeoutMs)
+            }
+        }
+        return ensureChatGPTForeground(launchIfNeeded = true, timeoutMs = timeoutMs)
+    }
+
+    /** Returns Luimas to the foreground after orchestrated diagnostic tests complete. */
+    fun returnToLuimas(): Boolean = try {
+        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        context.startActivity(intent)
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
     /** Ensures ChatGPT is in the foreground (launching if requested) using bounded event-driven waiting. */
     private suspend fun ensureChatGPTForeground(launchIfNeeded: Boolean, timeoutMs: Long = 5_000L): ForegroundWindowReport {
         val current = accessibilityExecutor.inspectForegroundWindow()
         if (current.packageName == BridgeConstants.CHATGPT_PACKAGE) return current
         if (!launchIfNeeded) return current
+        val dedicated = prefs?.dedicatedConversationId.orEmpty()
+        if (dedicated.isNotBlank() && openConversationDeepLink(dedicated)) {
+            return accessibilityExecutor.awaitForegroundPackage(BridgeConstants.CHATGPT_PACKAGE, timeoutMs)
+        }
         val launched = openChatGPT()
         if (!launched.ok) return current.copy(detail = "${current.detail}; launch failed: ${launched.message}")
         return accessibilityExecutor.awaitForegroundPackage(BridgeConstants.CHATGPT_PACKAGE, timeoutMs)
@@ -394,12 +430,67 @@ class ChatGPTCommunicationBridge(
         return (lastRejected ?: CommandParseResult.NotFound("No valid LUIMAS_V1 JSON found in ${candidates.size} assistant payload(s)")) to candidates.firstOrNull()
     }
 
-    /** Runs safe non-destructive read-only diagnostics (T01–T07, T12). */
+    /** Starts a fresh test run ID and clears previous results for the requested tests so stale results are never mistaken for current ones. */
+    private fun beginTestRun(prefix: String, idsToReset: Collection<DiagnosticTestId>): String {
+        val runId = "${prefix}_${runCounter.incrementAndGet()}_${System.currentTimeMillis() % 100_000}"
+        activeTestRunId = runId
+        _results.value = _results.value.toMutableMap().apply {
+            for (id in idsToReset) {
+                put(id, DiagnosticTestResult(id, DiagnosticStatus.NOT_TESTED, "Pending ($runId)", testRunId = runId))
+            }
+        }
+        return runId
+    }
+
+    /**
+     * Proper orchestrated diagnostic flow for T01–T07 and T12:
+     * 1. Generates unique `testRunId` and clears stale results.
+     * 2. Launches ChatGPT (or dedicated conversation if configured).
+     * 3. Waits for confirmed foreground activity & composer mount.
+     * 4. Obtains one fresh accessibility snapshot (`MAX_NODES = 3000`).
+     * 5. Executes T01–T07 and T12 against that live ChatGPT screen.
+     * 6. Returns to Luimas when complete.
+     */
+    suspend fun runOrchestratedDiagnostics(returnWhenDone: Boolean = true): String {
+        val targets = listOf(
+            DiagnosticTestId.T01, DiagnosticTestId.T02, DiagnosticTestId.T03, DiagnosticTestId.T04,
+            DiagnosticTestId.T05, DiagnosticTestId.T06, DiagnosticTestId.T07, DiagnosticTestId.T12,
+        )
+        val runId = beginTestRun("orch", targets)
+        BridgeEventLog.info("BridgeDiagnostics", "Starting orchestrated diagnostics ($runId)")
+        try {
+            val fg = ensureDedicatedOrExistingChatGPT(timeoutMs = 6_000L)
+            if (fg.packageName == BridgeConstants.CHATGPT_PACKAGE) {
+                accessibilityExecutor.awaitChatGPTComposer(timeoutMs = 4_500L)
+            }
+            runT01()
+            val inspection = runT02()
+            runT03(inspection)
+            runT04(inspection)
+            runT05(inspection)
+            runT06(inspection)
+            runT07(inspection)
+            runT12(inspection)
+            return runId
+        } finally {
+            if (returnWhenDone) {
+                delay(250L)
+                returnToLuimas()
+            }
+        }
+    }
+
+    /** Runs safe non-destructive read-only diagnostics on whichever screen is currently visible (T01–T07, T12). */
     suspend fun runReadOnlyDiagnostics() {
+        val targets = listOf(
+            DiagnosticTestId.T01, DiagnosticTestId.T02, DiagnosticTestId.T03, DiagnosticTestId.T04,
+            DiagnosticTestId.T05, DiagnosticTestId.T06, DiagnosticTestId.T07, DiagnosticTestId.T12,
+        )
+        val runId = beginTestRun("ro", targets)
         val pkgInfo = queryChatGPTPackage()
         BridgeEventLog.info(
             "BridgeDiagnostics",
-            "Starting read-only diagnostics (chatgptInstalled=${pkgInfo.installed}, v=${pkgInfo.versionName ?: "?"})",
+            "Starting read-only diagnostics ($runId, chatgptInstalled=${pkgInfo.installed}, v=${pkgInfo.versionName ?: "?"})",
         )
         runT01()
         val inspection = runT02()
@@ -541,7 +632,7 @@ class ChatGPTCommunicationBridge(
         updateStage(
             RoundTripStage.RESPONSE_EXTRACTION,
             if (extractedOk) StageStatus.PASS else StageStatus.FAIL,
-            "State=${obs.state}, streaming=${obs.streamingDetected}, events=${obs.eventsSeen}, leftFG=${obs.leftChatGPTForeground}",
+            "State=${obs.state}, isStreaming=${obs.isCurrentlyStreaming}, sawStream=${obs.wasStreamingObserved}, events=${obs.eventsSeen}, leftFG=${obs.leftChatGPTForeground}",
             obs.assistantText?.take(220) ?: obs.reason,
             System.currentTimeMillis() - obsStart,
         )
@@ -549,7 +640,7 @@ class ChatGPTCommunicationBridge(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T10,
                 status = if (extractedOk) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = "State=${obs.state}, streaming=${obs.streamingDetected}, events=${obs.eventsSeen}",
+                summary = "State=${obs.state}, isStreaming=${obs.isCurrentlyStreaming}, sawStream=${obs.wasStreamingObserved}, events=${obs.eventsSeen}",
                 details = obs.assistantText?.take(220) ?: obs.reason,
                 durationMs = System.currentTimeMillis() - obsStart,
             ),
@@ -858,7 +949,7 @@ class ChatGPTCommunicationBridge(
             DiagnosticTestResult(
                 id = DiagnosticTestId.T10,
                 status = if (ok) DiagnosticStatus.PASS else DiagnosticStatus.FAIL,
-                summary = "State=${obs.state}, streaming=${obs.streamingDetected}, events=${obs.eventsSeen}, leftFG=${obs.leftChatGPTForeground}",
+                summary = "State=${obs.state}, isStreaming=${obs.isCurrentlyStreaming}, sawStream=${obs.wasStreamingObserved}, events=${obs.eventsSeen}, leftFG=${obs.leftChatGPTForeground}",
                 details = obs.assistantText?.take(220) ?: obs.reason,
                 durationMs = System.currentTimeMillis() - start,
             ),
@@ -952,14 +1043,20 @@ class ChatGPTCommunicationBridge(
     }
 
     private fun putResult(result: DiagnosticTestResult): DiagnosticTestResult {
-        _results.value = _results.value.toMutableMap().apply { put(result.id, result) }
+        val stamped = if (result.testRunId == null && activeTestRunId != null) {
+            result.copy(testRunId = activeTestRunId)
+        } else {
+            result
+        }
+        _results.value = _results.value.toMutableMap().apply { put(stamped.id, stamped) }
+        val runTag = stamped.testRunId?.let { " [run=$it]" }.orEmpty()
         BridgeEventLog.record(
-            level = if (result.status == DiagnosticStatus.FAIL) "WARN" else "INFO",
+            level = if (stamped.status == DiagnosticStatus.FAIL) "WARN" else "INFO",
             tag = "Diagnostic",
-            message = "${result.id.code} ${result.status}: ${result.summary}" + if (result.details.isNotBlank()) " | ${result.details.take(240)}" else "",
-            testId = result.id.code,
-            backend = result.backend,
+            message = "${stamped.id.code} ${stamped.status}$runTag: ${stamped.summary}" + if (stamped.details.isNotBlank()) " | ${stamped.details.take(240)}" else "",
+            testId = stamped.id.code,
+            backend = stamped.backend,
         )
-        return result
+        return stamped
     }
 }

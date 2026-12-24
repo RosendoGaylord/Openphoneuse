@@ -35,6 +35,8 @@
 | `parameters` | object | No (default `{}`) | Strictly checked per action |
 | `step_index` | integer | No | Range `0..1000` |
 | `session_id` | string | No | Must match active session ID if supplied |
+| `parent_task_id` | string | No | Matches `^[a-zA-Z0-9._-]{1,64}$`; links multi-step autonomous runs |
+| `request_id` | string | No | Matches `^[a-zA-Z0-9._-]{1,64}$`; correlates response and prevents duplicate sends |
 | `requires_confirmation` | boolean | No | If `true`, forces explicit user confirmation |
 | `timestamp_ms` | long | No | Advisory sender timestamp |
 
@@ -42,18 +44,37 @@
 
 ## Allowlisted Actions
 
+### Phase 1 Actions (preserved verbatim)
+
 | Action | Allowed Parameters | Validation Rules | Sensitive Gate |
 | --- | --- | --- | --- |
 | `open_app` | `package` (string, required) | Valid Android package regex, max 160 chars | Installer/permission/security packages require confirmation |
-| `read_screen` | `max_nodes` (int, optional), `include_bounds` (bool, optional) | `max_nodes` in `10..2000` | Safe (read-only) |
+| `read_screen` | `max_nodes` (int, optional), `include_bounds` (bool, optional) | `max_nodes` in `10..2000` | Safe (read-only; secrets redacted before outbound return) |
 | `scroll` | `direction` (string, required), `amount` (int, optional) | `direction` ∈ `{up, down, left, right}`, `amount` in `1..5` | Safe |
-| `type_text` | `text` (string, required), `target_hint`, `resource_id`, `index` | `text` max 2000 chars; `index >= 0` | **Denied** on password/OTP/payment fields; confirmation on RiskGuard-flagged fields |
-| `tap` | `index`, `target_text`, `x` + `y` | At least one target; coords in `0..10000` | Confirmation for MONEY, SECURITY, DELETE, SEND, pay apps, uninstall/reset/developer settings |
+| `type_text` | `text` (string, required), `target_hint`, `resource_id`, `content_desc`, `index` | `text` max 2000 chars; `index >= 0` | **Denied** on password/OTP/payment fields; confirmation on RiskGuard-flagged fields |
+| `tap` | `index`, `target_text`, `x` + `y` | At least one target; coords in `0..10000` | Confirmation for MONEY, SECURITY, DELETE, SEND, BOOKING, pay apps, uninstall/reset/developer settings |
 | `back` | _(none)_ | Empty object | Safe |
 | `home` | _(none)_ | Empty object | Safe |
 | `wait` | `duration_ms` (long, required) | Range `100..10000` ms | Safe |
-| `finish` | `summary` (string, optional) | Valid string | Safe |
+| `finish` | `summary` (string, optional) | Valid string | Safe (terminal) |
 | `noop` | `reason` (string, optional) | Valid string (used by diagnostic probe) | Safe |
+
+### Phase 2 Semantic Actions
+
+| Action | Allowed Parameters | Validation Rules | Sensitive Gate |
+| --- | --- | --- | --- |
+| `inspect_screen` | `max_nodes` (int, optional), `include_bounds` (bool, optional) | `max_nodes` in `10..2000` | Safe (read-only; OTP/card/password/token redacted) |
+| `click_element` | `target_text`, `content_desc`, `resource_id`, `index` | At least one semantic target; non-blank strings; `index >= 0` | Confirmation for MONEY, SECURITY, DELETE, SEND, BOOKING, privacy/share controls, pay apps |
+| `enter_text` | `text` (string, required), `target_hint`, `resource_id`, `content_desc`, `index` | `text` max 2000 chars; `index >= 0` | **Denied** on password/OTP/payment fields; confirmation on RiskGuard-flagged fields |
+| `go_back` | _(none)_ | Empty object | Safe |
+| `go_home` | _(none)_ | Empty object | Safe |
+| `search_web` | `query` (string, required), `browser_package` (optional) | `query` 1..300 non-blank chars; valid package regex | Confirmation (`PRIVACY`) if query contains OTP, card digits, API key, Bearer token, or password |
+| `speak` | `text` (string, required), `language` (optional BCP-47) | `text` 1..1000 non-blank chars | Secrets redacted before TTS |
+| `request_confirmation` | `reason` (string, required), `category` (optional), `pending_action` (optional) | `category` ∈ `{MONEY, SECURITY, DELETE, SEND, BOOKING, PRIVACY, OTHER}` | Always pauses loop for explicit Approve/Deny |
+| `task_complete` | `summary` (string, optional) | Valid string | Safe (terminal) |
+| `task_failed` | `reason` (string, required), `error_code` (optional) | Non-blank `reason` | Safe (terminal) |
+
+Explicitly forbidden actions include: `shell`, `exec`, `sh`, `bash`, `cmd`, `su`, `run_shell`, `adb`, `eval`, `install_apk`, `uninstall_app`, `delete_file`, `wipe`, `factory_reset`.
 
 ---
 

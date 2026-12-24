@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -17,17 +18,26 @@ data class StreamObservation(
     val assistantText: String? = null,
     val candidatePayloads: List<String> = emptyList(),
     val eventsSeen: Int = 0,
-    val streamingDetected: Boolean = false,
+    /** True ONLY if ChatGPT is actively streaming right now (always false when COMPLETED/TIMEOUT/CANCELLED). */
+    val isCurrentlyStreaming: Boolean = false,
+    /** Historical flag: true if streaming or incremental updates were observed before completion. */
+    val wasStreamingObserved: Boolean = false,
     val leftChatGPTForeground: Boolean = false,
     val elapsedMs: Long = 0L,
     val reason: String = "",
-)
+    val responseFingerprint: String? = null,
+) {
+    /** @deprecated Use [isCurrentlyStreaming] / [wasStreamingObserved] to avoid COMPLETED + streaming confusion. */
+    val streamingDetected: Boolean get() = wasStreamingObserved
+}
 
 /**
  * Monitors Accessibility events for `com.openai.chatgpt` and provides:
  * 1. Bounded event-driven waiting ([awaitEventOrTimeout]) for text/window updates.
- * 2. Streaming/completion detection while excluding [BridgeConstants.DIAG_PROBE_MARKER] user echoes.
- * 3. Foreground-loss tracking so diagnostics never misreport a backgrounded app as an empty tree.
+ * 2. Unambiguous streaming/completion state (`isCurrentlyStreaming` vs `wasStreamingObserved`)
+ *    fixing the prior contradictory `COMPLETED + streaming=true` diagnostic log.
+ * 3. Response fingerprinting + duplicate/stale/processed-response rejection.
+ * 4. Foreground-loss tracking so diagnostics never misreport a backgrounded app as an empty tree.
  */
 object ChatGPTResponseObserver {
     @Volatile
@@ -64,6 +74,13 @@ object ChatGPTResponseObserver {
         _state.value = finalState
     }
 
+    /** Stable fingerprint of normalized assistant response content for duplicate/stale detection. */
+    fun fingerprint(text: String): String {
+        val norm = ChatGPTNodeInspector.normalizeForCompare(text)
+        val digest = MessageDigest.getInstance("SHA-256").digest(norm.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
     /** Called from PhoneUseAccessibilityService.onAccessibilityEvent. */
     fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -92,10 +109,6 @@ object ChatGPTResponseObserver {
         }
     }
 
-    /**
-     * Waits until an Accessibility event arrives or [maxWaitMs] elapses.
-     * Returns true if woken by an event, false on timeout.
-     */
     suspend fun awaitEventOrTimeout(maxWaitMs: Long): Boolean {
         val hit = withTimeoutOrNull(maxWaitMs.coerceAtLeast(25L)) {
             eventPulses.first()
@@ -103,9 +116,6 @@ object ChatGPTResponseObserver {
         return hit != null
     }
 
-    /**
-     * Pure state machine step used both at runtime and in JVM unit tests.
-     */
     data class PollSample(
         val elapsedMs: Long,
         val latestAssistantText: String?,
@@ -114,6 +124,11 @@ object ChatGPTResponseObserver {
         val nowMs: Long,
     )
 
+    /**
+     * Pure state machine step used both at runtime and in JVM unit tests.
+     * Returns `(nextState, wasStreamingObserved)`.
+     * Note: when `nextState == COMPLETED`, the caller MUST report `isCurrentlyStreaming = false`.
+     */
     fun evaluateStep(
         baselineAssistantText: String?,
         currentState: BridgeResponseState,
@@ -121,13 +136,18 @@ object ChatGPTResponseObserver {
         sample: PollSample,
         quietWindowMs: Long = BridgeConstants.DEFAULT_STREAM_QUIET_MS,
         timeoutMs: Long = BridgeConstants.DEFAULT_RESPONSE_TIMEOUT_MS,
+        ignoredFingerprints: Set<String> = emptySet(),
     ): Pair<BridgeResponseState, Boolean> {
         if (sample.elapsedMs >= timeoutMs) {
             return BridgeResponseState.TIMEOUT to sawStreaming
         }
         val rawText = sample.latestAssistantText?.trim().orEmpty()
-        val text = if (ChatGPTNodeInspector.isDiagProbeText(rawText)) "" else rawText
-        val hasNewText = text.isNotEmpty() && text != baselineAssistantText?.trim().orEmpty()
+        val filtered = if (ChatGPTNodeInspector.isDiagProbeText(rawText) || isPreviouslyProcessed(rawText, ignoredFingerprints)) {
+            ""
+        } else {
+            rawText
+        }
+        val hasNewText = filtered.isNotEmpty() && filtered != baselineAssistantText?.trim().orEmpty()
         val streamingNow = sample.stopButtonVisible || (hasNewText && currentState == BridgeResponseState.WAITING_FOR_RESPONSE)
         val updatedSawStreaming = sawStreaming || sample.stopButtonVisible || hasNewText
 
@@ -145,6 +165,11 @@ object ChatGPTResponseObserver {
         return (if (streamingNow) BridgeResponseState.STREAMING else BridgeResponseState.WAITING_FOR_RESPONSE) to updatedSawStreaming
     }
 
+    private fun isPreviouslyProcessed(text: String, ignoredFingerprints: Set<String>): Boolean {
+        if (text.isEmpty() || ignoredFingerprints.isEmpty()) return false
+        return fingerprint(text) in ignoredFingerprints
+    }
+
     suspend fun awaitNextResponse(
         baselineAssistantText: String?,
         inspectNow: suspend () -> ChatGPTInspection,
@@ -152,10 +177,17 @@ object ChatGPTResponseObserver {
         timeoutMs: Long = BridgeConstants.DEFAULT_RESPONSE_TIMEOUT_MS,
         quietWindowMs: Long = BridgeConstants.DEFAULT_STREAM_QUIET_MS,
         pollIntervalMs: Long = 450L,
+        ignoredFingerprints: Set<String> = emptySet(),
+        expectedUserPromptPrefix: String? = null,
     ): StreamObservation {
         beginSession()
         val startMs = System.currentTimeMillis()
         val cleanBaseline = baselineAssistantText?.trim()?.takeUnless { ChatGPTNodeInspector.isDiagProbeText(it) }.orEmpty()
+        val ignored = HashSet<String>(ignoredFingerprints).apply {
+            if (cleanBaseline.isNotEmpty()) add(fingerprint(cleanBaseline))
+        }
+        val normPromptPrefix = expectedUserPromptPrefix?.let { ChatGPTNodeInspector.normalizeForCompare(it).take(40) }.orEmpty()
+
         var lastObservedText = cleanBaseline
         var lastPayloads: List<String> = emptyList()
         var lastChangeMs = startMs
@@ -167,24 +199,24 @@ object ChatGPTResponseObserver {
             while (true) {
                 if (isCancelled()) {
                     _state.value = BridgeResponseState.CANCELLED
+                    val finalText = lastObservedText.takeIf { it != cleanBaseline && it.isNotEmpty() }
                     return StreamObservation(
                         state = BridgeResponseState.CANCELLED,
-                        assistantText = lastObservedText.takeIf { it != cleanBaseline && it.isNotEmpty() },
+                        assistantText = finalText,
                         candidatePayloads = lastPayloads,
                         eventsSeen = eventCounter.get(),
-                        streamingDetected = sawStreaming,
+                        isCurrentlyStreaming = false,
+                        wasStreamingObserved = sawStreaming,
                         leftChatGPTForeground = leftForeground,
                         elapsedMs = System.currentTimeMillis() - startMs,
                         reason = "Cancelled by user or emergency stop",
+                        responseFingerprint = finalText?.let(::fingerprint),
                     )
                 }
 
                 val now = System.currentTimeMillis()
                 val inspection = inspectNow()
-                if (!inspection.isChatGPTForeground && !inspection.ownAppInFront) {
-                    nonForegroundTicks++
-                    if (nonForegroundTicks >= 4) leftForeground = true
-                } else if (inspection.ownAppInFront) {
+                if (!inspection.isChatGPTForeground) {
                     nonForegroundTicks++
                     if (nonForegroundTicks >= 4) leftForeground = true
                 } else {
@@ -193,8 +225,19 @@ object ChatGPTResponseObserver {
 
                 if (inspection.isChatGPTForeground) {
                     val candidatePayloads = ChatGPTNodeInspector.extractAssistantPayloads(inspection)
+                        .filterNot { p ->
+                            val norm = ChatGPTNodeInspector.normalizeForCompare(p)
+                            ChatGPTNodeInspector.isDiagProbeText(p) ||
+                                (normPromptPrefix.length >= 12 && norm.contains(normPromptPrefix)) ||
+                                fingerprint(p) in ignored
+                        }
                     val candidateText = ChatGPTNodeInspector.bestAssistantResponseText(inspection)?.trim().orEmpty()
-                    if (candidateText.isNotEmpty() && !ChatGPTNodeInspector.isDiagProbeText(candidateText) && candidateText != lastObservedText) {
+                    val normCand = ChatGPTNodeInspector.normalizeForCompare(candidateText)
+                    val isEcho = ChatGPTNodeInspector.isDiagProbeText(candidateText) ||
+                        (normPromptPrefix.length >= 12 && normCand.contains(normPromptPrefix))
+                    val isAlreadySeen = candidateText.isNotEmpty() && fingerprint(candidateText) in ignored
+
+                    if (candidateText.isNotEmpty() && !isEcho && !isAlreadySeen && candidateText != lastObservedText) {
                         lastObservedText = candidateText
                         lastPayloads = candidatePayloads
                         lastChangeMs = now
@@ -216,6 +259,7 @@ object ChatGPTResponseObserver {
                     ),
                     quietWindowMs = quietWindowMs,
                     timeoutMs = timeoutMs,
+                    ignoredFingerprints = ignored,
                 )
                 sawStreaming = updatedStreaming
                 _state.value = nextState
@@ -226,26 +270,31 @@ object ChatGPTResponseObserver {
                         assistantText = lastObservedText,
                         candidatePayloads = lastPayloads,
                         eventsSeen = eventCounter.get(),
-                        streamingDetected = sawStreaming,
+                        isCurrentlyStreaming = false,
+                        wasStreamingObserved = sawStreaming,
                         leftChatGPTForeground = leftForeground,
                         elapsedMs = now - startMs,
-                        reason = "Assistant response stabilized for ${quietWindowMs}ms without Stop button",
+                        reason = "Assistant response stabilized for ${quietWindowMs}ms (isStreaming=false, sawStream=$sawStreaming)",
+                        responseFingerprint = fingerprint(lastObservedText),
                     )
                 }
                 if (nextState == BridgeResponseState.TIMEOUT) {
+                    val partial = lastObservedText.takeIf { it != cleanBaseline && it.isNotEmpty() }
                     return StreamObservation(
                         state = BridgeResponseState.TIMEOUT,
-                        assistantText = lastObservedText.takeIf { it != cleanBaseline && it.isNotEmpty() },
+                        assistantText = partial,
                         candidatePayloads = lastPayloads,
                         eventsSeen = eventCounter.get(),
-                        streamingDetected = sawStreaming,
+                        isCurrentlyStreaming = false,
+                        wasStreamingObserved = sawStreaming,
                         leftChatGPTForeground = leftForeground,
                         elapsedMs = now - startMs,
                         reason = if (leftForeground) {
                             "Timed out after ${timeoutMs}ms (ChatGPT left foreground during observation)"
                         } else {
-                            "Timed out after ${timeoutMs}ms waiting for completed non-probe response"
+                            "Timed out after ${timeoutMs}ms waiting for new non-duplicate response"
                         },
+                        responseFingerprint = partial?.let(::fingerprint),
                     )
                 }
 

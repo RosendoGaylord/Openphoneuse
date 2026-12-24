@@ -13,7 +13,15 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.util.Locale
 
+/**
+ * Validated LUIMAS_V1 action registry.
+ * Backward compatible with all Phase 1 wire names (`open_app`, `read_screen`, `scroll`,
+ * `type_text`, `tap`, `back`, `home`, `wait`, `finish`, `noop`) and extended with
+ * Phase 2 semantic actions.
+ */
 enum class BridgeAction(val wireName: String) {
+    // Phase 1 actions (preserved verbatim)
+    NOOP("noop"),
     OPEN_APP("open_app"),
     READ_SCREEN("read_screen"),
     SCROLL("scroll"),
@@ -23,7 +31,21 @@ enum class BridgeAction(val wireName: String) {
     HOME("home"),
     WAIT("wait"),
     FINISH("finish"),
-    NOOP("noop");
+
+    // Phase 2 semantic actions
+    INSPECT_SCREEN("inspect_screen"),
+    CLICK_ELEMENT("click_element"),
+    ENTER_TEXT("enter_text"),
+    GO_BACK("go_back"),
+    GO_HOME("go_home"),
+    SEARCH_WEB("search_web"),
+    SPEAK("speak"),
+    REQUEST_CONFIRMATION("request_confirmation"),
+    TASK_COMPLETE("task_complete"),
+    TASK_FAILED("task_failed");
+
+    val isTerminal: Boolean
+        get() = this == FINISH || this == TASK_COMPLETE || this == TASK_FAILED
 
     companion object {
         fun fromWire(value: String): BridgeAction? =
@@ -39,6 +61,8 @@ data class BridgeCommand(
     val parameters: JsonObject = JsonObject(emptyMap()),
     @SerialName("step_index") val stepIndex: Int? = null,
     @SerialName("session_id") val sessionId: String? = null,
+    @SerialName("parent_task_id") val parentTaskId: String? = null,
+    @SerialName("request_id") val requestId: String? = null,
     @SerialName("requires_confirmation") val requiresConfirmation: Boolean? = null,
     @SerialName("timestamp_ms") val timestampMs: Long? = null,
 ) {
@@ -55,6 +79,9 @@ data class BridgeResult(
     @SerialName("executor_used") val executorUsed: String? = null,
     val verified: Boolean? = null,
     val truncated: Boolean? = null,
+    @SerialName("parent_task_id") val parentTaskId: String? = null,
+    @SerialName("request_id") val requestId: String? = null,
+    @SerialName("step_index") val stepIndex: Int? = null,
     val data: JsonObject? = null,
 ) {
     fun toJson(pretty: Boolean = false): String {
@@ -77,6 +104,9 @@ data class BridgeResult(
             verified: Boolean? = null,
             truncated: Boolean = false,
             data: JsonObject? = null,
+            parentTaskId: String? = null,
+            requestId: String? = null,
+            stepIndex: Int? = null,
         ) = BridgeResult(
             taskId = taskId,
             status = STATUS_SUCCESS,
@@ -84,6 +114,9 @@ data class BridgeResult(
             executorUsed = executor?.name?.lowercase(Locale.ROOT),
             verified = verified,
             truncated = truncated.takeIf { it },
+            parentTaskId = parentTaskId,
+            requestId = requestId,
+            stepIndex = stepIndex,
             data = data,
         )
 
@@ -93,12 +126,18 @@ data class BridgeResult(
             result: String,
             errorCode: String,
             executor: ExecutionBackend? = null,
+            parentTaskId: String? = null,
+            requestId: String? = null,
+            stepIndex: Int? = null,
         ) = BridgeResult(
             taskId = taskId,
             status = status,
             result = result,
             errorCode = errorCode,
             executorUsed = executor?.name?.lowercase(Locale.ROOT),
+            parentTaskId = parentTaskId,
+            requestId = requestId,
+            stepIndex = stepIndex,
         )
     }
 }
@@ -128,34 +167,47 @@ sealed interface CommandValidationResult {
 }
 
 /**
- * Strict schema validator for LUIMAS_V1 commands.
+ * Strict schema validator for LUIMAS_V1 commands (Phase 1 + Phase 2 actions).
  * Rejects unknown top-level keys, unknown parameter keys, shell actions, and malformed bounds.
  */
 object BridgeSchemaValidator {
     private val taskIdRegex = Regex("""^[a-zA-Z0-9._-]{1,64}$""")
     private val packageRegex = Regex("""^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$""")
     private val validDirections = setOf("up", "down", "left", "right")
+    private val validConfirmCategories = setOf("MONEY", "SECURITY", "DELETE", "SEND", "BOOKING", "PRIVACY", "OTHER")
 
     private val allowedTopKeys = setOf(
         "protocol", "task_id", "action", "parameters",
-        "step_index", "session_id", "requires_confirmation", "timestamp_ms",
+        "step_index", "session_id", "parent_task_id", "request_id",
+        "requires_confirmation", "timestamp_ms",
     )
 
     private val allowedParamKeys: Map<BridgeAction, Set<String>> = mapOf(
+        BridgeAction.NOOP to setOf("reason"),
         BridgeAction.OPEN_APP to setOf("package"),
         BridgeAction.READ_SCREEN to setOf("max_nodes", "include_bounds"),
+        BridgeAction.INSPECT_SCREEN to setOf("max_nodes", "include_bounds"),
         BridgeAction.SCROLL to setOf("direction", "amount"),
-        BridgeAction.TYPE_TEXT to setOf("text", "target_hint", "resource_id", "index"),
+        BridgeAction.TYPE_TEXT to setOf("text", "target_hint", "resource_id", "content_desc", "index"),
+        BridgeAction.ENTER_TEXT to setOf("text", "target_hint", "resource_id", "content_desc", "index"),
         BridgeAction.TAP to setOf("index", "target_text", "x", "y"),
+        BridgeAction.CLICK_ELEMENT to setOf("index", "target_text", "resource_id", "content_desc"),
         BridgeAction.BACK to emptySet(),
+        BridgeAction.GO_BACK to emptySet(),
         BridgeAction.HOME to emptySet(),
+        BridgeAction.GO_HOME to emptySet(),
         BridgeAction.WAIT to setOf("duration_ms"),
+        BridgeAction.SEARCH_WEB to setOf("query", "browser_package"),
+        BridgeAction.SPEAK to setOf("text", "language"),
+        BridgeAction.REQUEST_CONFIRMATION to setOf("category", "reason", "pending_action"),
         BridgeAction.FINISH to setOf("summary"),
-        BridgeAction.NOOP to setOf("reason"),
+        BridgeAction.TASK_COMPLETE to setOf("summary"),
+        BridgeAction.TASK_FAILED to setOf("reason", "error_code"),
     )
 
     private val forbiddenActions = setOf(
-        "shell", "exec", "sh", "bash", "cmd", "su", "run_shell", "adb", "eval", "install_apk", "uninstall_app",
+        "shell", "exec", "sh", "bash", "cmd", "su", "run_shell", "adb", "eval",
+        "install_apk", "uninstall_app", "delete_file", "wipe", "factory_reset",
     )
 
     fun validate(command: BridgeCommand, rawObject: JsonObject? = null): CommandValidationResult {
@@ -184,7 +236,7 @@ object BridgeSchemaValidator {
         if (normalizedAction in forbiddenActions) {
             return CommandValidationResult.Invalid(
                 "FORBIDDEN_ACTION",
-                "Action '$normalizedAction' is prohibited: unrestricted shell/system execution is not exposed",
+                "Action '$normalizedAction' is prohibited: unrestricted shell/destructive execution is not exposed",
             )
         }
         val action = BridgeAction.fromWire(normalizedAction)
@@ -195,9 +247,20 @@ object BridgeSchemaValidator {
         if (command.stepIndex != null && command.stepIndex !in 0..1000) {
             return CommandValidationResult.Invalid("INVALID_STEP_INDEX", "step_index out of range 0..1000")
         }
-        val sessionId = command.sessionId
-        if (sessionId != null && !taskIdRegex.matches(sessionId)) {
-            return CommandValidationResult.Invalid("INVALID_SESSION_ID", "session_id must match ${taskIdRegex.pattern}")
+        command.sessionId?.let {
+            if (!taskIdRegex.matches(it)) {
+                return CommandValidationResult.Invalid("INVALID_SESSION_ID", "session_id must match ${taskIdRegex.pattern}")
+            }
+        }
+        command.parentTaskId?.let {
+            if (!taskIdRegex.matches(it)) {
+                return CommandValidationResult.Invalid("INVALID_PARENT_TASK_ID", "parent_task_id must match ${taskIdRegex.pattern}")
+            }
+        }
+        command.requestId?.let {
+            if (!taskIdRegex.matches(it)) {
+                return CommandValidationResult.Invalid("INVALID_REQUEST_ID", "request_id must match ${taskIdRegex.pattern}")
+            }
         }
 
         val allowedParams = allowedParamKeys.getValue(action)
@@ -229,7 +292,7 @@ object BridgeSchemaValidator {
                     CommandValidationResult.Invalid("INVALID_PACKAGE", "Invalid Android package name '$pkg'")
                 } else null
             }
-            BridgeAction.READ_SCREEN -> {
+            BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN -> {
                 if ("max_nodes" in params) {
                     val maxNodes = intVal("max_nodes")
                         ?: return CommandValidationResult.Invalid("INVALID_MAX_NODES", "max_nodes must be an integer")
@@ -257,11 +320,11 @@ object BridgeSchemaValidator {
                 }
                 null
             }
-            BridgeAction.TYPE_TEXT -> {
+            BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT -> {
                 val text = str("text")
-                    ?: return CommandValidationResult.Invalid("MISSING_TEXT", "type_text requires string parameter 'text'")
+                    ?: return CommandValidationResult.Invalid("MISSING_TEXT", "${action.wireName} requires string parameter 'text'")
                 if (text.length > 2000) {
-                    return CommandValidationResult.Invalid("TEXT_TOO_LONG", "type_text exceeds 2000 chars")
+                    return CommandValidationResult.Invalid("TEXT_TOO_LONG", "${action.wireName} exceeds 2000 chars")
                 }
                 if ("index" in params && (intVal("index") == null || intVal("index")!! < 0)) {
                     return CommandValidationResult.Invalid("INVALID_INDEX", "index must be a non-negative integer")
@@ -271,6 +334,9 @@ object BridgeSchemaValidator {
                 }
                 if ("resource_id" in params && str("resource_id") == null) {
                     return CommandValidationResult.Invalid("INVALID_RESOURCE_ID", "resource_id must be a string")
+                }
+                if ("content_desc" in params && str("content_desc") == null) {
+                    return CommandValidationResult.Invalid("INVALID_CONTENT_DESC", "content_desc must be a string")
                 }
                 null
             }
@@ -296,6 +362,28 @@ object BridgeSchemaValidator {
                 }
                 null
             }
+            BridgeAction.CLICK_ELEMENT -> {
+                val hasSemantic = "index" in params || "target_text" in params || "resource_id" in params || "content_desc" in params
+                if (!hasSemantic) {
+                    return CommandValidationResult.Invalid(
+                        "MISSING_TARGET",
+                        "click_element requires 'target_text', 'content_desc', 'resource_id', or 'index'",
+                    )
+                }
+                if ("index" in params && (intVal("index") == null || intVal("index")!! < 0)) {
+                    return CommandValidationResult.Invalid("INVALID_INDEX", "index must be a non-negative integer")
+                }
+                if ("target_text" in params && str("target_text").isNullOrBlank()) {
+                    return CommandValidationResult.Invalid("INVALID_TARGET_TEXT", "target_text must be a non-blank string")
+                }
+                if ("resource_id" in params && str("resource_id").isNullOrBlank()) {
+                    return CommandValidationResult.Invalid("INVALID_RESOURCE_ID", "resource_id must be a non-blank string")
+                }
+                if ("content_desc" in params && str("content_desc").isNullOrBlank()) {
+                    return CommandValidationResult.Invalid("INVALID_CONTENT_DESC", "content_desc must be a non-blank string")
+                }
+                null
+            }
             BridgeAction.WAIT -> {
                 val ms = longVal("duration_ms")
                     ?: return CommandValidationResult.Invalid("MISSING_DURATION", "wait requires integer 'duration_ms'")
@@ -303,9 +391,52 @@ object BridgeSchemaValidator {
                     CommandValidationResult.Invalid("INVALID_DURATION", "duration_ms must be in 100..10000")
                 } else null
             }
-            BridgeAction.FINISH -> {
+            BridgeAction.SEARCH_WEB -> {
+                val q = str("query")
+                    ?: return CommandValidationResult.Invalid("MISSING_QUERY", "search_web requires string parameter 'query'")
+                if (q.isBlank() || q.length > 300) {
+                    return CommandValidationResult.Invalid("INVALID_QUERY", "query must be 1..300 non-blank chars")
+                }
+                if ("browser_package" in params) {
+                    val bp = str("browser_package").orEmpty()
+                    if (!packageRegex.matches(bp)) {
+                        return CommandValidationResult.Invalid("INVALID_PACKAGE", "Invalid browser_package '$bp'")
+                    }
+                }
+                null
+            }
+            BridgeAction.SPEAK -> {
+                val text = str("text")
+                    ?: return CommandValidationResult.Invalid("MISSING_TEXT", "speak requires string parameter 'text'")
+                if (text.isBlank() || text.length > 1000) {
+                    return CommandValidationResult.Invalid("INVALID_TEXT", "speak text must be 1..1000 chars")
+                }
+                if ("language" in params && str("language") == null) {
+                    return CommandValidationResult.Invalid("INVALID_LANGUAGE", "language must be a BCP-47 string")
+                }
+                null
+            }
+            BridgeAction.REQUEST_CONFIRMATION -> {
+                val reason = str("reason")
+                    ?: return CommandValidationResult.Invalid("MISSING_REASON", "request_confirmation requires string parameter 'reason'")
+                if (reason.isBlank() || reason.length > 500) {
+                    return CommandValidationResult.Invalid("INVALID_REASON", "reason must be 1..500 chars")
+                }
+                str("category")?.let { cat ->
+                    if (cat.uppercase(Locale.ROOT) !in validConfirmCategories) {
+                        return CommandValidationResult.Invalid("INVALID_CATEGORY", "category must be one of $validConfirmCategories")
+                    }
+                }
+                null
+            }
+            BridgeAction.FINISH, BridgeAction.TASK_COMPLETE -> {
                 if ("summary" in params && str("summary") == null) {
                     CommandValidationResult.Invalid("INVALID_SUMMARY", "summary must be a string")
+                } else null
+            }
+            BridgeAction.TASK_FAILED -> {
+                if (str("reason").isNullOrBlank()) {
+                    CommandValidationResult.Invalid("MISSING_REASON", "task_failed requires non-blank string 'reason'")
                 } else null
             }
             BridgeAction.NOOP -> {
@@ -313,7 +444,7 @@ object BridgeSchemaValidator {
                     CommandValidationResult.Invalid("INVALID_REASON", "reason must be a string")
                 } else null
             }
-            BridgeAction.BACK, BridgeAction.HOME -> null
+            BridgeAction.BACK, BridgeAction.GO_BACK, BridgeAction.HOME, BridgeAction.GO_HOME -> null
         }
     }
 
