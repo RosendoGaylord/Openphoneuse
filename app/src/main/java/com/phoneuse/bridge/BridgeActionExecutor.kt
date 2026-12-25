@@ -32,6 +32,8 @@ class BridgeActionExecutor(
     private val prefs: BridgePrefs,
     private val safeFieldWriter: ((String) -> Boolean)? = null,
     val appResolver: BridgeAppResolver = BridgeAppResolver(context),
+    val nativeInfo: NativeDeviceInfoBackend = NativeDeviceInfoBackend(context, appResolver),
+    val structuredShell: StructuredShellBackend = StructuredShellBackend(bridge.shizukuManager),
 ) {
     /**
      * Resolves an installed Calculator package using [BridgeAppResolver] (existing [com.phoneuse.taskmemory.PhoneIndex]),
@@ -272,6 +274,31 @@ class BridgeActionExecutor(
         var readStateForAfter: BridgeScreenState? = null
         val outcome = when (action) {
             BridgeAction.NOOP -> BridgeActionOutcome(true, ExecutionBackend.NONE, str("reason") ?: "No-op acknowledged")
+
+            BridgeAction.GET_BATTERY_INFO -> toOutcome(runDeviceInfo("get_battery_info"))
+            BridgeAction.GET_MEMORY_INFO -> toOutcome(runDeviceInfo("get_memory_info"))
+            BridgeAction.GET_STORAGE_INFO -> toOutcome(runDeviceInfo("get_storage_info"))
+            BridgeAction.GET_DEVICE_INFO -> toOutcome(runDeviceInfo("get_device_info"))
+            BridgeAction.GET_NETWORK_INFO -> toOutcome(runDeviceInfo("get_network_info"))
+            BridgeAction.RESOLVE_INSTALLED_APP -> toOutcome(nativeInfo.resolveInstalledApp(str("query").orEmpty()))
+            BridgeAction.GET_FOREGROUND_ACTIVITY -> {
+                val a11yPkg = bridge.accessibilityExecutor.foregroundPackage()
+                val shizukuComp = if (a11yPkg == null && bridge.shizukuExecutor.isAvailable()) {
+                    bridge.shizukuExecutor.foregroundComponent()
+                } else null
+                val pkg = a11yPkg ?: shizukuComp?.first
+                val comp = shizukuComp?.second.orEmpty()
+                if (pkg != null) {
+                    BridgeActionOutcome(
+                        ok = true,
+                        backend = if (a11yPkg != null) ExecutionBackend.ACCESSIBILITY else ExecutionBackend.SHIZUKU,
+                        message = "Foreground: $pkg${comp.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""}",
+                        data = mapOf("package" to pkg, "component" to comp, "source" to if (a11yPkg != null) "accessibility" else "shizuku_shell"),
+                    )
+                } else {
+                    BridgeActionOutcome(false, ExecutionBackend.NONE, "Foreground activity unavailable", "FOREGROUND_UNKNOWN")
+                }
+            }
 
             BridgeAction.OPEN_APP -> {
                 val pkg = str("package").orEmpty()
@@ -880,4 +907,59 @@ class BridgeActionExecutor(
             index: Int? = null,
         ): UiNode? = SemanticScreenBuilder.findSemanticNode(roots, targetText, contentDesc, resourceId, index)
     }
+
+    fun findChromePackage(): String? {
+        val pm = context.packageManager
+        val known = listOf("com.android.chrome", "com.brave.browser", "org.mozilla.firefox", "com.microsoft.emmx")
+        known.firstOrNull { pm.getLaunchIntentForPackage(it) != null }?.let { return it }
+        return when (val r = appResolver.resolve("chrome")) {
+            is AppResolveResult.Exact -> r.app.packageName
+            is AppResolveResult.Ambiguous -> r.candidates.firstOrNull()?.packageName
+            is AppResolveResult.NotFound -> null
+        }
+    }
+
+    /** Native-first structured device telemetry with optional Shizuku shell fallback (zero AI cycles). */
+    suspend fun runDeviceInfo(capability: String): DeviceInfoResult {
+        val nativeRes = when (capability) {
+            "get_battery_info" -> nativeInfo.getBatteryInfo()
+            "get_memory_info" -> nativeInfo.getMemoryInfo()
+            "get_storage_info" -> nativeInfo.getStorageInfo()
+            "get_device_info" -> nativeInfo.getDeviceInfo()
+            "get_network_info" -> nativeInfo.getNetworkInfo()
+            else -> DeviceInfoResult(capability, false, NativeDeviceInfoBackend.SOURCE, "Unknown info capability '$capability'", errorCode = "UNKNOWN_CAPABILITY")
+        }
+        if (nativeRes.ok || !structuredShell.isAvailable()) return nativeRes
+
+        val shellCap = when (capability) {
+            "get_battery_info" -> ShellCapability.DUMPSYS_BATTERY
+            "get_memory_info" -> ShellCapability.PROC_MEMINFO
+            "get_storage_info" -> ShellCapability.DF_H
+            "get_device_info" -> ShellCapability.GETPROP_MODEL
+            "get_network_info" -> ShellCapability.IP_ADDR
+            else -> return nativeRes
+        }
+        val sr = structuredShell.execute(shellCap)
+        return if (sr.ok) {
+            DeviceInfoResult(
+                capability = capability,
+                ok = true,
+                source = sr.source,
+                summary = sr.summary,
+                fields = sr.parsedFields,
+                durationMs = sr.durationMs,
+            )
+        } else {
+            nativeRes
+        }
+    }
+
+    private fun toOutcome(info: DeviceInfoResult): BridgeActionOutcome = BridgeActionOutcome(
+        ok = info.ok,
+        backend = if (info.source.startsWith("shizuku")) ExecutionBackend.SHIZUKU else ExecutionBackend.NONE,
+        message = info.summary,
+        errorCode = info.errorCode,
+        durationMs = info.durationMs,
+        data = info.fields + ("source" to info.source) + ("capability" to info.capability),
+    )
 }

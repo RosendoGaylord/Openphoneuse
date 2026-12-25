@@ -402,6 +402,22 @@ object ActionVerifier {
                 }
             }
 
+            BridgeAction.GET_BATTERY_INFO,
+            BridgeAction.GET_MEMORY_INFO,
+            BridgeAction.GET_STORAGE_INFO,
+            BridgeAction.GET_DEVICE_INFO,
+            BridgeAction.GET_NETWORK_INFO,
+            BridgeAction.RESOLVE_INSTALLED_APP,
+            BridgeAction.GET_FOREGROUND_ACTIVITY,
+            -> VerificationOutcome(
+                VerificationVerdict.VERIFIED,
+                outcome.message.ifBlank { "${action.wireName} retrieved via ${outcome.data["source"] ?: "native_api"}" },
+                before?.structuralHash,
+                after?.structuralHash,
+                stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                observedPackage = outcome.data["package"] ?: observedPkg,
+            )
+
             BridgeAction.REQUEST_CONFIRMATION,
             BridgeAction.WAIT,
             BridgeAction.FINISH,

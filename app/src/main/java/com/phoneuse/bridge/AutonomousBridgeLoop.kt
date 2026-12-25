@@ -196,6 +196,15 @@ class AutonomousBridgeLoop(
         )
 
         if (!forceChatGPTLoop) {
+            HybridExecutionRouter.routeLocal(
+                rawGoal = userGoal,
+                resolveCalculator = { actionExecutor.findCalculatorPackage() },
+                resolveChrome = { actionExecutor.findChromePackage() },
+                nextId = { nextId("local") },
+            )?.let { plan ->
+                executeLocalRoutePlan(plan, session, checkpoints, runStartMs, speakUpdates)?.let { return it }
+            }
+
             tryDeterministicCommand(userGoal)?.let { (action, cmd) ->
                 when (val admission = bridge.sessionManager.admitCommand(cmd)) {
                     is AdmissionResult.Rejected -> {
@@ -772,6 +781,128 @@ class AutonomousBridgeLoop(
     private fun safeSpeak(text: String) {
         val _ignored = runCatching {
             ReadAloud.speak(context, bridge.securityManager.redactSensitiveScreenText(text), prefs.voiceLanguageTag)
+        }
+    }
+
+    private suspend fun executeLocalRoutePlan(
+        plan: LocalRoutePlan,
+        session: TaskSession,
+        checkpoints: ArrayList<LoopCheckpoint>,
+        runStartMs: Long,
+        speakUpdates: Boolean,
+    ): AutonomousLoopSnapshot? {
+        suspend fun runOne(stepNo: Int, action: BridgeAction, cmd: BridgeCommand, expectedPkg: String? = null): Pair<BridgeResult, VerificationOutcome> {
+            bridge.sessionManager.admitCommand(cmd)
+            _snapshot.value = _snapshot.value.copy(state = AutonomousLoopState.EXECUTING, stepIndex = stepNo, lastAction = action.wireName)
+            val pair = actionExecutor.execute(cmd, action, session, expectedTargetPackage = expectedPkg)
+            val (res, ver) = pair
+            checkpoints.add(
+                LoopCheckpoint(
+                    stepNo, "local", cmd.taskId, action.wireName, res.status, res.verified, res.result,
+                    targetPackage = res.data?.strField("foreground_package") ?: expectedPkg,
+                    verificationStage = ver.stage.name,
+                    backend = res.data?.strField("source") ?: res.executorUsed,
+                ),
+            )
+            return pair
+        }
+
+        fun finish(ok: Boolean, message: String, targetPkg: String?, fgPkg: String?): AutonomousLoopSnapshot {
+            if (ok) bridge.sessionManager.completeActive() else bridge.sessionManager.failActive(message)
+            if (speakUpdates && message.isNotBlank()) safeSpeak(message)
+            val snap = _snapshot.value.copy(
+                state = if (ok) AutonomousLoopState.COMPLETED else AutonomousLoopState.FAILED,
+                stepIndex = checkpoints.size,
+                lastResult = message,
+                lastError = if (ok) "" else message,
+                aiCyclesCompleted = 0,
+                activeTargetPackage = targetPkg,
+                finalForegroundPackage = fgPkg,
+                totalDurationMs = System.currentTimeMillis() - runStartMs,
+                checkpoints = checkpoints.toList(),
+            )
+            _snapshot.value = snap
+            return snap
+        }
+
+        return when (plan) {
+            is LocalRoutePlan.DeviceInfo -> {
+                val info = actionExecutor.runDeviceInfo(plan.capability)
+                checkpoints.add(
+                    LoopCheckpoint(
+                        1, "local", nextId("info"), plan.capability,
+                        if (info.ok) BridgeResult.STATUS_SUCCESS else BridgeResult.STATUS_ERROR,
+                        info.ok, info.summary,
+                        verificationStage = if (info.ok) VerificationStage.TARGET_STATE_ACHIEVED.name else VerificationStage.FAILED.name,
+                        backend = info.source,
+                    ),
+                )
+                val msg = if (info.ok) "${info.summary} [source: ${info.source}]" else info.summary
+                finish(info.ok, msg, null, bridge.accessibilityExecutor.foregroundPackage())
+            }
+            is LocalRoutePlan.OpenApp -> {
+                val cmd = BridgeCommand("LUIMAS_V1", nextId("local"), "open_app", buildJsonObject { put("package", plan.packageName) })
+                val (res, _) = runOne(1, BridgeAction.OPEN_APP, cmd, plan.packageName)
+                finish(res.status == BridgeResult.STATUS_SUCCESS, res.result, plan.packageName, res.data?.strField("foreground_package"))
+            }
+            is LocalRoutePlan.ChromeSearch -> {
+                val cmd = BridgeCommand(
+                    "LUIMAS_V1", nextId("local"), "search_web",
+                    buildJsonObject {
+                        put("query", plan.query)
+                        plan.browserPackage?.let { put("browser_package", it) }
+                    },
+                )
+                val (res, _) = runOne(1, BridgeAction.SEARCH_WEB, cmd, plan.browserPackage)
+                val ok = res.status == BridgeResult.STATUS_SUCCESS && res.verified == true
+                // Only fall back to AI if local intent couldn't verify at all.
+                if (res.status != BridgeResult.STATUS_SUCCESS) return null
+                finish(ok || res.status == BridgeResult.STATUS_SUCCESS, res.result, res.data?.strField("foreground_package") ?: plan.browserPackage, res.data?.strField("foreground_package"))
+            }
+            is LocalRoutePlan.Calculate -> {
+                val calcPkg = plan.calculatorPackage ?: return null
+                val openCmd = BridgeCommand("LUIMAS_V1", nextId("local"), "open_app", buildJsonObject { put("package", calcPkg) })
+                val (openRes, _) = runOne(1, BridgeAction.OPEN_APP, openCmd, calcPkg)
+                if (openRes.status != BridgeResult.STATUS_SUCCESS) {
+                    return finish(false, openRes.result, calcPkg, openRes.data?.strField("foreground_package"))
+                }
+                val keyCmd = BridgeCommand(
+                    "LUIMAS_V1", nextId("local"), "enter_keypad_sequence",
+                    buildJsonObject {
+                        put("expression", plan.expression)
+                        put("clear_first", true)
+                        put("press_equals", true)
+                    },
+                )
+                val (keyRes, keyVer) = runOne(2, BridgeAction.ENTER_KEYPAD_SEQUENCE, keyCmd, calcPkg)
+                val verified = keyVer.verdict == VerificationVerdict.VERIFIED
+                val msg = if (verified) "Calculator verified ${plan.expression} = ${plan.expectedResult}" else keyRes.result
+                finish(verified, msg, calcPkg, bridge.accessibilityExecutor.foregroundPackage() ?: calcPkg)
+            }
+            is LocalRoutePlan.BatterySettingsWithInfo -> {
+                val openCmd = BridgeCommand("LUIMAS_V1", nextId("local"), "open_app", buildJsonObject { put("package", plan.settingsPackage) })
+                runOne(1, BridgeAction.OPEN_APP, openCmd, plan.settingsPackage)
+                val clickCmd = BridgeCommand("LUIMAS_V1", nextId("local"), "scroll_and_click", buildJsonObject { put("target_text", "Battery"); put("direction", "down"); put("max_scrolls", 4) })
+                val (clickRes, _) = runOne(2, BridgeAction.SCROLL_AND_CLICK, clickCmd, plan.settingsPackage)
+                val finalFg = clickRes.data?.strField("foreground_package") ?: bridge.accessibilityExecutor.foregroundPackage()
+                val info = actionExecutor.runDeviceInfo("get_battery_info")
+                checkpoints.add(
+                    LoopCheckpoint(
+                        3, "local", nextId("info"), "get_battery_info",
+                        if (info.ok) BridgeResult.STATUS_SUCCESS else BridgeResult.STATUS_ERROR,
+                        info.ok, "${info.summary} [source: ${info.source}]",
+                        targetPackage = finalFg,
+                        verificationStage = if (info.ok) VerificationStage.TARGET_STATE_ACHIEVED.name else VerificationStage.FAILED.name,
+                        backend = info.source,
+                    ),
+                )
+                val msg = "${info.summary} (opened ${finalFg ?: plan.settingsPackage}; battery data source: ${info.source}, not screen OCR)"
+                finish(info.ok, msg, finalFg ?: plan.settingsPackage, finalFg)
+            }
+            is LocalRoutePlan.SimpleAction -> {
+                val (res, _) = runOne(1, plan.action, plan.command)
+                finish(res.status == BridgeResult.STATUS_SUCCESS, res.result, res.data?.strField("foreground_package"), res.data?.strField("foreground_package"))
+            }
         }
     }
 

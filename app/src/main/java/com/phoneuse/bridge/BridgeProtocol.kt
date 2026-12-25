@@ -47,7 +47,16 @@ enum class BridgeAction(val wireName: String) {
     // Phase 2.2 intelligent execution actions
     SCROLL_AND_CLICK("scroll_and_click"),
     ENTER_KEYPAD_SEQUENCE("enter_keypad_sequence"),
-    EXECUTE_BATCH("execute_batch");
+    EXECUTE_BATCH("execute_batch"),
+
+    // Phase 2.4 structured read-only device info actions (no arbitrary shell execution)
+    GET_BATTERY_INFO("get_battery_info"),
+    GET_MEMORY_INFO("get_memory_info"),
+    GET_STORAGE_INFO("get_storage_info"),
+    GET_DEVICE_INFO("get_device_info"),
+    GET_NETWORK_INFO("get_network_info"),
+    RESOLVE_INSTALLED_APP("resolve_installed_app"),
+    GET_FOREGROUND_ACTIVITY("get_foreground_activity");
 
     val isTerminal: Boolean
         get() = this == FINISH || this == TASK_COMPLETE || this == TASK_FAILED
@@ -438,9 +447,53 @@ object BridgeActionRegistry {
             ),
             exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_done","action":"finish","parameters":{"summary":"Done"}}""",
         ),
+        ActionSchema(
+            action = BridgeAction.GET_BATTERY_INFO,
+            description = "Read battery %, charging status, temperature, and health via native API",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_1","action":"get_battery_info","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.GET_MEMORY_INFO,
+            description = "Read total and available RAM via native API",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_2","action":"get_memory_info","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.GET_STORAGE_INFO,
+            description = "Read internal storage total and available GB via native API",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_3","action":"get_storage_info","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.GET_DEVICE_INFO,
+            description = "Read device model, manufacturer, and Android version",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_4","action":"get_device_info","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.GET_NETWORK_INFO,
+            description = "Read active network connectivity and transport",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_5","action":"get_network_info","parameters":{}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.RESOLVE_INSTALLED_APP,
+            description = "Resolve an installed app name to its package name",
+            params = listOf(
+                ParamSchema("query", "string", required = true, constraints = "1..80 non-blank chars"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_6","action":"resolve_installed_app","parameters":{"query":"calculator"}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.GET_FOREGROUND_ACTIVITY,
+            description = "Read the current foreground package and activity component",
+            params = emptyList(),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_7","action":"get_foreground_activity","parameters":{}}""",
+        ),
     ).associateBy { it.action }
 
-    /** Preferred Phase 2.2 actions advertised in AI prompts (omits legacy aliases to keep prompts compact). */
+    /** Preferred Phase 2.4 actions advertised in AI prompts (omits legacy aliases to keep prompts compact). */
     val promptActions: List<BridgeAction> = listOf(
         BridgeAction.OPEN_APP,
         BridgeAction.INSPECT_SCREEN,
@@ -455,6 +508,13 @@ object BridgeActionRegistry {
         BridgeAction.WAIT,
         BridgeAction.SEARCH_WEB,
         BridgeAction.SPEAK,
+        BridgeAction.GET_BATTERY_INFO,
+        BridgeAction.GET_MEMORY_INFO,
+        BridgeAction.GET_STORAGE_INFO,
+        BridgeAction.GET_DEVICE_INFO,
+        BridgeAction.GET_NETWORK_INFO,
+        BridgeAction.RESOLVE_INSTALLED_APP,
+        BridgeAction.GET_FOREGROUND_ACTIVITY,
         BridgeAction.EXECUTE_BATCH,
         BridgeAction.REQUEST_CONFIRMATION,
         BridgeAction.TASK_COMPLETE,
@@ -757,6 +817,19 @@ object BridgeSchemaValidator {
             BridgeAction.NOOP -> {
                 if ("reason" in params && str("reason") == null) {
                     CommandValidationResult.Invalid("INVALID_REASON", "reason must be a string")
+                } else null
+            }
+            BridgeAction.GET_BATTERY_INFO,
+            BridgeAction.GET_MEMORY_INFO,
+            BridgeAction.GET_STORAGE_INFO,
+            BridgeAction.GET_DEVICE_INFO,
+            BridgeAction.GET_NETWORK_INFO,
+            BridgeAction.GET_FOREGROUND_ACTIVITY,
+            -> null
+            BridgeAction.RESOLVE_INSTALLED_APP -> {
+                val q = str("query")
+                if (q.isNullOrBlank() || q.length > 80) {
+                    CommandValidationResult.Invalid("INVALID_QUERY", "resolve_installed_app requires non-blank 'query' (1..80 chars)")
                 } else null
             }
             BridgeAction.SCROLL_AND_CLICK -> {

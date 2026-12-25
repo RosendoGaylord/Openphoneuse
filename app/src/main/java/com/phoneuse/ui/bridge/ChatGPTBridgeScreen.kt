@@ -708,6 +708,9 @@ fun ChatGPTBridgeScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+        TerminalDiagnosticsCard(graph = graph, shizukuStatus = shizukuStatus)
+
+        Spacer(Modifier.height(12.dp))
         Text(
             "Attributions: OpenPhoneUse (MIT), Minitap mobile-use architectural patterns (Apache 2.0), Shizuku-API (MIT / Apache 2.0).",
             color = c.textSub,

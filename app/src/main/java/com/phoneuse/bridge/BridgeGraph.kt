@@ -32,6 +32,10 @@ object BridgeGraph {
         private set
     lateinit var bridge: ChatGPTCommunicationBridge
         private set
+    lateinit var nativeInfoBackend: NativeDeviceInfoBackend
+        private set
+    lateinit var structuredShellBackend: StructuredShellBackend
+        private set
     lateinit var actionExecutor: BridgeActionExecutor
         private set
     lateinit var autonomousLoop: AutonomousBridgeLoop
@@ -55,6 +59,8 @@ object BridgeGraph {
                     securityManager = SecurityManager()
                     sessionManager = TaskSessionManager()
                     errorRecoveryManager = ErrorRecoveryManager()
+                    nativeInfoBackend = NativeDeviceInfoBackend(app, appResolver)
+                    structuredShellBackend = StructuredShellBackend(shizukuManager)
                     bridge = ChatGPTCommunicationBridge(
                         context = app,
                         accessibilityExecutor = accessibilityExecutor,
@@ -66,7 +72,14 @@ object BridgeGraph {
                         errorRecoveryManager = errorRecoveryManager,
                         prefs = prefs,
                     )
-                    actionExecutor = BridgeActionExecutor(app, bridge, prefs, appResolver = appResolver)
+                    actionExecutor = BridgeActionExecutor(
+                        context = app,
+                        bridge = bridge,
+                        prefs = prefs,
+                        appResolver = appResolver,
+                        nativeInfo = nativeInfoBackend,
+                        structuredShell = structuredShellBackend,
+                    )
                     autonomousLoop = AutonomousBridgeLoop(app, bridge, actionExecutor, prefs, appResolver = appResolver)
                     feedbackManager = ResultFeedbackManager(app)
                     prototypeRunner = PrototypeTaskRunner(bridge, feedbackManager, actionExecutor, autonomousLoop, prefs)

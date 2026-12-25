@@ -50,19 +50,41 @@ object ShizukuCommandValidator {
                 }
             }
             "cat" -> {
-                if (argv.size == 2 && argv[1] == "/data/local/tmp/luimas_ui.xml") Result.Allowed(argv)
-                else Result.Denied("Only reading the fixed UI dump '/data/local/tmp/luimas_ui.xml' is allowlisted")
+                if (argv.size == 2 && (argv[1] == "/data/local/tmp/luimas_ui.xml" || argv[1] == "/proc/meminfo")) {
+                    Result.Allowed(argv)
+                } else {
+                    Result.Denied("Only reading '/data/local/tmp/luimas_ui.xml' or '/proc/meminfo' is allowlisted")
+                }
             }
             "dumpsys" -> {
                 if (argv.size == 3 && argv[1] == "window" && (argv[2] == "displays" || argv[2] == "windows")) {
                     Result.Allowed(argv)
                 } else if (argv.size == 3 && argv[1] == "activity" && (argv[2] == "activities" || argv[2] == "top")) {
                     Result.Allowed(argv)
-                } else if (argv.size == 2 && argv[1] == "activity") {
+                } else if (argv.size == 2 && (argv[1] == "activity" || argv[1] == "battery")) {
                     Result.Allowed(argv)
                 } else {
-                    Result.Denied("Only read-only 'dumpsys window displays|windows' or 'dumpsys activity [activities|top]' is allowlisted")
+                    Result.Denied("Only read-only 'dumpsys window displays|windows', 'dumpsys activity [activities|top]', or 'dumpsys battery' is allowlisted")
                 }
+            }
+            "df" -> {
+                if (argv.size == 2 && argv[1] == "-h") Result.Allowed(argv)
+                else Result.Denied("Only 'df -h' is allowlisted")
+            }
+            "pm" -> {
+                val allowedList = (argv.size == 3 && argv[1] == "list" && argv[2] == "packages") ||
+                    (argv.size == 4 && argv[1] == "list" && argv[2] == "packages" && (argv[3] == "-3" || argv[3] == "-s"))
+                if (allowedList) Result.Allowed(argv)
+                else Result.Denied("Only 'pm list packages [-3|-s]' is allowlisted")
+            }
+            "getprop" -> {
+                val allowedProps = setOf("ro.build.version.release", "ro.product.model")
+                if (argv.size == 2 && argv[1] in allowedProps) Result.Allowed(argv)
+                else Result.Denied("Only allowlisted read-only getprop keys are permitted")
+            }
+            "ip" -> {
+                if (argv.size == 2 && argv[1] == "addr") Result.Allowed(argv)
+                else Result.Denied("Only 'ip addr' is allowlisted")
             }
             "screencap" -> {
                 if (argv.size == 2 && argv[1] == "-p") Result.Allowed(argv)
