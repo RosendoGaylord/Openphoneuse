@@ -129,3 +129,46 @@
 7. Run **Phase 2 Real-World Tasks (A–G)** one by one; confirm **G** completes ≥2 AI communication cycles.
 8. Verify **Emergency Stop** and **Confirmation Approve/Deny** card immediately halt/gate sensitive actions.
 9. Tap **Copy** under **Diagnostic Logs** and share redacted results.
+
+
+## Phase 2.2 Confirmed Physical Results (OnePlus 12R, Android 16, commit `9d98ecc`)
+
+| Test | Physical Result | Duration | Notes |
+|---|---|---|---|
+| Local Open Calculator | PASS | 12.85 s | Perf regression caused by pre/post Shizuku UI dumps (fixed in Phase 2.3) |
+| Calculator 256 × 48 | PASS | 28.656 s | Displayed `12,288`, `result_verified=true`, `state_persisted=true` |
+| Chrome Google Search | PASS | 23.582 s | Query and foreground verified |
+| Settings screen reading | PASS | 25.085 s | 17 semantic elements, TTS active speaking verified |
+| Battery settings navigation | Partial | 70.473 s | Opened `com.oplus.battery`; failed `TARGET_RESTORE_FAILED` (fixed in Phase 2.3) |
+| T11 Auto Round Trip | PASS | 6.446 s | `COMPLETED`, `isStreaming=false`, `sawStream=true`, valid `LUIMAS_V1` |
+| Safe Task A (1st / 2nd) | FAIL / PASS | 26.943 s / 12.405 s | 1st observed `com.android.launcher` (launcher tolerance added in Phase 2.3) |
+| Safe Task B | PASS | 7.768 s | Verified |
+| Safe Task C | Pending | — | Final result unavailable |
+
+All 14 observed ChatGPT prompt insertions and sends succeeded with zero AI correction retries.
+
+## Phase 2.3–3.1 Physical Device Acceptance Plan (A–S)
+
+> Every item below is **NOT TESTED** on the physical OnePlus 12R yet.
+
+| ID | Test Case | Physical Status |
+|---|---|---|
+| A | Open Calculator locally (target ~0.5–2 s warm, no Shizuku UI dump) | NOT TESTED |
+| B | Calculate 256 × 48 locally and verify `12,288` | NOT TESTED |
+| C | Open Chrome and search for the population of India | NOT TESTED |
+| D | Open Settings and describe the actual visible screen | NOT TESTED |
+| E | Open Battery settings, track `com.oplus.battery`, read & speak battery info | NOT TESTED |
+| F | Battery percentage without opening any external AI app | NOT TESTED |
+| G | Battery temperature via native API / Terminal preset | NOT TESTED |
+| H | Available RAM and storage via native API | NOT TESTED |
+| I | T11 ChatGPT Auto Round Trip regression | NOT TESTED |
+| J | Safe Tasks A–F with accurate step accounting | NOT TESTED |
+| K | FreeAi Termux worker connection and health check | NOT TESTED |
+| L | FreeAi `LUIMAS_V1` JSON round trip | NOT TESTED |
+| M | FreeAi-assisted complex task while target app stays in foreground | NOT TESTED |
+| N | FreeAi timeout and authorized ChatGPT fallback | NOT TESTED |
+| O | Cancellation during AI processing | NOT TESTED |
+| P | Repeated tasks without duplicate execution | NOT TESTED |
+| Q | Original Luimas voice assistant & provider settings regression | NOT TESTED |
+| R | Cold-start and warm-start performance comparison | NOT TESTED |
+| S | Android process restart and worker reconnection behavior | NOT TESTED |

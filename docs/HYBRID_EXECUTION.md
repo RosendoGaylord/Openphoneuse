@@ -1,0 +1,38 @@
+# Hybrid Execution Engine (Phase 2.3 & Phase 2.4)
+
+## Architecture Overview
+
+Luimas's experimental bridge routes tasks across five independent backends, choosing the fastest, safest deterministic backend before escalating to any external AI provider:
+
+1. **Native Android API** (`NativeDeviceInfoBackend.kt`) — zero AI cycles, zero UI dumps:
+   - `get_battery_info` (percentage, charging, plugged source, temperature °C, health, voltage)
+   - `get_memory_info` (total/available/used MB, low-memory flag)
+   - `get_storage_info` (total/available/used GB via `StatFs`)
+   - `get_device_info` (manufacturer, model, device, Android release, API level)
+   - `get_network_info` (connected, transport, internet/validated flags)
+   - `resolve_installed_app` (case-insensitive label/alias resolution via `BridgeAppResolver`)
+2. **Accessibility Service** (`AccessibilityExecutor.kt` + `TargetNavigationTracker.kt`) — primary UI automation & dynamic cross-package tracking (e.g., `com.android.settings` → `com.oplus.battery`).
+3. **Shizuku Shell (Allowlisted UID 2000)** (`StructuredShellBackend.kt` + `ShizukuCommandValidator.kt`) — typed read-only shell capabilities (`dumpsys battery`, `cat /proc/meminfo`, `df -h`, `pm list packages [-3|-s]`, `dumpsys activity activities`, `getprop ro.build.version.release|ro.product.model`, `ip addr`).
+4. **Termux (Optional)** — isolated host for the user-authorized FreeAi loopback worker (see [FREEAI_SETUP.md](FREEAI_SETUP.md)).
+5. **AI Planning** — ChatGPT Android Bridge (or optional FreeAi worker) only for ambiguous/complex tasks.
+
+## Terminal Security Model
+
+- **No arbitrary AI-generated shell execution.** `ShizukuCommandValidator` enforces exact `argv` matching client-side AND inside `ShizukuShellService`.
+- Disallowed: `sh -c`, shell metacharacters (`;&|$<>\n\r`), unlisted `getprop` keys (e.g. `ro.serialno`), arbitrary `cat` paths, package install/uninstall, `rm`, and `dumpsys battery set`.
+- Output is capped (`DEFAULT_MAX_OUTPUT_CHARS = 16_384`), redacted with `BridgeEventLog.redact()`, and labeled `shizuku_shell_untrusted_data` so shell output is never treated as executable instructions.
+
+## Deterministic Local Fast-Paths (`HybridExecutionRouter`)
+
+- Device info questions ("What is my battery percentage?", "Is my phone charging?", "How much RAM/storage is available?", "Which Android version am I using?") → **0 AI cycles, 0 UI dumps**.
+- `"Open Calculator"` → resolved installed package, Accessibility-first launch (no pre-launch Shizuku UI dump!).
+- `"Open Calculator and calculate 256 multiplied by 48"` → safe recursive-descent arithmetic parser (NO `eval`) + native keypad verification.
+- `"Open Chrome and search for ..."` → verified browser search intent.
+- `"Open Battery settings and tell me my battery percentage"` → opens Settings, tracks delegated OEM package (e.g. `com.oplus.battery`), reads battery via native API, and explicitly reports `battery data source: native_android_api, not screen OCR`.
+
+## Dynamic Target Tracking & Shizuku Perf Fixes (Phase 2.3)
+
+- `TargetNavigationTracker` classifies transitions as `SAME_TARGET`, `AUTHORIZED_DELEGATION`, `IGNORED_OVERLAY_OR_AI`, or `UNEXPECTED_PACKAGE`.
+- Non-launcher delegated activities (like `com.oplus.battery`) are restored via Shizuku `am start -n <pkg>/<act>` when `getLaunchIntentForPackage` returns `null`, falling back to the parent target (`com.android.settings`).
+- `BridgeActionExecutor` removes `OPEN_APP` / `SEARCH_WEB` from pre-action snapshot capture, adds a 450 ms snapshot cache (invalidated on mutating actions), and never falls back to Shizuku `uiautomator dump` when `ownAppInFront == true` or `allowShizukuFallback == false`.
+- `ShizukuExecutor.dumpUiXml()` now tries `uiautomator dump --compressed /data/local/tmp/luimas_ui.xml` first instead of wasting ~4 s on `/dev/tty`.

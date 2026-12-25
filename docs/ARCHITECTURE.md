@@ -267,3 +267,24 @@ original `AppGraph`, Home Screen chat/voice, authentication, AI providers, `Agen
   target-app restoration.
 - **Security:** Screen text is untrusted and redacted; no unrestricted shell execution; sensitive actions
   require explicit confirmation; Emergency Stop halts execution immediately.
+
+
+## Phase 2.3–3.1 Extensions (Isolated Experimental Subsystem)
+
+- **Dynamic cross-package tracking (Phase 2.3):** `TargetNavigationTracker` classifies window transitions
+  (`SAME_TARGET`, `AUTHORIZED_DELEGATION`, `IGNORED_OVERLAY_OR_AI`, `UNEXPECTED_PACKAGE`) so OEM Settings
+  subpages like `com.oplus.battery` are captured and restored via Shizuku `am start -n <pkg>/<act>` or parent fallback.
+- **Shizuku performance fix (Phase 2.3):** `ShizukuExecutor.dumpUiXml()` prefers compressed temp dump first
+  (avoiding ~4 s `/dev/tty` timeouts), and `BridgeActionExecutor` caches snapshots for 450 ms and never triggers
+  Shizuku UI dumps during `OPEN_APP`/`SEARCH_WEB` or when `ownAppInFront == true`.
+- **Hybrid execution engine (Phase 2.4):** Adds `NativeDeviceInfoBackend`, `StructuredShellBackend`
+  (allowlisted read-only UID 2000 commands only), `HybridExecutionRouter` (5-backend registry + safe
+  recursive-descent arithmetic evaluator), and `TerminalDiagnosticsCard`. See [HYBRID_EXECUTION.md](HYBRID_EXECUTION.md).
+- **FreeAi background provider (Phase 3.0):** Non-destructive Termux bundle (`freeai-worker/`) built from the
+  user's actual `yiaho-cli.js`/`models.json` source + loopback-only authenticated `FreeAiClient`/`FreeAiProvider`
+  with third-party privacy disclosure. See [FREEAI_SETUP.md](FREEAI_SETUP.md).
+- **AI provider routing (Phase 3.1):** `AiProviderRouter` manages 5 explicit modes (`LOCAL_ONLY`,
+  `ORIGINAL_LUIMAS`, `CHATGPT_BRIDGE`, `FREEAI_BACKGROUND`, `INTELLIGENT_AUTO`) with circuit breakers,
+  privacy-sensitive task guards, no silent mode switching, and observability metrics. See [PROVIDER_ROUTING.md](PROVIDER_ROUTING.md).
+- **Preservation:** Original Luimas chat/voice, ChatGPT Subscription auth, OpenAI/Claude/Gemini/Grok/Other
+  providers, `AgentLoop`, `AndroidTextEntry`, and `AccessibilityTreeReader` remain untouched.

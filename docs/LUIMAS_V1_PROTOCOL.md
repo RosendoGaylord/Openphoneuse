@@ -158,3 +158,29 @@ Shizuku execution is **never** exposed directly to AI-generated `LUIMAS_V1` comm
 - `am start -n <component>` or `am start -a android.intent.action.MAIN -p <package>`
 
 All commands run directly via `ProcessBuilder(argv)` without `sh -c`. Metacharacters (`; & | \` $ < > \n \r`) are rejected unconditionally.
+
+
+## Phase 2.4 Read-Only Device Info Actions & Allowlist Additions
+
+Single-source `LUIMAS_V1` registry (`BridgeActionRegistry`) additions (strictly validated; zero shell command exposure):
+
+| Action | Parameters | Backend |
+|---|---|---|
+| `get_battery_info` | `{}` | Native Android API (Shizuku `dumpsys battery` fallback) |
+| `get_memory_info` | `{}` | Native Android API (Shizuku `cat /proc/meminfo` fallback) |
+| `get_storage_info` | `{}` | Native Android API (Shizuku `df -h` fallback) |
+| `get_device_info` | `{}` | Native Android API (Shizuku `getprop ro.product.model` fallback) |
+| `get_network_info` | `{}` | Native Android API (Shizuku `ip addr` fallback) |
+| `resolve_installed_app` | `query*` (string, 1..80 chars) | `BridgeAppResolver` |
+| `get_foreground_activity` | `{}` | Accessibility (Shizuku `dumpsys activity activities` fallback) |
+
+Additional strict read-only Shizuku allowlist entries (`ShizukuCommandValidator`):
+- `dumpsys battery`
+- `cat /proc/meminfo`
+- `df -h`
+- `pm list packages [-3|-s]`
+- `getprop ro.build.version.release`
+- `getprop ro.product.model`
+- `ip addr`
+
+Shell output is bounded (`16 KB` preview), redacted, and treated strictly as untrusted data.

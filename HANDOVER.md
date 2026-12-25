@@ -194,3 +194,21 @@ Ask for only the relevant phone checks. Do not request all of these every turn.
 - **Docs added:** [docs/CHATGPT_BRIDGE_FEASIBILITY.md](docs/CHATGPT_BRIDGE_FEASIBILITY.md), [docs/LUIMAS_V1_PROTOCOL.md](docs/LUIMAS_V1_PROTOCOL.md), [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Automated verification:** `:app:assembleDebug` succeeded (180 MB debug-signed APK, SHA-256 `ec237f9880fa01aae0d5b7466482f8466b6217d8838b9935b88cfe3e0ca8fabe`); `:app:testDebugUnitTest` passed **2,002 tests** (0 failures, 0 errors, 1 skipped; **23/23** new `com.phoneuse.bridge.*` tests).
 - **Physical device tests:** **NOT TESTED** on OnePlus 12R (Android 16) yet. Follow the checklist in `docs/CHATGPT_BRIDGE_TEST_REPORT.md` and copy redacted logs from the diagnostic screen.
+
+
+## Unified Upgrade Status (Phases 2.3, 2.4, 3.0 & 3.1)
+
+- **Rollback checkpoints:**
+  - `checkpoint-pre-unified-9d98ecc` (Phase 2.2 CI PASS baseline)
+  - `checkpoint-phase23-reliability` (`c04efdc` — dynamic `com.oplus.battery` tracking, Shizuku dump order & timeout fix, launcher tolerance, snapshot caching, TTS non-interruption)
+  - `checkpoint-phase24-hybrid` (`7f88969` — `NativeDeviceInfoBackend`, strict allowlisted `StructuredShellBackend`, `HybridExecutionRouter`, `LUIMAS_V1` read-only info actions, `TerminalDiagnosticsCard`)
+  - `checkpoint-phase30-freeai` (`freeai-worker/` bundle from actual uploaded `yiaho-cli.js`/`models.json`/`package.json` + loopback-only authenticated `FreeAiClient`/`FreeAiProvider` + `install-termux.sh`)
+  - `checkpoint-phase31-routing` (`AiProviderRouter` 5 execution modes, circuit breakers, privacy-sensitive task guard, `FreeAiSetupCard`, observability metrics)
+- **Automated verification:**
+  - Full JVM suite (`:app:testDebugUnitTest`): **2,066 tests**, 0 failures, 0 errors, 1 skipped (**87/87** `com.phoneuse.bridge.*` tests).
+  - Node.js FreeAi suite (`node --test freeai-worker/test/worker.test.js`): **9/9** passing.
+  - Lint (`:app:lintDebug`): **PASS**.
+  - Debug build (`:app:assembleDebug`): **PASS**, `181 MB` debug-signed APK, SHA-256 `eacf733178cb8d867be4477e1d360f8aa3a39f4bb623a4789ca50a20b929d179`.
+- **Signing:** Debug-signed (no `RELEASE_*` signing secrets configured on CI).
+- **Physical device verification:** Items **A–S** in [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md) and live Termux/`https://www.yiaho.com` FreeAi integration are **NOT TESTED** on physical hardware yet.
+- **New documentation:** [docs/HYBRID_EXECUTION.md](docs/HYBRID_EXECUTION.md), [docs/FREEAI_SETUP.md](docs/FREEAI_SETUP.md), [docs/PROVIDER_ROUTING.md](docs/PROVIDER_ROUTING.md), [freeai-worker/README.md](freeai-worker/README.md).
