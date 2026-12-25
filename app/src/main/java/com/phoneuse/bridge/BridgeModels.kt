@@ -62,6 +62,7 @@ data class BridgeScreenState(
     val truncated: Boolean = false,
     val capturedAtMs: Long = System.currentTimeMillis(),
     val screenshotBytes: ByteArray? = null,
+    val semanticSummary: SemanticScreenSummary? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -105,11 +106,27 @@ enum class VerificationVerdict {
     UNCERTAIN,
 }
 
+enum class VerificationStage {
+    DISPATCHED,
+    ACCEPTED,
+    UI_CHANGED,
+    TARGET_STATE_ACHIEVED,
+    UNCERTAIN,
+    FAILED,
+}
+
 data class VerificationOutcome(
     val verdict: VerificationVerdict,
     val evidence: String,
     val beforeHash: Int? = null,
     val afterHash: Int? = null,
+    val stage: VerificationStage = when (verdict) {
+        VerificationVerdict.VERIFIED -> VerificationStage.TARGET_STATE_ACHIEVED
+        VerificationVerdict.UNCERTAIN -> VerificationStage.UNCERTAIN
+        VerificationVerdict.FAILED -> VerificationStage.FAILED
+    },
+    val expectedPackage: String? = null,
+    val observedPackage: String? = null,
 )
 
 sealed interface RecoveryDecision {

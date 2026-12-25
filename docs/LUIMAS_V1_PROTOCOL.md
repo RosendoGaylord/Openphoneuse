@@ -89,6 +89,14 @@
 | `task_complete` | `summary` (string, optional) | Valid string | Safe (terminal) |
 | `task_failed` | `reason` (string, required), `error_code` (optional) | Non-blank `reason` | Safe (terminal) |
 
+### Phase 2.2 Intelligent Execution Actions
+
+| Action | Allowed Parameters | Validation Rules | Sensitive Gate |
+| --- | --- | --- | --- |
+| `scroll_and_click` | `target_text`, `content_desc`, `resource_id`, `direction` (opt), `max_scrolls` (int opt `1..6`) | At least one semantic selector; valid direction | Confirmation for MONEY, SECURITY, DELETE, SEND, BOOKING, pay apps, sensitive labels |
+| `enter_keypad_sequence` | `expression` (string, required), `clear_first` (bool opt), `press_equals` (bool opt) | Strict math charset `[0-9+-*/×÷.%() ]{1,64}` | Confirmation inside pay/banking apps; invalid chars denied |
+| `execute_batch` | `steps` (array, required) | `1..8` valid single `LUIMAS_V1` objects; unique `task_id`s; no nested `execute_batch` | Every sub-command validated & security-gated independently; stops on failure/stop |
+
 Explicitly forbidden actions include: `shell`, `exec`, `sh`, `bash`, `cmd`, `su`, `run_shell`, `adb`, `eval`, `install_apk`, `uninstall_app`, `delete_file`, `wipe`, `factory_reset`.
 
 ---

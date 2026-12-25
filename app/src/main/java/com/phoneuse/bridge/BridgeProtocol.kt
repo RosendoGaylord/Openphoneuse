@@ -42,7 +42,12 @@ enum class BridgeAction(val wireName: String) {
     SPEAK("speak"),
     REQUEST_CONFIRMATION("request_confirmation"),
     TASK_COMPLETE("task_complete"),
-    TASK_FAILED("task_failed");
+    TASK_FAILED("task_failed"),
+
+    // Phase 2.2 intelligent execution actions
+    SCROLL_AND_CLICK("scroll_and_click"),
+    ENTER_KEYPAD_SEQUENCE("enter_keypad_sequence"),
+    EXECUTE_BATCH("execute_batch");
 
     val isTerminal: Boolean
         get() = this == FINISH || this == TASK_COMPLETE || this == TASK_FAILED
@@ -358,6 +363,37 @@ object BridgeActionRegistry {
             ),
             exampleJson = """{"protocol":"LUIMAS_V1","task_id":"diag_01","action":"noop","parameters":{"reason":"ok"}}""",
         ),
+        ActionSchema(
+            action = BridgeAction.SCROLL_AND_CLICK,
+            description = "Scroll locally until a semantic element is visible, then click it (saves AI round trips)",
+            params = listOf(
+                ParamSchema("target_text", "string", required = false, constraints = "non-blank visible text"),
+                ParamSchema("content_desc", "string", required = false, constraints = "non-blank accessibility label"),
+                ParamSchema("resource_id", "string", required = false, constraints = "non-blank viewId"),
+                ParamSchema("direction", "string", required = false, constraints = "up|down|left|right (default down)"),
+                ParamSchema("max_scrolls", "int", required = false, constraints = "1..6 (default 4)"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_2","action":"scroll_and_click","parameters":{"target_text":"Battery","direction":"down","max_scrolls":4}}""",
+            notes = "At least one of target_text, content_desc, or resource_id is required.",
+        ),
+        ActionSchema(
+            action = BridgeAction.ENTER_KEYPAD_SEQUENCE,
+            description = "Press native digit/operator keypad buttons in custom formula apps (e.g. Calculator)",
+            params = listOf(
+                ParamSchema("expression", "string", required = true, constraints = "1..64 math chars [0-9+-*/×÷.%() ]"),
+                ParamSchema("clear_first", "bool", required = false, constraints = "true|false (default true)"),
+                ParamSchema("press_equals", "bool", required = false, constraints = "true|false (default true)"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_2","action":"enter_keypad_sequence","parameters":{"expression":"256*48","clear_first":true,"press_equals":true}}""",
+        ),
+        ActionSchema(
+            action = BridgeAction.EXECUTE_BATCH,
+            description = "Execute 1..8 validated single LUIMAS_V1 sub-commands locally in sequence",
+            params = listOf(
+                ParamSchema("steps", "array", required = true, constraints = "1..8 valid LUIMAS_V1 command objects (no nested execute_batch)"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"batch_1","action":"execute_batch","parameters":{"steps":[{"protocol":"LUIMAS_V1","task_id":"b1_s1","action":"open_app","parameters":{"package":"com.android.settings"}},{"protocol":"LUIMAS_V1","task_id":"b1_s2","action":"inspect_screen","parameters":{}}]}}""",
+        ),
         // Phase 1 backward-compatible aliases (still validated strictly, not preferred in new prompts)
         ActionSchema(
             action = BridgeAction.TYPE_TEXT,
@@ -404,19 +440,22 @@ object BridgeActionRegistry {
         ),
     ).associateBy { it.action }
 
-    /** Preferred Phase 2 actions advertised in AI prompts (omits legacy aliases to keep prompts compact). */
+    /** Preferred Phase 2.2 actions advertised in AI prompts (omits legacy aliases to keep prompts compact). */
     val promptActions: List<BridgeAction> = listOf(
         BridgeAction.OPEN_APP,
         BridgeAction.INSPECT_SCREEN,
         BridgeAction.READ_SCREEN,
         BridgeAction.CLICK_ELEMENT,
+        BridgeAction.SCROLL_AND_CLICK,
         BridgeAction.ENTER_TEXT,
+        BridgeAction.ENTER_KEYPAD_SEQUENCE,
         BridgeAction.SCROLL,
         BridgeAction.GO_BACK,
         BridgeAction.GO_HOME,
         BridgeAction.WAIT,
         BridgeAction.SEARCH_WEB,
         BridgeAction.SPEAK,
+        BridgeAction.EXECUTE_BATCH,
         BridgeAction.REQUEST_CONFIRMATION,
         BridgeAction.TASK_COMPLETE,
         BridgeAction.TASK_FAILED,
@@ -430,19 +469,20 @@ object BridgeActionRegistry {
      * Uses `*` for required params and `?` for optional params.
      */
     fun compactPromptCatalog(): String = buildString {
-        append("Schemas (*=required, ?=optional; NO extra keys): ")
+        append("Schemas (*=req, ?=opt; NO extra keys): ")
         append(promptActions.joinToString(" | ") { schemaFor(it).compactSpec() })
         append(". ")
-        append("Rules: scroll direction=up|down|left|right (amount 1..5); ")
-        append("click_element needs >=1 of target_text/content_desc/resource_id/index; ")
-        append("open_app uses EXACTLY {\"package\":\"com.android.settings\"} (never package_name/app_name); ")
+        append("Rules: open_app uses {\"package\":\"exact.pkg\"} (never package_name/app_name); ")
+        append("scroll direction=up|down|left|right (amount 1..5); ")
+        append("scroll_and_click scrolls locally (max_scrolls 1..6) to click target_text/content_desc/resource_id; ")
+        append("enter_keypad_sequence presses native calculator keys (avoid enter_text on calculators); ")
+        append("execute_batch bundles 1..8 valid sub-commands; ")
         append("request_confirmation category=MONEY|SECURITY|DELETE|SEND|BOOKING|PRIVACY|OTHER; ")
-        append("wait duration_ms=100..10000; ")
-        append("keep task_id unique per step (match ^[a-zA-Z0-9._-]{1,64}$); echo parent_task_id & request_id if included. ")
-        append("Examples: ")
-        append("""open_app=>{"protocol":"LUIMAS_V1","task_id":"s1","action":"open_app","parameters":{"package":"com.android.settings"}}; """)
-        append("""done=>{"protocol":"LUIMAS_V1","task_id":"s2","action":"task_complete","parameters":{"summary":"verified"}}; """)
-        append("""fail=>{"protocol":"LUIMAS_V1","task_id":"s2","action":"task_failed","parameters":{"reason":"why"}}.""")
+        append("keep task_id unique (^[a-zA-Z0-9._-]{1,64}$); echo parent_task_id & request_id. ")
+        append("Ex: ")
+        append("""{"protocol":"LUIMAS_V1","task_id":"s1","action":"open_app","parameters":{"package":"com.android.settings"}} | """)
+        append("""{"protocol":"LUIMAS_V1","task_id":"s2","action":"task_complete","parameters":{"summary":"verified"}} | """)
+        append("""{"protocol":"LUIMAS_V1","task_id":"s2","action":"task_failed","parameters":{"reason":"why"}}.""")
     }
 
     /** Generates a concise correction hint for the specific rejected action (or full catalog if unknown). */
@@ -718,6 +758,90 @@ object BridgeSchemaValidator {
                 if ("reason" in params && str("reason") == null) {
                     CommandValidationResult.Invalid("INVALID_REASON", "reason must be a string")
                 } else null
+            }
+            BridgeAction.SCROLL_AND_CLICK -> {
+                val hasTarget = "target_text" in params || "content_desc" in params || "resource_id" in params
+                if (!hasTarget) {
+                    return CommandValidationResult.Invalid(
+                        "MISSING_TARGET",
+                        "scroll_and_click requires 'target_text', 'content_desc', or 'resource_id'",
+                    )
+                }
+                if ("target_text" in params && str("target_text").isNullOrBlank()) {
+                    return CommandValidationResult.Invalid("INVALID_TARGET_TEXT", "target_text must be a non-blank string")
+                }
+                if ("content_desc" in params && str("content_desc").isNullOrBlank()) {
+                    return CommandValidationResult.Invalid("INVALID_CONTENT_DESC", "content_desc must be a non-blank string")
+                }
+                if ("resource_id" in params && str("resource_id").isNullOrBlank()) {
+                    return CommandValidationResult.Invalid("INVALID_RESOURCE_ID", "resource_id must be a non-blank string")
+                }
+                if ("direction" in params) {
+                    val dir = str("direction")?.lowercase(Locale.ROOT)
+                    if (dir == null || dir !in validDirections) {
+                        return CommandValidationResult.Invalid("INVALID_DIRECTION", "direction must be one of $validDirections")
+                    }
+                }
+                if ("max_scrolls" in params) {
+                    val ms = intVal("max_scrolls")
+                    if (ms == null || ms !in 1..6) {
+                        return CommandValidationResult.Invalid("INVALID_MAX_SCROLLS", "max_scrolls must be in 1..6")
+                    }
+                }
+                null
+            }
+            BridgeAction.ENTER_KEYPAD_SEQUENCE -> {
+                val expr = str("expression")
+                    ?: return CommandValidationResult.Invalid("MISSING_EXPRESSION", "enter_keypad_sequence requires string parameter 'expression'")
+                if (!KeypadPlanner.isValidExpression(expr)) {
+                    return CommandValidationResult.Invalid(
+                        "INVALID_EXPRESSION",
+                        "expression must be 1..64 valid math characters [0-9+-*/×÷.%() ]",
+                    )
+                }
+                if ("clear_first" in params && boolVal("clear_first") == null) {
+                    return CommandValidationResult.Invalid("INVALID_CLEAR_FIRST", "clear_first must be a boolean")
+                }
+                if ("press_equals" in params && boolVal("press_equals") == null) {
+                    return CommandValidationResult.Invalid("INVALID_PRESS_EQUALS", "press_equals must be a boolean")
+                }
+                null
+            }
+            BridgeAction.EXECUTE_BATCH -> {
+                val stepsEl = params["steps"] as? kotlinx.serialization.json.JsonArray
+                    ?: return CommandValidationResult.Invalid("MISSING_STEPS", "execute_batch requires JSON array parameter 'steps'")
+                if (stepsEl.isEmpty() || stepsEl.size > 8) {
+                    return CommandValidationResult.Invalid("INVALID_STEPS", "execute_batch requires 1..8 sub-commands")
+                }
+                val seenIds = HashSet<String>()
+                for ((idx, item) in stepsEl.withIndex()) {
+                    val obj = item as? JsonObject
+                        ?: return CommandValidationResult.Invalid("INVALID_STEP", "execute_batch steps[$idx] must be a JSON object")
+                    val subCmd = try {
+                        BridgeJson.strict.decodeFromString(BridgeCommand.serializer(), obj.toString())
+                    } catch (e: Exception) {
+                        return CommandValidationResult.Invalid("INVALID_STEP", "execute_batch steps[$idx] decode failed: ${e.message?.take(100)}")
+                    }
+                    if (!seenIds.add(subCmd.taskId)) {
+                        return CommandValidationResult.Invalid("DUPLICATE_TASK_ID", "execute_batch steps[$idx] reuses task_id '${subCmd.taskId}'")
+                    }
+                    when (val subVal = validate(subCmd, obj)) {
+                        is CommandValidationResult.Invalid -> {
+                            return CommandValidationResult.Invalid(
+                                subVal.errorCode,
+                                "execute_batch steps[$idx] invalid: ${subVal.reason}",
+                                action = subVal.action,
+                                expectedSchema = subVal.expectedSchema,
+                            )
+                        }
+                        is CommandValidationResult.Valid -> {
+                            if (subVal.action == BridgeAction.EXECUTE_BATCH) {
+                                return CommandValidationResult.Invalid("NESTED_BATCH", "execute_batch steps[$idx] cannot nest execute_batch")
+                            }
+                        }
+                    }
+                }
+                null
             }
             BridgeAction.BACK, BridgeAction.GO_BACK, BridgeAction.HOME, BridgeAction.GO_HOME -> null
         }

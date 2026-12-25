@@ -14,6 +14,8 @@ object BridgeGraph {
 
     lateinit var prefs: BridgePrefs
         private set
+    lateinit var appResolver: BridgeAppResolver
+        private set
     lateinit var shizukuManager: ShizukuManager
         private set
     lateinit var accessibilityExecutor: AccessibilityExecutor
@@ -45,6 +47,7 @@ object BridgeGraph {
                 if (!initialized) {
                     val app = context.applicationContext
                     prefs = BridgePrefs(app)
+                    appResolver = BridgeAppResolver(app)
                     shizukuManager = ShizukuManager(app)
                     accessibilityExecutor = AccessibilityExecutor()
                     shizukuExecutor = ShizukuExecutor(shizukuManager)
@@ -63,8 +66,8 @@ object BridgeGraph {
                         errorRecoveryManager = errorRecoveryManager,
                         prefs = prefs,
                     )
-                    actionExecutor = BridgeActionExecutor(app, bridge, prefs)
-                    autonomousLoop = AutonomousBridgeLoop(app, bridge, actionExecutor, prefs)
+                    actionExecutor = BridgeActionExecutor(app, bridge, prefs, appResolver = appResolver)
+                    autonomousLoop = AutonomousBridgeLoop(app, bridge, actionExecutor, prefs, appResolver = appResolver)
                     feedbackManager = ResultFeedbackManager(app)
                     prototypeRunner = PrototypeTaskRunner(bridge, feedbackManager, actionExecutor, autonomousLoop, prefs)
                     initialized = true

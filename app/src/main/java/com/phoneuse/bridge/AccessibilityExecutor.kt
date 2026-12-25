@@ -48,21 +48,118 @@ class AccessibilityExecutor : BridgeExecutor {
             )
             val compressed = TreeCompressor.compress(snap)
             val lines = compressed.text.lines().take(maxNodes).joinToString("\n")
-            val nodeCount = countNodes(snap.roots)
+            val rawNodeCount = countNodes(snap.roots)
+            val semantic = SemanticScreenBuilder.build(
+                snapshot = snap,
+                expectedPackage = null,
+                actualForegroundPackage = snap.packageName,
+                backend = backend,
+                maxElements = 90,
+                maxChars = 2_400,
+            )
             BridgeScreenState(
                 packageName = snap.packageName,
                 displayWidth = snap.displayWidth,
                 displayHeight = snap.displayHeight,
-                nodeCount = nodeCount,
-                compressedText = lines.take(BridgeConstants.MAX_RESULT_CHARS),
+                nodeCount = rawNodeCount,
+                compressedText = semantic.formattedText,
                 structuralHash = TreeCompressor.stabilityHash(snap),
                 snapshot = snap,
                 backend = backend,
-                truncated = snap.truncated || nodeCount > maxNodes,
+                truncated = semantic.truncated,
+                semanticSummary = semantic,
             )
         } catch (t: Throwable) {
             BridgeEventLog.warn("AccessibilityExecutor", "readFreshSnapshot failed: ${t.message}", backend = backend)
             null
+        }
+    }
+
+    /**
+     * Reads the **full** Accessibility tree (`MAX_NODES = 3000`) and selects strictly the target
+     * window matching [expectedPackage], retrying transiently during app-switch animations.
+     * Avoids capturing System UI, ChatGPT, or Luimas when inspecting a separate target app.
+     */
+    suspend fun readTargetSnapshot(
+        expectedPackage: String?,
+        maxElements: Int = 80,
+        maxChars: Int = 2_000,
+        timeoutMs: Long = 2_500L,
+        redactor: (String) -> String = { it },
+    ): BridgeScreenState? {
+        val start = System.currentTimeMillis()
+        ChatGPTResponseObserver.beginSession()
+        try {
+            var last: BridgeScreenState? = null
+            while (true) {
+                val raw = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)
+                if (raw?.snapshot != null) {
+                    val semantic = SemanticScreenBuilder.build(
+                        snapshot = raw.snapshot,
+                        expectedPackage = expectedPackage,
+                        actualForegroundPackage = raw.packageName,
+                        backend = backend,
+                        maxElements = maxElements,
+                        maxChars = maxChars,
+                        redactor = redactor,
+                    )
+                    val enriched = raw.copy(
+                        packageName = semantic.capturedPackage ?: raw.packageName,
+                        compressedText = semantic.formattedText,
+                        truncated = semantic.truncated,
+                        semanticSummary = semantic,
+                    )
+                    last = enriched
+                    val good = when {
+                        expectedPackage.isNullOrBlank() -> semantic.returnedNodes > 0
+                        semantic.windowMatchStatus == WindowMatchStatus.EXACT_TARGET && semantic.returnedNodes > 0 -> true
+                        semantic.windowMatchStatus == WindowMatchStatus.SYSTEM_DIALOG -> true
+                        else -> false
+                    }
+                    if (good) return enriched
+                }
+                if (System.currentTimeMillis() - start >= timeoutMs) return last
+                val woke = ChatGPTResponseObserver.awaitEventOrTimeout(260L)
+                if (woke) kotlinx.coroutines.delay(90L)
+            }
+        } finally {
+            ChatGPTResponseObserver.endSession()
+        }
+    }
+
+    /** Event-driven bounded wait for browser foreground and/or query text after a search intent. */
+    suspend fun awaitBrowserSearchReady(
+        query: String,
+        expectedBrowserPkg: String? = null,
+        beforePackage: String? = null,
+        timeoutMs: Long = 4_500L,
+    ): BridgeScreenState? {
+        val start = System.currentTimeMillis()
+        val queryTerms = query.split(Regex("""\s+""")).filter { it.length >= 3 }
+        ChatGPTResponseObserver.beginSession()
+        try {
+            var last: BridgeScreenState? = null
+            while (true) {
+                val snap = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)
+                if (snap != null) {
+                    last = snap
+                    val pkg = snap.packageName
+                    val switched = pkg != null && pkg != beforePackage && pkg != "ai.luimas.assistant" && pkg != "com.android.systemui"
+                    val pkgOk = expectedBrowserPkg == null || pkg == expectedBrowserPkg
+                    val querySeen = query.isNotBlank() && (
+                        snap.compressedText.contains(query, ignoreCase = true) ||
+                            (queryTerms.isNotEmpty() && queryTerms.count { snap.compressedText.contains(it, ignoreCase = true) } >= (queryTerms.size + 1) / 2)
+                        )
+                    if (switched && pkgOk && (querySeen || (snap.semanticSummary?.returnedNodes ?: 0) >= 6)) {
+                        if (querySeen || System.currentTimeMillis() - start >= 1_800L) return snap
+                    }
+                }
+                if (System.currentTimeMillis() - start >= timeoutMs) return last
+                val woke = ChatGPTResponseObserver.awaitEventOrTimeout(320L)
+                if (woke) kotlinx.coroutines.delay(140L)
+            }
+        } finally {
+            ChatGPTResponseObserver.endSession()
         }
     }
 
@@ -294,6 +391,102 @@ class AccessibilityExecutor : BridgeExecutor {
         }
     }
 
+    /**
+     * Bounded event-driven wait for a newly mounted editable field (e.g. after clicking a Settings
+     * search box), then enters [text] using fresh-node verification. Fixes transient `FIELD_NOT_FOUND`.
+     */
+    suspend fun typeTextWithWait(
+        text: String,
+        targetHint: String? = null,
+        resourceId: String? = null,
+        index: Int? = null,
+        waitMs: Long = 2_200L,
+    ): BridgeActionOutcome {
+        val start = System.currentTimeMillis()
+        val s = service() ?: return BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF")
+        var target: UiNode? = null
+        ChatGPTResponseObserver.beginSession()
+        try {
+            while (System.currentTimeMillis() - start < waitMs) {
+                val snap = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)?.snapshot
+                if (snap != null) {
+                    target = findEditableTarget(snap.appRoots, targetHint, resourceId)
+                        ?: findFocusedEditableInApp(snap.appRoots)
+                    if (target != null) break
+                }
+                val woke = ChatGPTResponseObserver.awaitEventOrTimeout(280L)
+                if (woke) kotlinx.coroutines.delay(90L)
+            }
+        } finally {
+            ChatGPTResponseObserver.endSession()
+        }
+        val chosen = target ?: return BridgeActionOutcome(
+            false, backend, "No matching editable field appeared within ${waitMs}ms", "FIELD_NOT_FOUND",
+            durationMs = System.currentTimeMillis() - start,
+        )
+        if (chosen.password) {
+            return BridgeActionOutcome(false, backend, "Refused to type into password field", "PROTECTED_FIELD")
+        }
+        val ok = runCatching { s.controller.setText(chosen, text) }.getOrDefault(false)
+        if (ok) {
+            return BridgeActionOutcome(
+                ok = true,
+                backend = backend,
+                message = "Entered ${text.length} chars into editable field",
+                durationMs = System.currentTimeMillis() - start,
+            )
+        }
+        // Fresh-node readback check (AndroidTextEntry may return false on transient bounds shift).
+        kotlinx.coroutines.delay(180L)
+        val after = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)?.snapshot
+        val matched = after != null && findEditableTarget(after.appRoots, targetHint, resourceId)?.text?.contains(text) == true
+        return BridgeActionOutcome(
+            ok = matched,
+            backend = backend,
+            message = if (matched) "Entered & verified ${text.length} chars via fresh node" else "setText/paste/IME verification failed",
+            errorCode = if (matched) null else "TYPE_FAILED",
+            durationMs = System.currentTimeMillis() - start,
+        )
+    }
+
+    private fun findFocusedEditableInApp(roots: List<UiNode>): UiNode? {
+        val stack = ArrayDeque<UiNode>()
+        roots.forEach(stack::addLast)
+        while (stack.isNotEmpty()) {
+            val n = stack.removeLast()
+            if (n.editable && n.focused && n.visibleToUser && !n.covered && n.enabled && !n.password) return n
+            n.children.forEach(stack::addLast)
+        }
+        return null
+    }
+
+    /** Clicks [node], walking up to 4 parent levels if the resolved live node isn't directly clickable. */
+    suspend fun clickNodeWithParent(node: UiNode): BridgeActionOutcome {
+        val primary = clickNode(node)
+        if (primary.ok) return primary
+        val s = service() ?: return primary
+        val start = System.currentTimeMillis()
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            var cur = runCatching { com.phoneuse.service.AccessibilityTreeReader(s).resolve(node) }.getOrNull()
+            var hops = 0
+            while (cur != null && hops < 4) {
+                if (cur.isClickable && cur.isEnabled) {
+                    if (runCatching { cur.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) {
+                        return@withContext true
+                    }
+                }
+                cur = runCatching { cur.parent }.getOrNull()
+                hops++
+            }
+            false
+        }
+        if (ok) {
+            runCatching { s.controller.settleAfterAction(null, SettleKind.ACTION) }
+            return BridgeActionOutcome(true, backend, "Clicked actionable parent node", durationMs = System.currentTimeMillis() - start)
+        }
+        return primary
+    }
+
     /** Preserves the existing verified AndroidTextEntry insertion path unchanged. */
     suspend fun setTextOnNode(node: UiNode, text: String): BridgeActionOutcome {
         val start = System.currentTimeMillis()
@@ -389,6 +582,117 @@ class AccessibilityExecutor : BridgeExecutor {
                 durationMs = System.currentTimeMillis() - start,
             )
         }
+
+    /**
+     * Recovery #1 for intermittent ChatGPT composer EMPTY_FIELD:
+     * Reacquires a fresh composer node, dispatches ACTION_FOCUS (or click if unfocused), waits briefly
+     * for IME/focus settle, then dispatches ACTION_SET_TEXT (replacing, never appending).
+     */
+    suspend fun performFocusAndSetTextOnChatGPT(text: String): BridgeActionOutcome {
+        val start = System.currentTimeMillis()
+        val s = service() ?: return BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF")
+        val inspection = awaitChatGPTComposer(timeoutMs = 2_500L)
+        if (!inspection.isChatGPTForeground || inspection.isVoiceModeLikely) {
+            return BridgeActionOutcome(false, backend, "ChatGPT composer unavailable during recovery", "COMPOSER_UNAVAILABLE")
+        }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val targetNode = inspection.inputField?.let { ui ->
+                runCatching { com.phoneuse.service.AccessibilityTreeReader(s).resolve(ui) }.getOrNull()
+            } ?: findDirectFocusedEditorNode(s)
+                ?: return@withContext BridgeActionOutcome(false, backend, "Could not resolve live ChatGPT composer node", "FIELD_NOT_FOUND")
+            if (targetNode.isPassword || com.phoneuse.service.AndroidTextEntry.protectedField(targetNode)) {
+                return@withContext BridgeActionOutcome(false, backend, "Refused recovery on protected field", "PROTECTED_FIELD")
+            }
+            if (!targetNode.isFocused) {
+                runCatching { targetNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) }
+                runCatching { targetNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) }
+                kotlinx.coroutines.delay(180L)
+            }
+            val refreshed = findDirectFocusedEditorNode(s) ?: targetNode
+            val args = android.os.Bundle().apply {
+                putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            val ok = runCatching {
+                refreshed.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }.getOrDefault(false)
+            BridgeActionOutcome(
+                ok = ok,
+                backend = backend,
+                message = if (ok) "Recovery focus + ACTION_SET_TEXT dispatched (${text.length} chars)" else "Recovery ACTION_SET_TEXT rejected",
+                errorCode = if (ok) null else "RECOVERY_SET_TEXT_REJECTED",
+                durationMs = System.currentTimeMillis() - start,
+            )
+        }
+    }
+
+    /**
+     * Recovery #2 for persistent EMPTY_FIELD on non-sensitive prompts:
+     * Saves the previous plain-text clipboard if readable, copies [text] temporarily, selects/clears
+     * existing content if needed, dispatches ACTION_PASTE on the freshly focused ChatGPT composer,
+     * and restores the previous clipboard while still owned.
+     */
+    suspend fun pasteTextOnChatGPTComposer(context: android.content.Context, text: String): BridgeActionOutcome {
+        val start = System.currentTimeMillis()
+        val s = service() ?: return BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF")
+        val inspection = awaitChatGPTComposer(timeoutMs = 2_000L)
+        if (!inspection.isChatGPTForeground || inspection.isVoiceModeLikely) {
+            return BridgeActionOutcome(false, backend, "ChatGPT composer unavailable for paste recovery", "COMPOSER_UNAVAILABLE")
+        }
+        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+            ?: return BridgeActionOutcome(false, backend, "ClipboardManager unavailable", "CLIPBOARD_UNAVAILABLE")
+        val savedClip = runCatching {
+            if (cm.hasPrimaryClip()) cm.primaryClip else null
+        }.getOrNull()
+        val tempLabel = "luimas_recovery_${System.currentTimeMillis()}"
+        return try {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(tempLabel, text))
+            kotlinx.coroutines.delay(90L)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val targetNode = inspection.inputField?.let { ui ->
+                    runCatching { com.phoneuse.service.AccessibilityTreeReader(s).resolve(ui) }.getOrNull()
+                } ?: findDirectFocusedEditorNode(s)
+                    ?: return@withContext BridgeActionOutcome(false, backend, "Composer node missing for paste", "FIELD_NOT_FOUND")
+                if (targetNode.isPassword || com.phoneuse.service.AndroidTextEntry.protectedField(targetNode)) {
+                    return@withContext BridgeActionOutcome(false, backend, "Refused paste on protected field", "PROTECTED_FIELD")
+                }
+                if (!targetNode.isFocused) {
+                    runCatching { targetNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) }
+                    runCatching { targetNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) }
+                    kotlinx.coroutines.delay(160L)
+                }
+                val live = findDirectFocusedEditorNode(s) ?: targetNode
+                // Select all existing non-hint text before paste so retries never append duplicate text!
+                val curLen = if (live.isShowingHintText) 0 else (live.text?.length ?: 0)
+                if (curLen > 0) {
+                    val selArgs = android.os.Bundle().apply {
+                        putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                        putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, curLen)
+                    }
+                    runCatching { live.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
+                    kotlinx.coroutines.delay(60L)
+                }
+                val pasted = runCatching {
+                    live.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE)
+                }.getOrDefault(false)
+                BridgeActionOutcome(
+                    ok = pasted,
+                    backend = backend,
+                    message = if (pasted) "Recovery guarded paste dispatched (${text.length} chars)" else "ACTION_PASTE rejected on composer",
+                    errorCode = if (pasted) null else "RECOVERY_PASTE_REJECTED",
+                    durationMs = System.currentTimeMillis() - start,
+                )
+            }
+        } finally {
+            runCatching {
+                val stillOurs = cm.primaryClipDescription?.label?.toString() == tempLabel
+                if (stillOurs && savedClip != null) {
+                    cm.setPrimaryClip(savedClip)
+                } else if (stillOurs && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    cm.clearPrimaryClip()
+                }
+            }
+        }
+    }
 
     /**
      * Captures a redacted live diagnostic summary of ChatGPT windows, `FOCUS_INPUT`, and every

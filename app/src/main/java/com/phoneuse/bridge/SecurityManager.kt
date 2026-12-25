@@ -156,6 +156,53 @@ class SecurityManager {
                     SecurityDecision.Allowed
                 }
             }
+            BridgeAction.SCROLL_AND_CLICK -> {
+                val label = listOfNotNull(str("target_text"), str("content_desc"), targetLabel).joinToString(" ").trim()
+                val risk = RiskGuard.match(label, currentPackage)
+                if (risk != null && risk.category in sensitiveCategories && !userConfirmedSensitive) {
+                    return SecurityDecision.RequiresConfirmation(
+                        risk.category.name,
+                        "Scrolling to and clicking '${label.take(60)}' classified as ${risk.category.name} requires explicit user confirmation",
+                    )
+                }
+                if (RiskGuard.isPayPackage(currentPackage) && !userConfirmedSensitive) {
+                    return SecurityDecision.RequiresConfirmation(
+                        "MONEY",
+                        "Clicking inside payment/banking app '$currentPackage' requires explicit user confirmation",
+                    )
+                }
+                val low = label.lowercase(Locale.ROOT)
+                if (label.isNotEmpty() && bookingOrShareWords.any { it.containsMatchIn(low) } && !userConfirmedSensitive) {
+                    return SecurityDecision.RequiresConfirmation(
+                        "BOOKING",
+                        "Clicking booking/sharing control '${label.take(60)}' requires explicit user confirmation",
+                    )
+                }
+                if (label.isNotEmpty() && extraSensitiveWords.any { it.containsMatchIn(low) } && !userConfirmedSensitive) {
+                    return SecurityDecision.RequiresConfirmation(
+                        "SECURITY",
+                        "Clicking sensitive control '${label.take(60)}' requires explicit user confirmation",
+                    )
+                }
+                SecurityDecision.Allowed
+            }
+            BridgeAction.ENTER_KEYPAD_SEQUENCE -> {
+                val expr = str("expression").orEmpty()
+                if (!KeypadPlanner.isValidExpression(expr)) {
+                    SecurityDecision.Denied("INVALID_EXPRESSION", "Keypad sequence accepts math expression characters only")
+                } else if (RiskGuard.isPayPackage(currentPackage) && !userConfirmedSensitive) {
+                    SecurityDecision.RequiresConfirmation(
+                        "MONEY",
+                        "Keypad input inside payment/banking app '$currentPackage' requires explicit user confirmation",
+                    )
+                } else {
+                    SecurityDecision.Allowed
+                }
+            }
+            BridgeAction.EXECUTE_BATCH -> {
+                // Individual sub-commands are validated and security-gated independently inside BridgeActionExecutor.
+                SecurityDecision.Allowed
+            }
             BridgeAction.SPEAK,
             BridgeAction.READ_SCREEN,
             BridgeAction.INSPECT_SCREEN,

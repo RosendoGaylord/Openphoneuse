@@ -15,6 +15,9 @@ class ErrorRecoveryManager(
         BridgeAction.ENTER_TEXT,
         BridgeAction.TAP,
         BridgeAction.CLICK_ELEMENT,
+        BridgeAction.SCROLL_AND_CLICK,
+        BridgeAction.ENTER_KEYPAD_SEQUENCE,
+        BridgeAction.EXECUTE_BATCH,
     )
 
     fun decide(

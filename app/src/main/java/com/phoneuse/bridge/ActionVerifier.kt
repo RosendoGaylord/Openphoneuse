@@ -5,9 +5,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * Deterministic post-action verifier.
+ * Deterministic post-action verifier with explicit [VerificationStage] granularity:
+ * DISPATCHED -> ACCEPTED -> UI_CHANGED -> TARGET_STATE_ACHIEVED | UNCERTAIN | FAILED.
+ *
  * Design informed by minitap-ai/mobile-use verifier/post-validation patterns (Apache 2.0):
- * never accept an action dispatch as complete without observable state evidence.
+ * never equate an action dispatch or generic UI change with verified task success.
  */
 object ActionVerifier {
 
@@ -18,58 +20,83 @@ object ActionVerifier {
         before: BridgeScreenState?,
         after: BridgeScreenState?,
     ): VerificationOutcome {
+        val params = command.parameters
+        fun str(key: String) = (params[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val expectedPkg = str("package") ?: str("browser_package")
+        val observedPkg = after?.packageName
+
         if (!outcome.ok) {
             return VerificationOutcome(
                 verdict = VerificationVerdict.FAILED,
                 evidence = outcome.message.ifBlank { "Executor reported failure (${outcome.errorCode ?: "UNKNOWN"})" },
                 beforeHash = before?.structuralHash,
                 afterHash = after?.structuralHash,
+                stage = VerificationStage.FAILED,
+                expectedPackage = expectedPkg,
+                observedPackage = observedPkg,
             )
         }
 
-        val params = command.parameters
-        fun str(key: String) = (params[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-
         return when (action) {
             BridgeAction.OPEN_APP -> {
-                val target = str("package")
-                val observed = after?.packageName
                 when {
-                    target != null && observed == target -> VerificationOutcome(
+                    expectedPkg != null && observedPkg == expectedPkg -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
-                        "Foreground package confirmed as '$observed'",
+                        "Foreground package confirmed as '$observedPkg'",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        expectedPackage = expectedPkg,
+                        observedPackage = observedPkg,
                     )
-                    observed != null -> VerificationOutcome(
+                    observedPkg != null -> VerificationOutcome(
                         VerificationVerdict.FAILED,
-                        "Expected '$target' in foreground, observed '$observed'",
+                        "Expected '$expectedPkg' in foreground, observed '$observedPkg'",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        expectedPackage = expectedPkg,
+                        observedPackage = observedPkg,
                     )
                     else -> VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
-                        "App launch dispatched but foreground package could not be confirmed",
+                        "App launch dispatched for '$expectedPkg' but foreground package could not be confirmed",
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.DISPATCHED,
+                        expectedPackage = expectedPkg,
+                        observedPackage = null,
                     )
                 }
             }
 
             BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN -> {
-                if (after != null && (after.nodeCount > 0 || after.screenshotBytes != null)) {
-                    VerificationOutcome(
-                        VerificationVerdict.VERIFIED,
-                        "Read ${after.nodeCount} UI nodes via ${after.backend.displayName}",
+                val summary = after?.semanticSummary
+                when {
+                    summary != null && summary.windowMatchStatus == WindowMatchStatus.MISMATCH -> VerificationOutcome(
+                        VerificationVerdict.FAILED,
+                        "Window mismatch: expected '${summary.expectedPackage}', captured '${summary.capturedPackage}'",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        expectedPackage = summary.expectedPackage,
+                        observedPackage = summary.capturedPackage,
                     )
-                } else {
-                    VerificationOutcome(
+                    after != null && (after.nodeCount > 0 || after.screenshotBytes != null) -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message.ifBlank { "Read ${after.nodeCount} UI nodes via ${after.backend.displayName}" },
+                        before?.structuralHash,
+                        after.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = observedPkg,
+                    )
+                    else -> VerificationOutcome(
                         VerificationVerdict.FAILED,
                         "Screen read returned no accessible content or screenshot",
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        observedPackage = observedPkg,
                     )
                 }
             }
@@ -81,6 +108,8 @@ object ActionVerifier {
                         "Scroll dispatched without both before/after snapshots",
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.DISPATCHED,
+                        observedPackage = observedPkg,
                     )
                 } else if (before.structuralHash != after.structuralHash || before.compressedText != after.compressedText) {
                     VerificationOutcome(
@@ -88,6 +117,8 @@ object ActionVerifier {
                         "Visible screen content changed after scroll",
                         before.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.UI_CHANGED,
+                        observedPackage = observedPkg,
                     )
                 } else {
                     VerificationOutcome(
@@ -95,6 +126,110 @@ object ActionVerifier {
                         "Screen content unchanged after scroll (possible end of list or non-scrollable view)",
                         before.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.ACCEPTED,
+                        observedPackage = observedPkg,
+                    )
+                }
+            }
+
+            BridgeAction.SCROLL_AND_CLICK -> {
+                val target = str("target_text") ?: str("content_desc") ?: str("resource_id").orEmpty()
+                val clickedOk = outcome.data["clicked"] == "true"
+                val destChanged = before != null && after != null &&
+                    (before.packageName != after.packageName ||
+                        before.structuralHash != after.structuralHash ||
+                        before.compressedText != after.compressedText)
+                val destMatchesTarget = target.isNotBlank() && after?.compressedText?.contains(target, ignoreCase = true) == true
+                when {
+                    clickedOk && destChanged -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message.ifBlank { "Found '$target', clicked, and destination screen updated" },
+                        before?.structuralHash,
+                        after.structuralHash,
+                        stage = if (destMatchesTarget) VerificationStage.TARGET_STATE_ACHIEVED else VerificationStage.UI_CHANGED,
+                        observedPackage = observedPkg,
+                    )
+                    clickedOk -> VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        "Clicked '$target', but destination screen change was not yet confirmed",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.ACCEPTED,
+                        observedPackage = observedPkg,
+                    )
+                    else -> VerificationOutcome(
+                        VerificationVerdict.FAILED,
+                        outcome.message.ifBlank { "Could not locate/click '$target'" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        observedPackage = observedPkg,
+                    )
+                }
+            }
+
+            BridgeAction.ENTER_KEYPAD_SEQUENCE -> {
+                val expectedResult = outcome.data["expected_result"]
+                val observedResult = outcome.data["observed_result"]
+                val resultVerified = outcome.data["result_verified"] == "true"
+                val expr = str("expression").orEmpty()
+                when {
+                    resultVerified && !expectedResult.isNullOrBlank() -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        "Keypad '$expr' verified: result=$expectedResult (observed in app UI)",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = observedPkg,
+                    )
+                    !expectedResult.isNullOrBlank() && after != null &&
+                        KeypadPlanner.screenContainsNumericResult(after.compressedText, expectedResult) -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        "Keypad '$expr' verified: result=$expectedResult present on screen",
+                        before?.structuralHash,
+                        after.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = observedPkg,
+                    )
+                    outcome.data["state_persisted"] == "false" -> VerificationOutcome(
+                        VerificationVerdict.FAILED,
+                        "Keypad sequence '$expr' did not persist expected result '$expectedResult' (observed='${observedResult ?: "none"}')",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        observedPackage = observedPkg,
+                    )
+                    else -> VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        "Keypad sequence '$expr' dispatched; expected result '${expectedResult ?: "?"}' not confirmed (observed='${observedResult ?: "none"}')",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.UI_CHANGED,
+                        observedPackage = observedPkg,
+                    )
+                }
+            }
+
+            BridgeAction.EXECUTE_BATCH -> {
+                val verifiedCount = outcome.data["verified_steps"]?.toIntOrNull() ?: 0
+                val totalCount = outcome.data["total_steps"]?.toIntOrNull() ?: 0
+                if (totalCount > 0 && verifiedCount == totalCount) {
+                    VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message.ifBlank { "Batch succeeded ($verifiedCount/$totalCount verified)" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = observedPkg,
+                    )
+                } else {
+                    VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        outcome.message.ifBlank { "Batch executed ($verifiedCount/$totalCount steps verified)" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.UI_CHANGED,
+                        observedPackage = observedPkg,
                     )
                 }
             }
@@ -107,6 +242,8 @@ object ActionVerifier {
                         outcome.message,
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = observedPkg,
                     )
                 }
                 if (mode == "in_process_callback") {
@@ -115,6 +252,8 @@ object ActionVerifier {
                         outcome.message,
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.ACCEPTED,
+                        observedPackage = observedPkg,
                     )
                 }
                 val expected = str("text").orEmpty()
@@ -124,6 +263,8 @@ object ActionVerifier {
                         "Text entry dispatched; no post-action tree available to verify readback",
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.DISPATCHED,
+                        observedPackage = observedPkg,
                     )
                 }
                 val found = findMatchingText(after.snapshot.appRoots, expected)
@@ -133,6 +274,8 @@ object ActionVerifier {
                         "Requested text verified in visible editable/UI node",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = observedPkg,
                     )
                 } else {
                     VerificationOutcome(
@@ -140,6 +283,8 @@ object ActionVerifier {
                         "Requested text was not observed in the post-action UI hierarchy",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        observedPackage = observedPkg,
                     )
                 }
             }
@@ -154,6 +299,8 @@ object ActionVerifier {
                         "${action.wireName} dispatched without before/after comparison",
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.DISPATCHED,
+                        observedPackage = observedPkg,
                     )
                 } else if (before.packageName != after.packageName ||
                     before.structuralHash != after.structuralHash ||
@@ -164,6 +311,8 @@ object ActionVerifier {
                         "UI changed after ${action.wireName} (${before.packageName ?: "?"} -> ${after.packageName ?: "?"})",
                         before.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.UI_CHANGED,
+                        observedPackage = observedPkg,
                     )
                 } else {
                     VerificationOutcome(
@@ -171,58 +320,84 @@ object ActionVerifier {
                         "No visible UI change detected after ${action.wireName}",
                         before.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.ACCEPTED,
+                        observedPackage = observedPkg,
                     )
                 }
             }
 
             BridgeAction.SEARCH_WEB -> {
                 val query = str("query").orEmpty()
-                val observedPkg = after?.packageName
-                val textMatchesQuery = query.isNotBlank() && after?.compressedText?.contains(query, ignoreCase = true) == true
-                val switchedApp = observedPkg != null && observedPkg != before?.packageName
+                val queryTerms = query.split(Regex("""\s+""")).filter { it.length >= 3 }
+                val textMatchesQuery = query.isNotBlank() && after?.compressedText?.let { txt ->
+                    txt.contains(query, ignoreCase = true) ||
+                        (queryTerms.isNotEmpty() && queryTerms.count { txt.contains(it, ignoreCase = true) } >= (queryTerms.size + 1) / 2)
+                } == true
+                val switchedToOther = observedPkg != null && observedPkg != before?.packageName && observedPkg != "ai.luimas.assistant"
+                val browserMatches = expectedPkg == null || observedPkg == expectedPkg
                 when {
-                    switchedApp && textMatchesQuery -> VerificationOutcome(
+                    switchedToOther && browserMatches && textMatchesQuery -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
-                        "Browser '$observedPkg' opened with search query '$query'",
+                        "Browser '$observedPkg' loaded search results matching '$query'",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        expectedPackage = expectedPkg,
+                        observedPackage = observedPkg,
                     )
-                    switchedApp -> VerificationOutcome(
+                    switchedToOther && browserMatches -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
-                        "Search opened in '$observedPkg' (query text not confirmed in compressed view)",
+                        "Search opened in '$observedPkg' (page text did not yet confirm query terms)",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.UI_CHANGED,
+                        expectedPackage = expectedPkg,
+                        observedPackage = observedPkg,
                     )
                     textMatchesQuery -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
-                        "Search query '$query' observed on screen",
+                        "Search query '$query' observed on screen in '${observedPkg ?: "browser"}'",
                         before?.structuralHash,
                         after.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        expectedPackage = expectedPkg,
+                        observedPackage = observedPkg,
                     )
                     else -> VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
                         "Search intent dispatched but browser/search state could not be confirmed",
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.DISPATCHED,
+                        expectedPackage = expectedPkg,
+                        observedPackage = observedPkg,
                     )
                 }
             }
 
             BridgeAction.SPEAK -> {
                 val ttsState = outcome.data["tts_state"]
-                if (ttsState == "speaking") {
-                    VerificationOutcome(
+                when (ttsState) {
+                    "completed" -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
                         outcome.message,
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
                     )
-                } else {
-                    VerificationOutcome(
+                    "speaking" -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message,
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.UI_CHANGED,
+                    )
+                    else -> VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
                         outcome.message.ifBlank { "TTS dispatched; active speech not confirmed" },
                         before?.structuralHash,
                         after?.structuralHash,
+                        stage = VerificationStage.DISPATCHED,
                     )
                 }
             }
@@ -238,6 +413,7 @@ object ActionVerifier {
                 outcome.message.ifBlank { "${action.wireName} completed" },
                 before?.structuralHash,
                 after?.structuralHash,
+                stage = VerificationStage.TARGET_STATE_ACHIEVED,
             )
         }
     }

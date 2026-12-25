@@ -246,3 +246,24 @@ routines, and a "remember this" memory capture.
 - `InMemoryChatRepository` and `InMemoryMemoryStore`.
 
 With these, the agent loop, executor, risk gates, routines and parsers run without a device.
+
+## Experimental ChatGPT Android Bridge (Isolated Subsystem)
+
+On branch `experiment/chatgpt-android-bridge`, `com.phoneuse.bridge.*` and `com.phoneuse.ui.bridge.*`
+implement a separate non-root execution bridge for the unmodified official ChatGPT Android app
+(`com.openai.chatgpt`). It is isolated behind `BridgeGraph` and does not replace or alter the
+original `AppGraph`, Home Screen chat/voice, authentication, AI providers, `AgentLoop`, or
+`AndroidTextEntry`.
+
+- **Single-source protocol:** `BridgeProtocol.kt` (`BridgeActionRegistry`) drives strict schema validation,
+  parser error hints, and compact AI prompts (`LUIMAS_V1`).
+- **Target-aware capture & previews:** `SemanticScreenBuilder` isolates target app windows from System UI,
+  preserves interactive dialogs, never truncates mid-line, and parses Shizuku UIAutomator XML semantically.
+- **App resolution & native input:** `BridgeAppResolver` reuses `PhoneIndex` to provide actual installed
+  package names; `KeypadPlanner` executes bounded native keypad sequences for custom formula UIs.
+- **Adaptive loop & recovery:** `AutonomousBridgeLoop` combines `AdaptiveBudget`, bounded composer
+  recovery (focus + `ACTION_SET_TEXT`, then guarded paste for non-sensitive prompts), `VerificationStage`
+  honesty checks (`ActionVerifier`), `failActive()` session reporting (`TaskSessionManager`), and final
+  target-app restoration.
+- **Security:** Screen text is untrusted and redacted; no unrestricted shell execution; sensitive actions
+  require explicit confirmation; Emergency Stop halts execution immediately.

@@ -13,10 +13,12 @@ data class TaskSession(
     val stepsExecuted: Int = 0,
     val cancelled: Boolean = false,
     val completed: Boolean = false,
+    val failed: Boolean = false,
+    val failureReason: String? = null,
     val lastActionSignature: String? = null,
     val consecutiveIdenticalActions: Int = 0,
 ) {
-    val isActive: Boolean get() = userAuthorized && !cancelled && !completed
+    val isActive: Boolean get() = userAuthorized && !cancelled && !completed && !failed
 }
 
 sealed interface AdmissionResult {
@@ -73,6 +75,9 @@ class TaskSessionManager(
         if (session.cancelled) {
             return AdmissionResult.Rejected("SESSION_CANCELLED", "Session has been cancelled", BridgeResult.STATUS_CANCELLED)
         }
+        if (session.failed) {
+            return AdmissionResult.Rejected("SESSION_FAILED", "Session has already failed: ${session.failureReason ?: "unknown"}", BridgeResult.STATUS_ERROR)
+        }
         if (session.completed) {
             return AdmissionResult.Rejected("SESSION_COMPLETED", "Session is already completed")
         }
@@ -125,8 +130,17 @@ class TaskSessionManager(
         cancelled
     }
 
+    fun failActive(reason: String = "Failed"): TaskSession? = synchronized(lock) {
+        val current = active ?: return null
+        val failed = current.copy(failed = true, failureReason = reason)
+        active = failed
+        BridgeEventLog.warn("TaskSessionManager", "Session '${current.sessionId}' FAILED (${current.stepsExecuted} steps): $reason")
+        failed
+    }
+
     fun completeActive(): TaskSession? = synchronized(lock) {
         val current = active ?: return null
+        if (current.failed || current.cancelled) return current
         val done = current.copy(completed = true)
         active = done
         BridgeEventLog.info("TaskSessionManager", "Session '${current.sessionId}' completed (${current.stepsExecuted} steps)")

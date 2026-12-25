@@ -300,19 +300,57 @@ class ChatGPTCommunicationBridge(
 
         // Stage 2: Fresh-node verification (never relies on stale node reference!).
         updateStage(RoundTripStage.INSERTION_VERIFICATION, StageStatus.RUNNING, "Reacquiring fresh ChatGPT composer node")
-        val verification = if (insertOutcome.ok) {
+        var verification = if (insertOutcome.ok) {
             val quickCheck = accessibilityExecutor.verifyTextInFreshComposer(message, timeoutMs = 1_500L)
             if (quickCheck.verified) quickCheck else quickCheck.copy(
                 detail = "AndroidTextEntry verified; fresh check=${quickCheck.status} (${quickCheck.detail})",
             )
         } else {
-            accessibilityExecutor.verifyTextInFreshComposer(message, timeoutMs = 3_000L)
+            accessibilityExecutor.verifyTextInFreshComposer(message, timeoutMs = 2_400L)
+        }
+        var recoveryMethod = if (insertOutcome.ok) "primary_android_text_entry" else "primary_fresh_verify"
+        var recoveryAttempts = 0
+
+        // Stage 2b: Bounded composer insertion recovery ONLY for recoverable empty/partial/mismatch/missing-field states.
+        // Never retry if the message was already sent, foreground left ChatGPT, or Voice Mode is active.
+        val recoverableStatuses = setOf(
+            TextVerificationStatus.EMPTY_FIELD,
+            TextVerificationStatus.PARTIAL_MATCH,
+            TextVerificationStatus.MISMATCH,
+            TextVerificationStatus.FIELD_NOT_FOUND,
+        )
+        while (!verification.verified && verification.status in recoverableStatuses && recoveryAttempts < 2 && !securityManager.isEmergencyStopped) {
+            val checkSnap = inspectChatGPTScreen()
+            if (!checkSnap.isChatGPTForeground || checkSnap.isVoiceModeLikely) break
+            if (ChatGPTNodeInspector.isProbeVisibleInChat(checkSnap, message)) {
+                BridgeEventLog.warn("BridgeRecovery", "Aborting composer retry: prompt already appears in chat history (duplicate prevented)")
+                break
+            }
+            recoveryAttempts++
+            val recoveryOutcome = if (recoveryAttempts == 1) {
+                recoveryMethod = "recovery_focus_set_text"
+                BridgeEventLog.info("BridgeRecovery", "Composer ${verification.status} (obs=${verification.observedLength}/${message.length}); retry #$recoveryAttempts via fresh focus + ACTION_SET_TEXT")
+                accessibilityExecutor.performFocusAndSetTextOnChatGPT(message)
+            } else {
+                // Only use guarded clipboard paste for non-sensitive prompts.
+                if (securityManager.looksLikeSensitiveSecret(message)) {
+                    BridgeEventLog.warn("BridgeRecovery", "Skipping clipboard paste recovery: prompt contains sensitive data")
+                    break
+                }
+                recoveryMethod = "recovery_guarded_paste"
+                BridgeEventLog.info("BridgeRecovery", "Composer ${verification.status} (obs=${verification.observedLength}/${message.length}); retry #$recoveryAttempts via guarded clipboard paste")
+                accessibilityExecutor.pasteTextOnChatGPTComposer(context, message)
+            }
+            if (!recoveryOutcome.ok) {
+                BridgeEventLog.warn("BridgeRecovery", "Recovery #$recoveryAttempts dispatch failed: ${recoveryOutcome.errorCode ?: recoveryOutcome.message}")
+            }
+            verification = accessibilityExecutor.verifyTextInFreshComposer(message, timeoutMs = 2_400L)
         }
 
         updateStage(
             RoundTripStage.INSERTION_VERIFICATION,
             if (verification.verified) StageStatus.PASS else StageStatus.FAIL,
-            "${verification.status.name} (len=${verification.observedLength}/${verification.expectedLength}, ${verification.attempts} tries)",
+            "${verification.status.name} (len=${verification.observedLength}/${verification.expectedLength}, tries=${verification.attempts}, rec=$recoveryAttempts:$recoveryMethod)",
             verification.detail,
             verification.elapsedMs,
         )
@@ -321,20 +359,22 @@ class ChatGPTCommunicationBridge(
             BridgeActionOutcome(
                 ok = true,
                 backend = ExecutionBackend.ACCESSIBILITY,
-                message = if (insertOutcome.ok) {
-                    "Inserted and verified (${verification.status.name})"
-                } else {
-                    "Inserted and verified via fresh node (${verification.status.name}) after stale AndroidTextEntry check"
+                message = when {
+                    recoveryAttempts > 0 -> "Inserted and verified via $recoveryMethod (recovery #$recoveryAttempts, ${verification.status.name})"
+                    insertOutcome.ok -> "Inserted and verified (${verification.status.name})"
+                    else -> "Inserted and verified via fresh node (${verification.status.name}) after stale AndroidTextEntry check"
                 },
                 durationMs = insertOutcome.durationMs + verification.elapsedMs,
+                data = mapOf("recovery_attempts" to recoveryAttempts.toString(), "recovery_method" to recoveryMethod),
             )
         } else {
             BridgeActionOutcome(
                 ok = false,
                 backend = ExecutionBackend.ACCESSIBILITY,
-                message = "Insertion verification failed: ${verification.status.name} (observed=${verification.observedLength}/${verification.expectedLength})",
+                message = "Insertion verification failed: ${verification.status.name} (observed=${verification.observedLength}/${verification.expectedLength}, recoveryAttempts=$recoveryAttempts)",
                 errorCode = "VERIFY_${verification.status.name}",
                 durationMs = insertOutcome.durationMs + verification.elapsedMs,
+                data = mapOf("recovery_attempts" to recoveryAttempts.toString(), "recovery_method" to recoveryMethod),
             )
         }
 
@@ -393,11 +433,22 @@ class ChatGPTCommunicationBridge(
         }
 
         // Explicitly verify the message was actually sent before proceeding!
-        val sentCheck = accessibilityExecutor.waitForMessageSent(
+        var sentCheck = accessibilityExecutor.waitForMessageSent(
             probeText = probeText,
             timeoutMs = 5_500L,
             isCancelled = { securityManager.isEmergencyStopped },
         )
+        if (!sentCheck.verified) {
+            val recheck = inspectChatGPTScreen()
+            if (ChatGPTNodeInspector.isProbeVisibleInChat(recheck, probeText) || recheck.isStreamingLikely) {
+                sentCheck = sentCheck.copy(
+                    verified = true,
+                    probeVisibleInChat = true,
+                    streamingStarted = recheck.isStreamingLikely,
+                    detail = "Send confirmed on post-check (prompt visible in chat or streaming active; duplicate prevented)",
+                )
+            }
+        }
         updateStage(
             RoundTripStage.SENDING,
             if (sentCheck.verified) StageStatus.PASS else StageStatus.FAIL,

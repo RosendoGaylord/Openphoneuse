@@ -414,7 +414,7 @@ fun ChatGPTBridgeScreen(
             if (loopSnap.parentTaskId.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "State=${loopSnap.state} · Parent=${loopSnap.parentTaskId} · Step=${loopSnap.stepIndex}/${loopSnap.maxSteps} · AI Cycles=${loopSnap.aiCyclesCompleted} · Corrections=${loopSnap.correctionAttempts} · Target=${loopSnap.activeTargetPackage ?: "none"} · Checkpoints=${loopSnap.checkpoints.size}",
+                    "State=${loopSnap.state} · Parent=${loopSnap.parentTaskId} · Step=${loopSnap.stepIndex}/${loopSnap.maxSteps} (ext=${loopSnap.budgetExtensions}) · AI Cycles=${loopSnap.aiCyclesCompleted} · Corrections=${loopSnap.correctionAttempts} · Target=${loopSnap.activeTargetPackage ?: "none"} · FinalFg=${loopSnap.finalForegroundPackage ?: "-"} · ${loopSnap.totalDurationMs}ms",
                     color = c.textSub,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,

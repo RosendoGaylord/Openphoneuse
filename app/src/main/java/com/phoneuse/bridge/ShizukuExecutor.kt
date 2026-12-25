@@ -62,32 +62,46 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
         return null to reason
     }
 
-    override suspend fun readScreen(maxNodes: Int): BridgeScreenState? {
+    override suspend fun readScreen(maxNodes: Int): BridgeScreenState? =
+        readTargetScreen(expectedPackage = null, maxElements = maxNodes.coerceIn(20, 120), maxChars = 2_400)
+
+    suspend fun readTargetScreen(
+        expectedPackage: String?,
+        maxElements: Int = 80,
+        maxChars: Int = 2_000,
+    ): BridgeScreenState? {
         val start = System.currentTimeMillis()
         val (xml, source) = dumpUiXml()
         if (xml == null) {
             BridgeEventLog.warn("ShizukuExecutor", "UI hierarchy dump failed: $source", backend = backend)
             return null
         }
-        val pkg = Regex("""package="([^"]+)"""").find(xml)?.groupValues?.get(1) ?: foregroundPackage()
-        val nodeMatches = Regex("""<node\s""").findAll(xml).count()
-        val summary = summarizeXml(xml, maxNodes)
         val size = displaySize()
+        val semantic = SemanticScreenBuilder.parseUiAutomatorXml(
+            xml = xml,
+            expectedPackage = expectedPackage,
+            displayWidth = size.first,
+            displayHeight = size.second,
+            maxElements = maxElements,
+            maxChars = maxChars,
+        )
+        val pkg = semantic.capturedPackage ?: foregroundPackage()
         BridgeEventLog.info(
             "ShizukuExecutor",
-            "UI hierarchy dumped ($nodeMatches nodes, pkg=${pkg ?: "?"}, src=$source) in ${System.currentTimeMillis() - start}ms",
+            "UI dump ($source): expected=${expectedPackage ?: "any"} captured=${pkg ?: "?"} match=${semantic.windowMatchStatus} raw=${semantic.totalCapturedNodes} vis=${semantic.visibleNodes} sem=${semantic.semanticNodes} shown=${semantic.returnedNodes} in ${System.currentTimeMillis() - start}ms",
             backend = backend,
         )
         return BridgeScreenState(
             packageName = pkg,
             displayWidth = size.first,
             displayHeight = size.second,
-            nodeCount = nodeMatches,
-            compressedText = summary,
-            structuralHash = summary.hashCode(),
+            nodeCount = semantic.totalCapturedNodes,
+            compressedText = semantic.formattedText,
+            structuralHash = semantic.formattedText.hashCode(),
             snapshot = null,
             backend = backend,
-            truncated = nodeMatches > maxNodes,
+            truncated = semantic.truncated,
+            semanticSummary = semantic,
         )
     }
 

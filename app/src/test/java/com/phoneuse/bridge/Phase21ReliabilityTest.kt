@@ -135,7 +135,7 @@ class Phase21ReliabilityTest {
         )
         assertTrue(followUp.contains("Active target app: com.android.settings"))
         assertTrue(followUp.contains("Network & internet"))
-        assertTrue(followUp.contains("restore it before device actions"))
+        assertTrue(followUp.contains("restored before device actions"))
 
         assertTrue(AutonomousBridgeLoop.isRecoverableProtocolError("UNKNOWN_PARAMETER"))
         assertTrue(AutonomousBridgeLoop.isRecoverableProtocolError("MISSING_PACKAGE"))

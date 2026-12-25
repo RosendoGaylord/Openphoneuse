@@ -6,38 +6,58 @@
 
 > **Honesty policy:** No physical OnePlus 12R device is attached to this build environment. All on-device checks below are recorded accurately as **NOT TESTED** until executed physically using the diagnostic screen (**Settings → ChatGPT Bridge (Experimental)**).
 
-## Automated Build & JVM Unit Test Results (Phase 2.1)
+## Automated Build & JVM Unit Test Results (Phase 2.2)
 
-- **Recoverable checkpoints:**
-  - `checkpoint-chatgpt-t11-pass-82fad3b` (`82fad3b`, CI `51651327628` **success**)
-  - `checkpoint-phase2-d29064b` (`d29064b`, CI `51655268509` **success**)
-- **Gradle `:app:assembleDebug`:** **PASS** (`app/build/outputs/apk/debug/app-debug.apk`, 180 MB, debug-signed, SHA-256 `cb9790e7501248fabc08eb61973368d0abbd9bbc9df504942ef029d3857797ce`).
-- **Gradle `:app:testDebugUnitTest` (FULL suite):** **PASS** — **2,030 total tests**, **0 failures**, **0 errors**, **1 skipped** (**51/51** bridge tests):
+- **Rollback checkpoints:**
+  - `checkpoint-pre-phase22-74c92fd` (`74c92fd`)
+  - `checkpoint-phase21-device-pass` (`5d930d1`, Task G PASS on OnePlus 12R: 3 cycles, 21.785 s, 4,277 chars, `steps=3`)
+  - `checkpoint-phase2-d29064b` (`d29064b`) · `checkpoint-chatgpt-t11-pass-82fad3b` (`82fad3b`)
+- **Gradle `:app:assembleDebug`:** **PASS** (`app/build/outputs/apk/debug/app-debug.apk`, 181 MB, debug-signed, SHA-256 `482ddc1b3eb7a427bfeb4be14f812a82095f69b2b185fb73dd83ee7ddf1c0eef`).
+- **Gradle `:app:testDebugUnitTest` (FULL suite):** **PASS** — **2,049 total tests**, **0 failures**, **0 errors**, **1 skipped** (**70/70** bridge tests):
   - `BridgeProtocolAndParserTest`: 8/8
   - `ChatGPTInspectorAndObserverTest`: 11/11
   - `Phase21ReliabilityTest`: 9/9
+  - `Phase22ReliabilityTest`: 19/19
   - `Phase2BridgeTest`: 10/10
   - `SecurityAndSessionTest`: 6/6
   - `ShizukuAndRecoveryTest`: 7/7
-- **Stable checkpoint tag:** `checkpoint-phase21-device-pass` → `5d930d13147677c1f0ff663c36738b60bf19515a`.
-- **Physical-device status (OnePlus 12R, Android 16):** **Phase 2.1 Task G PASS** on `5d930d1`:
-  - Total execution time: **21.785 s** · **3 AI communication cycles** completed.
-  - **4,277 prompt characters** inserted and verified with exact matches.
-  - Android Settings opened & foreground package verified; target-app restoration & screen inspection succeeded.
-  - Final status: `success`, `verified=true`, `steps=3` · **0 protocol errors / 0 correction retries**.
-- **Unverified / open items:**
-  - Phase 2.1 **Tasks A–F** physical regression tests (step accounting, Task C Accessibility readback, honest `SEARCH_WEB`/`SPEAK` verdicts).
-  - Live **correction retry** path (not triggered during Task G since 0 protocol errors occurred).
-  - UI node discrepancy: **136 reported UI nodes** vs. **22 returned nodes** during inspection (to be investigated in Phase 3).
+- **On-device status:** **All Phase 2.2 changes are NOT TESTED physically yet.** No Android hardware is attached to this environment.
 
-## Physical-Device Audit Findings (`d29064b`, OnePlus 12R / Android 16)
+## Confirmed Root Causes vs. Unconfirmed Hypotheses (from OnePlus 12R Testing)
 
-1. **Task G root cause (fixed & device-verified in Phase 2.1):** Outgoing 513-char prompt listed allowed action names without parameter schemas. ChatGPT replied with `{"package_name":"com.android.settings","app_name":"Settings"}` → `UNKNOWN_PARAMETER`. Fixed via single-source `BridgeActionRegistry` generating both validator keys and compact AI prompts/correction hints + max 2 correction retries/step.
-2. **TaskSessionManager `0 steps` on Tasks A–F (fixed in Phase 2.1; A–F retest pending, Task G verified `steps=3`):** `PrototypeTaskRunner` started a session without calling `admitCommand(cmd)`. Every Phase 1 (1–6) and Phase 2 (A–F) command now calls `admitCommand(cmd)`.
-3. **Task C `0–1 ms` shortcut (fixed in Phase 2.1; retest pending):** Added narrowly scoped `AccessibilityExecutor.typeAndVerifyOwnSafeField()` (`ACTION_SET_TEXT` + fresh-node readback on `"Safe test field"`); fallback is honestly labeled `IN_PROCESS_ONLY` / `backend=none` / `verified=false`.
-4. **Task D / E verification honesty (fixed in Phase 2.1; retest pending):** `SEARCH_WEB` requires browser foreground change or observed query text (else `UNCERTAIN`). `SPEAK` checks `ReadAloud.speaking` for up to 400 ms and reports `tts_state` honestly.
-5. **Multi-step target-app restoration (fixed & device-verified in Phase 2.1 Task G):** `AutonomousBridgeLoop` restores `activeTargetPackage` before follow-up device actions.
-6. **Physical timing baseline:** `d29064b` T11 ≈ **7.22 s**; Task G cycle 1 ≈ **7.48 s**; `5d930d1` full 3-cycle Task G = **21.785 s** (4,277 prompt chars verified).
+### Confirmed from Code + Device Evidence
+1. **Truncated Settings preview & 136 vs 22 nodes (Test E):** `AccessibilityTreeReader` puts `TYPE_SYSTEM` windows in `roots`, and `BridgeActionExecutor` passed `maxNodes = 200` raw nodes plus `.take(1200)` / `.take(500)` mid-line truncation. Fixed via `SemanticScreenBuilder` (target-only roots, full `MAX_NODES = 3000` read, line-intact viewport output, `raw/vis/sem/shown` counts).
+2. **Calculator package guessing (Test B):** Installed-app resolver (`PhoneIndex`) was not wired into `AutonomousBridgeLoop`, causing guessed failures (`com.coloros.calculator`, `com.google.android.calculator`) before finding `com.oneplus.calculator`. Fixed via `BridgeAppResolver`.
+3. **Browser premature `UNCERTAIN` & failed `EMPTY_FIELD` exit (Test C):** `SEARCH_WEB` only waited 450 ms before reading Chrome, and `insertAndVerifyMessage` had no bounded retry/recovery after 10 empty fresh-node checks. Fixed via `awaitBrowserSearchReady()` (up to 4.5 s) and 2-attempt composer recovery (`ACTION_FOCUS` + `ACTION_SET_TEXT`, then guarded paste for non-sensitive prompts) + anti-duplicate send post-check.
+4. **Misleading failure logs:** `AutonomousBridgeLoop` previously called `sessionManager.completeActive()` before `failLoop()`. Fixed via `TaskSessionManager.failActive()`.
+5. **Rigid 8-step cap & wasted scroll cycles (Test E):** Added `scroll_and_click`, `execute_batch`, and `AdaptiveBudget`.
+
+### Unconfirmed Hypotheses (Needs On-Device Verification)
+- **OnePlus Calculator state revert (`3÷20` returning after reopening):** Hypothesis is that `ACTION_SET_TEXT` mutates the display buffer without driving Calculator's internal expression state. Cannot be confirmed without running on the physical OnePlus 12R. Phase 2.2 adds `enter_keypad_sequence` to drive native keypad buttons and explicitly check `state_persisted` after verification.
+- **Root cause of intermittent 1,136-char ChatGPT composer `EMPTY_FIELD`:** Could be Compose focus loss, transient IME re-creation, or accessibility IPC timing after app switch. Bounded recovery + redacted telemetry added to diagnose and recover on-device.
+
+## Performance Comparison Baseline
+
+| Scenario | Before Phase 2.2 (`d29064b` / `5d930d1`) | Phase 2.2 Expected (unverified on device) |
+| --- | --- | --- |
+| Local `"Open Calculator"` | **1.17 s** (PASS, 0 AI cycles) | Preserved (~1 s, 0 AI cycles) |
+| `"Open Settings and tell me what you see"` | **24.11 s** (3 AI cycles, PASS) | Comparable or fewer cycles (compact semantic preview) |
+| `"Open Settings → Battery"` | **71.24 s** (8 steps, FAIL) | Fewer cycles via `scroll_and_click` + full viewport preview |
+| `"Open Calculator & 256 × 48"` | **56.76 s** (8 cycles, PARTIAL/FAIL) | Fewer cycles via `BridgeAppResolver` + `enter_keypad_sequence` |
+| T11 diagnostic round trip | **7.22 s** (PASS) | Preserved (fast-path untouched) |
+
+## Phase 2.2 Required OnePlus 12R Physical Test Plan (A–H)
+
+| Test | Command | Expected Outcome | Device Status |
+| --- | --- | --- | --- |
+| **A** | Open Calculator | Opens `com.oneplus.calculator` locally (~1 s, 0 AI cycles) | **NOT TESTED** |
+| **B** | Open Calculator and calculate 256 multiplied by 48 | `12288` verified inside Calculator via native keypad; persists across switch | **NOT TESTED** |
+| **C** | Open Chrome and search for the population of India | Search results verified; Chrome left in foreground | **NOT TESTED** |
+| **D** | Open Settings and tell me what you see | Meaningful semantic description + audible TTS | **NOT TESTED** |
+| **E** | Open Settings, go to Battery settings and tell me what you see | Actual Battery settings screen reached & described | **NOT TESTED** |
+| **F** | Repeat ChatGPT T11 round-trip diagnostic | PASS, `COMPLETED, isStreaming=false, sawStream=true` | **NOT TESTED** |
+| **G** | Repeat existing safe Tasks A–F | Accurate `steps` count and honest `verified`/`verification_stage` | **NOT TESTED** |
+| **H** | Repeat multi-step task several times | Exposes/recovers intermittent `EMPTY_FIELD` via recovery attempts; no duplicates | **NOT TESTED** |
 
 ---
 
@@ -45,7 +65,7 @@
 
 | ID | Test Case | On-Device Status | Notes / Verification Target |
 | --- | --- | --- | --- |
-| **T01–T12** | Diagnostics & Round Trip | **PASS (`d29064b`)** | Streaming completion confirmed: `COMPLETED, isStreaming=false, sawStream=true`; conversation reuse, auto insert & send confirmed |
+| **T01–T12** | Diagnostics & Round Trip | **PASS (`d29064b`) — retest F** | Streaming completion confirmed: `COMPLETED, isStreaming=false, sawStream=true` |
 
 ---
 
@@ -53,13 +73,8 @@
 
 | # | Task | On-Device Status | Implementation Notes |
 | --- | --- | --- | --- |
-| **A** | Open Android Settings | **PASS (`d29064b`) — Phase 2.1 retest pending** | Admitted via `TaskSessionManager` (1 step) + foreground verify |
-| **B** | Open Calculator | **PASS (`d29064b`) — Phase 2.1 retest pending** | Admitted via `TaskSessionManager` (1 step) + foreground verify |
-| **C** | Enter text in Luimas safe local test field | **PASS (`d29064b`, in-process) — Phase 2.1 retest pending** | Uses `AccessibilityExecutor.typeAndVerifyOwnSafeField()` readback first |
-| **D** | Open browser & harmless Google search | **PASS (`d29064b`) — Phase 2.1 retest pending** | Requires observed browser switch or query text for `verified=true` |
-| **E** | Read visible screen content aloud | **PASS (`d29064b`) — Phase 2.1 retest pending** | 2 steps (`read_screen` + `speak`), checks `ReadAloud.speaking` |
-| **F** | Scroll & verify movement | **PASS (`d29064b`) — Phase 2.1 retest pending** | 1 step, requires structural/text hash delta for `verified=true` |
-| **G** | Multi-step AI loop (≥2 cycles) | **PASS (`5d930d1`)** | 3 AI cycles, 21.785 s, 4,277 chars exact match, Settings opened & restored, `verified=true`, `steps=3`, 0 errors |
+| **A–F** | Safe single-step tasks | **Retest pending (Phase 2.2)** | Honest `VerificationStage` + `TaskSessionManager` step count + `failActive()` |
+| **G** | Multi-step AI loop (≥2 cycles) | **PASS (`5d930d1`) — retest pending (Phase 2.2)** | 3 AI cycles, 21.785 s, 4,277 chars exact match, `steps=3`, `verified=true` |
 
 ---
 

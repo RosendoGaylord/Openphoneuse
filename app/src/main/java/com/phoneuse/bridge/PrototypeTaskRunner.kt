@@ -142,10 +142,16 @@ class PrototypeTaskRunner(
             }
         }
         val finalSession = bridge.sessionManager.current()
-        if (finalSession?.isActive == true) bridge.sessionManager.completeActive()
+        if (finalSession?.isActive == true) {
+            if (result.status == BridgeResult.STATUS_SUCCESS) {
+                bridge.sessionManager.completeActive()
+            } else {
+                bridge.sessionManager.failActive(result.result)
+            }
+        }
         BridgeEventLog.info(
             "Phase2Task",
-            "Finished ${task.code}: status=${result.status} verified=${result.verified} steps=${finalSession?.stepsExecuted ?: 0}",
+            "Finished ${task.code}: status=${result.status} verified=${result.verified} backend=${result.executorUsed ?: "none"} steps=${finalSession?.stepsExecuted ?: 0}",
             taskId = taskId,
         )
         return result
@@ -158,7 +164,7 @@ class PrototypeTaskRunner(
         }
 
     private fun finishFail(taskId: String, message: String, code: String): BridgeResult {
-        bridge.sessionManager.cancelActive(message)
+        bridge.sessionManager.failActive(message)
         return BridgeResult.failure(taskId, BridgeResult.STATUS_ERROR, message, code)
     }
 
@@ -184,10 +190,16 @@ class PrototypeTaskRunner(
         }
 
         val finalSession = bridge.sessionManager.current()
-        if (finalSession?.isActive == true) bridge.sessionManager.completeActive()
+        if (finalSession?.isActive == true) {
+            if (result.status == BridgeResult.STATUS_SUCCESS) {
+                bridge.sessionManager.completeActive()
+            } else {
+                bridge.sessionManager.failActive(result.result)
+            }
+        }
         BridgeEventLog.info(
             "PrototypeTask",
-            "Finished ${task.title}: status=${result.status} verified=${result.verified} steps=${finalSession?.stepsExecuted ?: 0}",
+            "Finished ${task.title}: status=${result.status} verified=${result.verified} backend=${result.executorUsed ?: "none"} steps=${finalSession?.stepsExecuted ?: 0}",
             taskId = taskId,
         )
         return result
