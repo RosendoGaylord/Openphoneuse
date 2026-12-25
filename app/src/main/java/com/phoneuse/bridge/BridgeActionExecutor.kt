@@ -54,45 +54,113 @@ class BridgeActionExecutor(
         return known.firstOrNull { pm.getLaunchIntentForPackage(it) != null }
     }
 
+    @Volatile
+    private var cachedSnapshot: Pair<Long, BridgeScreenState>? = null
+
+    fun invalidateSnapshotCache() {
+        cachedSnapshot = null
+    }
+
     /**
-     * Restores [packageName] to the foreground before executing a follow-up device action
-     * (or on loop completion), verifying that [packageName] actually became foreground.
+     * Restores [packageName] (and optional exact non-launcher [activityComponent]) to foreground.
+     * Supports OEM delegated destinations like `com.oplus.battery` that have no launcher intent.
      */
-    suspend fun restoreTargetApp(packageName: String): BridgeActionOutcome {
+    suspend fun restoreTargetApp(
+        packageName: String,
+        activityComponent: String? = null,
+        fallbackPackages: List<String> = emptyList(),
+    ): BridgeActionOutcome {
+        invalidateSnapshotCache()
         val current = bridge.accessibilityExecutor.inspectForegroundWindow()
         if (current.packageName == packageName) {
             return BridgeActionOutcome(true, ExecutionBackend.ACCESSIBILITY, "Target app '$packageName' already in foreground")
         }
-        val launched = if (bridge.accessibilityExecutor.isAvailable()) {
-            bridge.accessibilityExecutor.openApp(packageName)
-        } else if (bridge.shizukuExecutor.isAvailable()) {
-            bridge.shizukuExecutor.openApp(packageName)
-        } else {
-            launchViaContext(packageName)
+
+        // 1. Standard launcher intent (fast path for normal apps).
+        val hasLauncher = context.packageManager.getLaunchIntentForPackage(packageName) != null
+        if (hasLauncher) {
+            val launched = if (bridge.accessibilityExecutor.isAvailable()) {
+                bridge.accessibilityExecutor.openApp(packageName)
+            } else if (bridge.shizukuExecutor.isAvailable()) {
+                bridge.shizukuExecutor.openApp(packageName)
+            } else {
+                launchViaContext(packageName)
+            }
+            if (launched.ok) {
+                val after = bridge.accessibilityExecutor.awaitForegroundPackage(packageName, timeoutMs = 3_500L)
+                if (after.packageName == packageName) {
+                    return BridgeActionOutcome(true, launched.backend, "Restored target app '$packageName' to foreground")
+                }
+            }
         }
-        if (!launched.ok) return launched
-        val after = bridge.accessibilityExecutor.awaitForegroundPackage(packageName, timeoutMs = 4_000L)
-        return if (after.packageName == packageName) {
-            BridgeActionOutcome(true, launched.backend, "Restored target app '$packageName' to foreground")
-        } else {
-            BridgeActionOutcome(
-                ok = false,
-                backend = launched.backend,
-                message = "Tried to restore '$packageName', observed '${after.packageName ?: "unknown"}'",
-                errorCode = "TARGET_RESTORE_FAILED",
-            )
+
+        // 2. Non-launcher delegated activity restoration via exact Shizuku component (e.g. com.oplus.battery/.BatteryActivity).
+        if (!activityComponent.isNullOrBlank() && bridge.shizukuExecutor.isAvailable()) {
+            val compRes = bridge.shizukuExecutor.restoreComponent(activityComponent)
+            if (compRes.ok) {
+                val after = bridge.accessibilityExecutor.awaitForegroundPackage(packageName, timeoutMs = 3_000L)
+                if (after.packageName == packageName) {
+                    return BridgeActionOutcome(true, ExecutionBackend.SHIZUKU, "Restored non-launcher destination '$activityComponent'")
+                }
+            }
         }
+
+        // 3. Fallback to parent/original target package in the task stack (e.g. com.android.settings).
+        for (alt in fallbackPackages) {
+            if (alt == packageName) continue
+            val altHasLauncher = context.packageManager.getLaunchIntentForPackage(alt) != null
+            if (!altHasLauncher) continue
+            val launched = if (bridge.accessibilityExecutor.isAvailable()) {
+                bridge.accessibilityExecutor.openApp(alt)
+            } else {
+                launchViaContext(alt)
+            }
+            if (launched.ok) {
+                val after = bridge.accessibilityExecutor.awaitForegroundPackage(alt, timeoutMs = 3_000L)
+                if (after.packageName == packageName || after.packageName == alt) {
+                    return BridgeActionOutcome(
+                        true,
+                        launched.backend,
+                        "Restored task via parent '$alt' (foreground='${after.packageName}')",
+                        data = mapOf("restored_package" to (after.packageName ?: alt)),
+                    )
+                }
+            }
+        }
+
+        val finalFg = bridge.accessibilityExecutor.inspectForegroundWindow().packageName
+        return BridgeActionOutcome(
+            ok = false,
+            backend = ExecutionBackend.ACCESSIBILITY,
+            message = "Tried to restore '$packageName' (non-launcher=${!hasLauncher}), observed '${finalFg ?: "unknown"}'",
+            errorCode = "TARGET_RESTORE_FAILED",
+        )
     }
 
     /**
      * Captures a target-aware semantic screen state (Accessibility primary -> Shizuku semantic XML fallback),
      * always reading full raw nodes internally so lower viewport items (e.g. "Battery") are never truncated.
+     *
+     * Performance guard (Phase 2.3): never triggers an expensive 5–10s Shizuku `uiautomator dump` when
+     * `allowShizukuFallback == false` or when Luimas itself is in front before launching another app.
      */
     suspend fun captureTargetScreen(
         expectedPackage: String? = null,
         maxElements: Int = 80,
         maxChars: Int = 2_000,
+        allowShizukuFallback: Boolean = true,
+        allowCache: Boolean = true,
     ): BridgeScreenState? {
+        if (allowCache) {
+            val cached = cachedSnapshot
+            if (cached != null && System.currentTimeMillis() - cached.first <= 450L) {
+                val pkgOk = expectedPackage == null || cached.second.packageName == expectedPackage
+                if (pkgOk && (cached.second.semanticSummary?.returnedNodes ?: 0) > 0) {
+                    return cached.second
+                }
+            }
+        }
+
         val redactor: (String) -> String = { bridge.securityManager.redactSensitiveScreenText(it) }
         val a11y = if (bridge.accessibilityExecutor.isAvailable()) {
             bridge.accessibilityExecutor.readTargetSnapshot(
@@ -105,19 +173,24 @@ class BridgeActionExecutor(
         } else null
 
         val a11ySummary = a11y?.semanticSummary
+        val ownInFront = a11y?.snapshot?.ownAppInFront == true
         val a11yUsable = a11y != null && a11ySummary != null &&
             a11ySummary.returnedNodes > 0 &&
             a11ySummary.windowMatchStatus != WindowMatchStatus.MISMATCH &&
             a11ySummary.windowMatchStatus != WindowMatchStatus.EMPTY
-        if (a11yUsable) return a11y
+        if (a11yUsable) {
+            cachedSnapshot = System.currentTimeMillis() to a11y
+            return a11y
+        }
 
-        if (bridge.shizukuExecutor.isAvailable()) {
+        if (allowShizukuFallback && !ownInFront && bridge.shizukuExecutor.isAvailable()) {
             val shizuku = bridge.shizukuExecutor.readTargetScreen(
                 expectedPackage = expectedPackage,
                 maxElements = maxElements,
                 maxChars = maxChars,
             )
             if (shizuku != null && (shizuku.semanticSummary?.returnedNodes ?: 0) > 0) {
+                cachedSnapshot = System.currentTimeMillis() to shizuku
                 return shizuku
             }
         }
@@ -134,8 +207,10 @@ class BridgeActionExecutor(
         expectedTargetPackage: String? = null,
     ): Pair<BridgeResult, VerificationOutcome> {
         val start = System.currentTimeMillis()
+        // Phase 2.3 perf fix: OPEN_APP and SEARCH_WEB only need a lightweight foreground package check,
+        // NEVER an expensive pre-launch Accessibility/Shizuku UI dump (fixes 1.17s -> 12.85s regression!).
         val before = if (action in needsBeforeSnapshot) {
-            captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 90, maxChars = 2_200)
+            captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 90, maxChars = 2_200, allowShizukuFallback = false)
         } else null
         val currentPkg = before?.packageName ?: bridge.accessibilityExecutor.foregroundPackage()
 
@@ -192,6 +267,7 @@ class BridgeActionExecutor(
             }
             SecurityDecision.Allowed -> Unit
         }
+        if (action in mutatingActions) invalidateSnapshotCache()
 
         var readStateForAfter: BridgeScreenState? = null
         val outcome = when (action) {
@@ -417,18 +493,29 @@ class BridgeActionExecutor(
         val after = when (action) {
             BridgeAction.OPEN_APP -> {
                 val pkg = str("package")
-                captureTargetScreen(expectedPackage = pkg, maxElements = 80, maxChars = 2_000)
+                val fg = pkg?.let { bridge.accessibilityExecutor.awaitForegroundPackage(it, timeoutMs = 4_000L) }
+                // Capture fast Accessibility semantic summary without triggering a 5-10s Shizuku UI dump.
+                captureTargetScreen(
+                    expectedPackage = fg?.packageName ?: pkg,
+                    maxElements = 80,
+                    maxChars = 2_000,
+                    allowShizukuFallback = false,
+                    allowCache = false,
+                )
             }
             BridgeAction.SEARCH_WEB -> {
                 val q = str("query").orEmpty()
                 val bp = str("browser_package")
-                bridge.accessibilityExecutor.awaitBrowserSearchReady(q, bp, before?.packageName, timeoutMs = 4_500L)
+                bridge.accessibilityExecutor.awaitBrowserSearchReady(q, bp, currentPkg, timeoutMs = 4_500L)
             }
             BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN -> readStateForAfter
-            BridgeAction.SCROLL, BridgeAction.SCROLL_AND_CLICK, BridgeAction.CLICK_ELEMENT, BridgeAction.TAP,
-            BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT, BridgeAction.ENTER_KEYPAD_SEQUENCE,
+            // Navigation actions may legitimately transition to a delegated OEM/system package
+            // (e.g. com.android.settings -> com.oplus.battery), so capture the actual foreground window.
+            BridgeAction.CLICK_ELEMENT, BridgeAction.SCROLL_AND_CLICK, BridgeAction.TAP,
             BridgeAction.BACK, BridgeAction.GO_BACK, BridgeAction.HOME, BridgeAction.GO_HOME,
-            -> captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 80, maxChars = 2_000)
+            -> captureTargetScreen(expectedPackage = null, maxElements = 80, maxChars = 2_000, allowShizukuFallback = false, allowCache = false)
+            BridgeAction.SCROLL, BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT, BridgeAction.ENTER_KEYPAD_SEQUENCE,
+            -> captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 80, maxChars = 2_000, allowShizukuFallback = false, allowCache = false)
             else -> null
         }
 
@@ -755,7 +842,6 @@ class BridgeActionExecutor(
 
     companion object {
         private val needsBeforeSnapshot = setOf(
-            BridgeAction.OPEN_APP,
             BridgeAction.SCROLL,
             BridgeAction.SCROLL_AND_CLICK,
             BridgeAction.CLICK_ELEMENT,
@@ -767,7 +853,22 @@ class BridgeActionExecutor(
             BridgeAction.GO_BACK,
             BridgeAction.HOME,
             BridgeAction.GO_HOME,
+        )
+
+        private val mutatingActions = setOf(
+            BridgeAction.OPEN_APP,
             BridgeAction.SEARCH_WEB,
+            BridgeAction.SCROLL,
+            BridgeAction.SCROLL_AND_CLICK,
+            BridgeAction.CLICK_ELEMENT,
+            BridgeAction.TAP,
+            BridgeAction.TYPE_TEXT,
+            BridgeAction.ENTER_TEXT,
+            BridgeAction.ENTER_KEYPAD_SEQUENCE,
+            BridgeAction.BACK,
+            BridgeAction.GO_BACK,
+            BridgeAction.HOME,
+            BridgeAction.GO_HOME,
         )
 
         /** Pure JVM-testable semantic UI node resolver (actionable-parent aware). */

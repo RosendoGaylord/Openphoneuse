@@ -14,50 +14,74 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
 
     override fun isAvailable(): Boolean = manager.refreshStatus().isUsable
 
-    override suspend fun foregroundPackage(): String? {
-        val compact = manager.execAllowlisted(listOf("dumpsys", "activity", "activities"), timeoutMs = 5_000L)
+    override suspend fun foregroundPackage(): String? = foregroundComponent()?.first
+
+    /** Lightweight foreground `package to activityComponent` check (no expensive UI dump). */
+    suspend fun foregroundComponent(): Pair<String, String?>? {
+        val compact = manager.execAllowlisted(listOf("dumpsys", "activity", "activities"), timeoutMs = 3_000L)
         if (compact.ok) {
-            parseForegroundPackage(compact.stdout)?.let { return it }
+            parseForegroundComponent(compact.stdout)?.let { return it }
         }
-        val win = manager.execAllowlisted(listOf("dumpsys", "window", "displays"), timeoutMs = 4_000L)
+        val win = manager.execAllowlisted(listOf("dumpsys", "window", "displays"), timeoutMs = 2_500L)
         if (win.ok) {
-            parseForegroundPackage(win.stdout)?.let { return it }
+            parseForegroundPackage(win.stdout)?.let { return it to null }
         }
-        val res = manager.execAllowlisted(listOf("dumpsys", "activity"), timeoutMs = 5_000L)
-        if (res.ok) return parseForegroundPackage(res.stdout)
         return null
     }
 
-    suspend fun dumpUiXml(): Pair<String?, String> {
-        // 1. Direct stdout dump (fastest when pseudo-tty works).
-        val tty = manager.execAllowlisted(listOf("uiautomator", "dump", "/dev/tty"), timeoutMs = 8_000L)
-        if (tty.ok) {
-            val extracted = extractXmlDocument(tty.stdout)
-            if (extracted != null) return extracted to "/dev/tty"
+    /**
+     * Attempts to restore an existing task/non-launcher activity (e.g. `com.oplus.battery`)
+     * by launching its exact last-seen component via allowlisted `am start -n <pkg>/<act>`
+     * when `getLaunchIntentForPackage` returns null.
+     */
+    suspend fun restoreComponent(component: String): BridgeActionOutcome {
+        val start = System.currentTimeMillis()
+        if (!component.contains('/')) {
+            return BridgeActionOutcome(false, backend, "Invalid component '$component'", "INVALID_COMPONENT")
         }
-        // 2. Compressed dump to fixed temp path + read (reliable on Android 16 / OxygenOS 16).
+        val res = manager.execAllowlisted(listOf("am", "start", "-n", component), timeoutMs = 4_000L)
+        if (res.ok) delay(180L)
+        return BridgeActionOutcome(
+            ok = res.ok,
+            backend = backend,
+            message = if (res.ok) "Restored component '$component' via Shizuku" else res.stderr.ifBlank { "am start -n failed" },
+            errorCode = res.errorCode ?: if (res.ok) null else "RESTORE_COMPONENT_FAILED",
+            durationMs = System.currentTimeMillis() - start,
+            transientFailure = res.timedOut,
+        )
+    }
+
+    suspend fun dumpUiXml(timeoutMs: Long = 6_000L): Pair<String?, String> {
+        // 1. Compressed dump to fixed temp path + read (fastest & most reliable on Android 16 / OxygenOS 16).
+        // Avoids wasting ~4s on /dev/tty which consistently fails inside Shizuku UserService ProcessBuilder.
         val fixedPath = "/data/local/tmp/luimas_ui.xml"
-        val compressedDump = manager.execAllowlisted(listOf("uiautomator", "dump", "--compressed", fixedPath), timeoutMs = 10_000L)
+        val compressedDump = manager.execAllowlisted(listOf("uiautomator", "dump", "--compressed", fixedPath), timeoutMs = timeoutMs)
         if (compressedDump.ok) {
-            val read = manager.execAllowlisted(listOf("cat", fixedPath), timeoutMs = 5_000L)
+            val read = manager.execAllowlisted(listOf("cat", fixedPath), timeoutMs = 3_000L)
             if (read.ok) {
                 val extracted = extractXmlDocument(read.stdout)
                 if (extracted != null) return extracted to "compressed:$fixedPath"
             }
         }
-        // 3. Uncompressed dump to fixed temp path + read.
-        val plainDump = manager.execAllowlisted(listOf("uiautomator", "dump", fixedPath), timeoutMs = 10_000L)
+        // 2. Uncompressed dump to fixed temp path + read.
+        val plainDump = manager.execAllowlisted(listOf("uiautomator", "dump", fixedPath), timeoutMs = timeoutMs)
         if (plainDump.ok) {
-            val read = manager.execAllowlisted(listOf("cat", fixedPath), timeoutMs = 5_000L)
+            val read = manager.execAllowlisted(listOf("cat", fixedPath), timeoutMs = 3_000L)
             if (read.ok) {
                 val extracted = extractXmlDocument(read.stdout)
                 if (extracted != null) return extracted to fixedPath
             }
         }
+        // 3. Direct stdout fallback.
+        val tty = manager.execAllowlisted(listOf("uiautomator", "dump", "/dev/tty"), timeoutMs = 4_000L)
+        if (tty.ok) {
+            val extracted = extractXmlDocument(tty.stdout)
+            if (extracted != null) return extracted to "/dev/tty"
+        }
         val reason = listOfNotNull(
-            tty.errorCode ?: tty.stderr.takeIf { it.isNotBlank() },
             compressedDump.errorCode ?: compressedDump.stderr.takeIf { it.isNotBlank() },
             plainDump.errorCode ?: plainDump.stderr.takeIf { it.isNotBlank() },
+            tty.errorCode ?: tty.stderr.takeIf { it.isNotBlank() },
         ).joinToString(" | ").ifBlank { "no valid XML returned" }
         return null to reason
     }
@@ -128,7 +152,7 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
             listOf("am", "start", "-a", "android.intent.action.MAIN", "-p", packageName)
         }
         val res = manager.execAllowlisted(launchArgv, timeoutMs = 6_000L)
-        if (res.ok) delay(350L)
+        if (res.ok) delay(220L)
         return BridgeActionOutcome(
             ok = res.ok,
             backend = backend,
@@ -277,21 +301,25 @@ class ShizukuExecutor(private val manager: ShizukuManager) : BridgeExecutor {
                 .replace("&#13;", "\r")
                 .replace("&amp;", "&")
 
-        internal fun parseForegroundPackage(dumpsys: String): String? {
+        internal fun parseForegroundPackage(dumpsys: String): String? =
+            parseForegroundComponent(dumpsys)?.first
+
+        internal fun parseForegroundComponent(dumpsys: String): Pair<String, String?>? {
             val patterns = listOf(
-                Regex("""topResumedActivity=ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
-                Regex("""ResumedActivity:\s*ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
-                Regex("""mResumedActivity:\s*ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
-                Regex("""mFocusedApp=ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/"""),
-                Regex("""mFocusedApp=AppWindowToken\{[^}]*\s([a-zA-Z0-9._]+)/"""),
-                Regex("""mCurrentFocus=Window\{[^}]*\s([a-zA-Z0-9._]+)/"""),
+                Regex("""topResumedActivity=ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)"""),
+                Regex("""ResumedActivity:\s*ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)"""),
+                Regex("""mResumedActivity:\s*ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)"""),
+                Regex("""mFocusedApp=ActivityRecord\{[^}]*\s([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)"""),
+                Regex("""mFocusedApp=AppWindowToken\{[^}]*\s([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)"""),
+                Regex("""mCurrentFocus=Window\{[^}]*\s([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)"""),
             )
-            var fallback: String? = null
+            var fallback: Pair<String, String?>? = null
             for (p in patterns) {
                 for (m in p.findAll(dumpsys)) {
                     val pkg = m.groupValues[1]
-                    if (pkg !in systemOverlayPackages) return pkg
-                    if (fallback == null) fallback = pkg
+                    val act = m.groupValues[2].let { if (it.startsWith(".")) "$pkg/$pkg$it" else "$pkg/$it" }
+                    if (pkg !in systemOverlayPackages) return pkg to act
+                    if (fallback == null) fallback = pkg to act
                 }
             }
             return fallback

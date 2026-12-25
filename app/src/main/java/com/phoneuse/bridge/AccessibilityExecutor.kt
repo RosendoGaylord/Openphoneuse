@@ -235,15 +235,27 @@ class AccessibilityExecutor : BridgeExecutor {
         )
     }
 
-    /** Event-driven bounded wait until [targetPackage] is in foreground. */
+    /** Event-driven bounded wait until [targetPackage] is in foreground (tolerating transient launcher animations). */
     suspend fun awaitForegroundPackage(targetPackage: String, timeoutMs: Long = 4_500L): ForegroundWindowReport {
         val start = System.currentTimeMillis()
         ChatGPTResponseObserver.beginSession()
         try {
             var last = inspectForegroundWindow()
+            var stableOtherTicks = 0
             while (System.currentTimeMillis() - start < timeoutMs) {
                 if (last.packageName == targetPackage) return last
-                ChatGPTResponseObserver.awaitEventOrTimeout(280L)
+                if (!TargetNavigationTracker.isLauncherPackage(last.packageName) &&
+                    last.packageName != null &&
+                    last.packageName != "com.android.systemui" &&
+                    last.packageName != service()?.packageName
+                ) {
+                    stableOtherTicks++
+                    // If a completely different non-launcher app stayed active past half the timeout, stop waiting early.
+                    if (stableOtherTicks >= 6 && System.currentTimeMillis() - start >= timeoutMs / 2) return last
+                } else {
+                    stableOtherTicks = 0
+                }
+                ChatGPTResponseObserver.awaitEventOrTimeout(220L)
                 last = inspectForegroundWindow()
             }
             return last

@@ -181,6 +181,7 @@ class AutonomousBridgeLoop(
         )
         val session = bridge.sessionManager.startSession("Autonomous: ${userGoal.take(60)}", userAuthorized = true, maxSteps = hardMax)
         val checkpoints = ArrayList<LoopCheckpoint>()
+        val targetTracker = TargetNavigationTracker()
         var cycles = 0
         var totalCorrections = 0
         var activeTargetPackage: String? = null
@@ -422,8 +423,9 @@ class AutonomousBridgeLoop(
                     verificationStage = VerificationStage.TARGET_STATE_ACHIEVED.name, backend = "none",
                 )
                 checkpoints.add(cp)
-                if (speakUpdates) safeSpeak(summary)
-                val finalFg = maybeRestoreTargetOnExit(activeTargetPackage)
+                // Do not interrupt active speech (e.g., an ongoing screen description) when completing the task!
+                if (speakUpdates && !ReadAloud.speaking.value) safeSpeak(summary)
+                val finalFg = maybeRestoreTargetOnExit(targetTracker)
                 val finalState = if (action == BridgeAction.TASK_FAILED) {
                     bridge.sessionManager.failActive(summary)
                     AutonomousLoopState.FAILED
@@ -434,7 +436,7 @@ class AutonomousBridgeLoop(
                 val totalMs = System.currentTimeMillis() - runStartMs
                 BridgeEventLog.info(
                     "AutonomousLoop",
-                    "Loop $finalState: cycles=$cycles corrections=$totalCorrections steps=$step budgetExt=${budget.extensionsUsed} finalFg=${finalFg ?: "?"} duration=${totalMs}ms",
+                    "Loop $finalState: cycles=$cycles corrections=$totalCorrections steps=$step budgetExt=${budget.extensionsUsed} target=(${targetTracker.snapshotLabel()}) finalFg=${finalFg ?: "?"} duration=${totalMs}ms",
                 )
                 val done = _snapshot.value.copy(
                     state = finalState,
@@ -452,7 +454,7 @@ class AutonomousBridgeLoop(
                 return done
             }
 
-            // Restore target application before device-scoped actions so we never accidentally inspect/scroll ChatGPT.
+            // Restore target application (with non-launcher/parent fallback!) before device-scoped actions.
             var result: BridgeResult
             var verification: VerificationOutcome? = null
             if (requiresTargetApp(action)) {
@@ -476,7 +478,11 @@ class AutonomousBridgeLoop(
                     }
                 } else {
                     _snapshot.value = _snapshot.value.copy(state = AutonomousLoopState.RESTORING_TARGET, activeTargetPackage = targetPkg)
-                    val restored = actionExecutor.restoreTargetApp(targetPkg)
+                    val restored = actionExecutor.restoreTargetApp(
+                        packageName = targetPkg,
+                        activityComponent = targetTracker.activeTargetActivity,
+                        fallbackPackages = targetTracker.restorationCandidates(),
+                    )
                     if (!restored.ok) {
                         result = BridgeResult.failure(
                             taskId = cmd.taskId,
@@ -491,6 +497,10 @@ class AutonomousBridgeLoop(
                         lastResultJson = bridge.securityManager.redactSensitiveScreenText(result.toJson(pretty = false))
                         budget.recordStep(madeProgress = false)
                         continue
+                    }
+                    restored.data["restored_package"]?.takeIf { it.isNotBlank() && it != targetPkg }?.let { alt ->
+                        BridgeEventLog.info("TargetTracker", "Restored via parent task '$alt' instead of '$targetPkg'")
+                        activeTargetPackage = alt
                     }
                 }
             }
@@ -537,36 +547,76 @@ class AutonomousBridgeLoop(
             result = execRes
             verification = execVer
 
-            // Update active target app context cleanly.
+            // Navigation-aware dynamic target tracking (handles e.g. com.android.settings -> com.oplus.battery!).
             val observedPkg = result.data?.strField("foreground_package")
+            val capturedPkg = result.data?.strField("captured_package")?.takeIf { it.isNotBlank() } ?: observedPkg
+            val targetLabel = cmd.parameters.strField("target_text") ?: cmd.parameters.strField("content_desc")
+            targetTracker.recordCaptured(capturedPkg)
             when (action) {
                 BridgeAction.OPEN_APP -> {
                     val requestedPkg = cmd.parameters.strField("package")
                     if (result.status == BridgeResult.STATUS_SUCCESS && !requestedPkg.isNullOrBlank() && requestedPkg != BridgeConstants.CHATGPT_PACKAGE) {
-                        activeTargetPackage = if (!observedPkg.isNullOrBlank() && observedPkg != BridgeConstants.CHATGPT_PACKAGE) observedPkg else requestedPkg
+                        val nextTarget = if (!observedPkg.isNullOrBlank() && observedPkg != BridgeConstants.CHATGPT_PACKAGE && !TargetNavigationTracker.isLauncherPackage(observedPkg)) {
+                            observedPkg
+                        } else requestedPkg
+                        targetTracker.setExplicitTarget(nextTarget, triggerAction = action.wireName)
+                        activeTargetPackage = targetTracker.activeTargetPackage
                     }
                 }
                 BridgeAction.SEARCH_WEB -> {
                     if (result.status == BridgeResult.STATUS_SUCCESS && !observedPkg.isNullOrBlank() && observedPkg != BridgeConstants.CHATGPT_PACKAGE) {
-                        activeTargetPackage = observedPkg
+                        targetTracker.observeTransition(observedPkg, triggerAction = action.wireName, targetLabel = cmd.parameters.strField("query"), ownPackage = context.packageName)
+                        activeTargetPackage = targetTracker.activeTargetPackage
+                    }
+                }
+                BridgeAction.CLICK_ELEMENT, BridgeAction.SCROLL_AND_CLICK, BridgeAction.TAP,
+                BridgeAction.BACK, BridgeAction.GO_BACK,
+                -> {
+                    if (!observedPkg.isNullOrBlank()) {
+                        val transition = targetTracker.observeTransition(
+                            observedPackage = observedPkg,
+                            triggerAction = action.wireName,
+                            targetLabel = targetLabel,
+                            ownPackage = context.packageName,
+                        )
+                        if (transition?.classification == TransitionClassification.AUTHORIZED_DELEGATION) {
+                            activeTargetPackage = targetTracker.activeTargetPackage
+                            // Optional lightweight Shizuku component lookup ONLY on delegated cross-package hop (no UI dump!).
+                            if (bridge.shizukuExecutor.isAvailable() && context.packageManager.getLaunchIntentForPackage(observedPkg) == null) {
+                                bridge.shizukuExecutor.foregroundComponent()?.let { (fp, act) ->
+                                    if (fp == observedPkg && act != null) {
+                                        targetTracker.observeTransition(fp, act, action.wireName, targetLabel, context.packageName)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 BridgeAction.EXECUTE_BATCH -> {
                     val batchTarget = result.data?.strField("target_package")
                     if (!batchTarget.isNullOrBlank() && batchTarget != BridgeConstants.CHATGPT_PACKAGE) {
-                        activeTargetPackage = batchTarget
+                        targetTracker.setExplicitTarget(batchTarget, triggerAction = action.wireName)
+                        activeTargetPackage = targetTracker.activeTargetPackage
                     }
                 }
-                BridgeAction.GO_HOME, BridgeAction.HOME -> activeTargetPackage = null
+                BridgeAction.GO_HOME, BridgeAction.HOME -> {
+                    targetTracker.clearTarget("Home action executed")
+                    activeTargetPackage = null
+                }
                 else -> Unit
             }
 
-            // Capture compact, line-intact redacted target preview before returning to ChatGPT.
+            // Capture compact, line-intact redacted target preview BEFORE returning to ChatGPT!
             val previewText = result.data?.strField("screen_preview")?.takeIf { it.isNotBlank() }
             if (previewText != null) {
                 lastTargetScreenSummary = bridge.securityManager.redactSensitiveScreenText(previewText)
             } else if (activeTargetPackage != null && action in captureSummaryActions) {
-                val targetSnap = actionExecutor.captureTargetScreen(expectedPackage = activeTargetPackage, maxElements = 70, maxChars = 1_600)
+                val targetSnap = actionExecutor.captureTargetScreen(
+                    expectedPackage = activeTargetPackage,
+                    maxElements = 70,
+                    maxChars = 1_600,
+                    allowShizukuFallback = false,
+                )
                 if (targetSnap != null && targetSnap.packageName == activeTargetPackage) {
                     lastTargetScreenSummary = bridge.securityManager.redactSensitiveScreenText(targetSnap.compressedText)
                 }
@@ -605,10 +655,29 @@ class AutonomousBridgeLoop(
             if (!budget.recordStep(madeProgress)) {
                 return failLoop(checkpoints, budget.stopReason(), activeTargetPackage, runStartMs, budget)
             }
-            delay(180L)
+            delay(160L)
         }
 
         return failLoop(checkpoints, budget.stopReason(), activeTargetPackage, runStartMs, budget)
+    }
+
+    private suspend fun maybeRestoreTargetOnExit(tracker: TargetNavigationTracker): String? {
+        val targetPackage = tracker.activeTargetPackage
+        if (targetPackage.isNullOrBlank() || targetPackage == BridgeConstants.CHATGPT_PACKAGE || cancelRequested || bridge.securityManager.isEmergencyStopped) {
+            return bridge.accessibilityExecutor.foregroundPackage()
+        }
+        val current = bridge.accessibilityExecutor.foregroundPackage()
+        if (current == targetPackage) return current
+        // Only pull back out of ChatGPT (don't override if the user manually switched to another app!).
+        if (current == BridgeConstants.CHATGPT_PACKAGE) {
+            val restored = actionExecutor.restoreTargetApp(
+                packageName = targetPackage,
+                activityComponent = tracker.activeTargetActivity,
+                fallbackPackages = tracker.restorationCandidates(),
+            )
+            if (restored.ok) return bridge.accessibilityExecutor.foregroundPackage() ?: targetPackage
+        }
+        return bridge.accessibilityExecutor.foregroundPackage()
     }
 
     private suspend fun maybeRestoreTargetOnExit(targetPackage: String?): String? {
@@ -617,7 +686,6 @@ class AutonomousBridgeLoop(
         }
         val current = bridge.accessibilityExecutor.foregroundPackage()
         if (current == targetPackage) return current
-        // Only pull back out of ChatGPT (don't override if the user manually switched to another app!).
         if (current == BridgeConstants.CHATGPT_PACKAGE) {
             val restored = actionExecutor.restoreTargetApp(targetPackage)
             if (restored.ok) return targetPackage
