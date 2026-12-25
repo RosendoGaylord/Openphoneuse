@@ -361,9 +361,16 @@ fun ChatGPTBridgeScreen(
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Force ChatGPT loop (skip local fast-path)", color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text("Skip local fast-path (keep selected provider)", color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Switch(checked = forceChatGptLoop, onCheckedChange = { forceChatGptLoop = it })
             }
+            Text(
+                "Active Mode: ${executionMode.label}" +
+                    if (executionMode.name == "FREEAI_BACKGROUND") " · Model: ${graph.freeAiPrefs.selectedModel} (ChatGPT will NOT open)" else "",
+                color = c.accentText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Speak updates via TTS (ReadAloud)", color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Switch(checked = speakProgress, onCheckedChange = {
@@ -399,10 +406,17 @@ fun ChatGPTBridgeScreen(
                             Toast.makeText(context, "Enter or speak a goal first", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        busyLabel = "Autonomous Loop"
+                        val activeMode = graph.prefs.executionMode
+                        executionMode = activeMode
+                        busyLabel = "Autonomous Loop (${activeMode.label})"
                         scope.launch {
-                            val res = graph.autonomousLoop.runGoal(goal, forceChatGPTLoop = forceChatGptLoop, speakUpdates = speakProgress)
-                            Toast.makeText(context, "${res.state}: ${res.lastResult.ifBlank { res.lastError }}", Toast.LENGTH_LONG).show()
+                            val res = graph.autonomousLoop.runGoal(
+                                userGoal = goal,
+                                forceChatGPTLoop = forceChatGptLoop,
+                                speakUpdates = speakProgress,
+                                executionMode = activeMode,
+                            )
+                            Toast.makeText(context, "${res.state} [${res.activeProvider}]: ${res.lastResult.ifBlank { res.lastError }}", Toast.LENGTH_LONG).show()
                             busyLabel = null
                         }
                     },
@@ -415,11 +429,17 @@ fun ChatGPTBridgeScreen(
             if (loopSnap.parentTaskId.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "State=${loopSnap.state} · Parent=${loopSnap.parentTaskId} · Step=${loopSnap.stepIndex}/${loopSnap.maxSteps} (ext=${loopSnap.budgetExtensions}) · AI Cycles=${loopSnap.aiCyclesCompleted} · Corrections=${loopSnap.correctionAttempts} · Target=${loopSnap.activeTargetPackage ?: "none"} · FinalFg=${loopSnap.finalForegroundPackage ?: "-"} · ${loopSnap.totalDurationMs}ms",
+                    "State=${loopSnap.state} · Mode=${loopSnap.executionMode.ifBlank { executionMode.name }} · Provider=${loopSnap.activeProvider.ifBlank { "-" }} · FreeAi=${loopSnap.freeAiRequests} · ChatGPT=${loopSnap.chatGptRequests} · Fallbacks=${loopSnap.fallbackCount} · Parent=${loopSnap.parentTaskId} · Step=${loopSnap.stepIndex}/${loopSnap.maxSteps} (ext=${loopSnap.budgetExtensions}) · AI Cycles=${loopSnap.aiCyclesCompleted} · Corrections=${loopSnap.correctionAttempts} · Target=${loopSnap.activeTargetPackage ?: "none"} · FinalFg=${loopSnap.finalForegroundPackage ?: "-"} · ${loopSnap.totalDurationMs}ms",
                     color = c.textSub,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                 )
+                if (loopSnap.selectionReason.isNotBlank()) {
+                    Text("Route: ${loopSnap.selectionReason}", color = c.textSub, fontSize = 11.sp)
+                }
+                if (loopSnap.lastFallbackReason.isNotBlank()) {
+                    Text("Fallback: ${loopSnap.lastFallbackReason}", color = Color(0xFFB06000), fontSize = 11.sp)
+                }
                 if (loopSnap.lastResult.isNotBlank()) {
                     Text("Result: ${loopSnap.lastResult}", color = c.text, fontSize = 11.sp)
                 }

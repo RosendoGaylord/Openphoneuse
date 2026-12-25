@@ -185,6 +185,7 @@ fun FreeAiSetupCard(
                 )
             }
             Spacer(Modifier.height(6.dp))
+            var revealToken by remember { mutableStateOf(false) }
             OutlinedTextField(
                 value = tokenInput,
                 onValueChange = {
@@ -193,6 +194,16 @@ fun FreeAiSetupCard(
                 },
                 label = { Text("Bearer Token (from .freeai-token, never logged)", fontSize = 11.sp) },
                 singleLine = true,
+                visualTransformation = if (revealToken) {
+                    androidx.compose.ui.text.input.VisualTransformation.None
+                } else {
+                    androidx.compose.ui.text.input.PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    TextButton(onClick = { revealToken = !revealToken }) {
+                        Text(if (revealToken) "Hide" else "Show", fontSize = 11.sp, color = c.accentText)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
 

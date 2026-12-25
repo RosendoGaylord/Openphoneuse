@@ -212,3 +212,12 @@ Ask for only the relevant phone checks. Do not request all of these every turn.
 - **Signing:** Debug-signed (no `RELEASE_*` signing secrets configured on CI).
 - **Physical device verification:** Items **A–S** in [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md) and live Termux/`https://www.yiaho.com` FreeAi integration are **NOT TESTED** on physical hardware yet.
 - **New documentation:** [docs/HYBRID_EXECUTION.md](docs/HYBRID_EXECUTION.md), [docs/FREEAI_SETUP.md](docs/FREEAI_SETUP.md), [docs/PROVIDER_ROUTING.md](docs/PROVIDER_ROUTING.md), [freeai-worker/README.md](freeai-worker/README.md).
+
+
+### Phase 3.1 Hotfix — Autonomous Provider Routing Integration
+- **Rollback tag before fix:** `checkpoint-pre-hotfix-8e81bf9`
+- **Confirmed physical evidence (pre-fix `8e81bf9`):** FreeAi worker JSON round trip **PASS** (`network_json`, `12713 ms`, model `deepseek`), Native API ON, Shizuku READY, Termux installed — but `Run Goal` opened ChatGPT (`pt_dd9ebac7`, `req_6_13a9`, `PROVIDER_ROUTING_MISMATCH`).
+- **Root cause:** `BridgeGraph` instantiated `freeAiPrefs`, `freeAiProvider`, and `aiProviderRouter` without passing them into `AutonomousBridgeLoop`; `ChatGPTBridgeScreen` only passed `forceChatGPTLoop`, and `AutonomousBridgeLoop.runGoal()` hardcoded `bridge.ensureDedicatedOrExistingChatGPT()` + `bridge.sendMessageToChatGPT()`.
+- **Fix:** Added `AutonomousTurnCoordinator`, provider-independent `AutonomousAiTransport` hooks in `AutonomousBridgeLoop`, explicit `executionMode` propagation from `BridgeGraph`/`ChatGPTBridgeScreen`, `forceChatGPTLoop` restricted to skip-local-only, active provider/count/fallback diagnostics in UI & logs, and Bearer Token masking (`PasswordVisualTransformation` + `Show`/`Hide`).
+- **Automated verification:** **2,073** JVM tests (0 fail, 0 err, 1 skip; **94/94** bridge), **9/9** Node.js tests, `:app:lintDebug` PASS, debug APK SHA-256 `19fcc44915c29ddf84dbabeed32b4a7a1b398612965ca30a3893d0bdeb3b6092`.
+- **Physical verification:** **PENDING** user re-test of the new APK on OnePlus 12R (`FREEAI_BACKGROUND` `"Open Settings and tell me what you see."` without opening ChatGPT).

@@ -68,22 +68,65 @@ data class AutonomousLoopSnapshot(
     val finalForegroundPackage: String? = null,
     val totalDurationMs: Long = 0L,
     val budgetExtensions: Int = 0,
+    val executionMode: String = "",
+    val activeProvider: String = "",
+    val selectionReason: String = "",
+    val freeAiRequests: Int = 0,
+    val chatGptRequests: Int = 0,
+    val fallbackCount: Int = 0,
+    val lastFallbackReason: String = "",
     val checkpoints: List<LoopCheckpoint> = emptyList(),
     val pendingConfirmation: PendingConfirmation? = null,
+    val observability: RoutingObservabilitySnapshot = RoutingObservabilitySnapshot(),
 )
 
+data class AiTurnRequest(
+    val parentTaskId: String,
+    val requestId: String,
+    val step: Int,
+    val prompt: String,
+    val timeoutMs: Long,
+    val isCancelled: () -> Boolean,
+)
+
+sealed interface AiTurnResult {
+    data class Reply(
+        val provider: SelectedAiProvider,
+        val rawText: String,
+        val candidatePayloads: List<String> = emptyList(),
+        val fingerprint: String? = null,
+        val latencyMs: Long = 0L,
+    ) : AiTurnResult
+
+    data class Failure(
+        val provider: SelectedAiProvider,
+        val errorCode: String,
+        val message: String,
+        val retryable: Boolean = false,
+        val cancelled: Boolean = false,
+        val latencyMs: Long = 0L,
+    ) : AiTurnResult
+}
+
 /**
- * Stateful Phase 2.2 continuous bidirectional communication loop:
+ * Provider-independent AI turn transport used by [AutonomousBridgeLoop].
+ * Decouples orchestration from ChatGPT Accessibility or FreeAi HTTP so the selected
+ * provider strictly controls every AI cycle (planning, follow-ups, corrections, completion).
+ */
+fun interface AutonomousAiTransport {
+    suspend fun sendTurn(request: AiTurnRequest): AiTurnResult
+}
+
+/**
+ * Stateful continuous bidirectional communication loop honoring [ExecutionMode] and [AiProviderRouter]:
  *
- * User command → deterministic fast-path OR schema-aware ChatGPT request with resolved installed apps
+ * User command → deterministic fast-path (when eligible & allowed)
+ * → route via [AiProviderRouter] (LOCAL_ONLY / ORIGINAL_LUIMAS / CHATGPT_BRIDGE / FREEAI_BACKGROUND / INTELLIGENT_AUTO)
+ * → send every AI cycle (initial, follow-up, correction) to the selected provider ONLY
  * → observe correlated non-duplicate LUIMAS_V1 JSON → validate strictly
- * → on recoverable protocol error: send exact error + valid schema (max 2 corrections/step)
- * → adaptive bounded step budget + no-progress detection
- * → security/confirmation gate → restore active target app before device actions
- * → execute semantically (single, scroll_and_click, enter_keypad_sequence, or execute_batch)
- * → verify actual state with [VerificationStage] → capture non-truncated semantic target preview
- * → return redacted result to ChatGPT → repeat until task_complete / task_failed / cancel / budget
- * → restore target app when appropriate on exit so phone isn't left stranded inside ChatGPT.
+ * → bounded correction retries → security/confirmation gate → execute semantically
+ * → verify actual state with [VerificationStage] → capture target preview
+ * → repeat until task_complete / task_failed / cancel / budget.
  */
 class AutonomousBridgeLoop(
     private val context: Context,
@@ -91,6 +134,10 @@ class AutonomousBridgeLoop(
     private val actionExecutor: BridgeActionExecutor,
     private val prefs: BridgePrefs,
     private val appResolver: BridgeAppResolver = actionExecutor.appResolver,
+    private val freeAiProvider: com.phoneuse.bridge.freeai.FreeAiProvider? = null,
+    private val providerRouter: AiProviderRouter = AiProviderRouter(),
+    private val chatGptTransport: AutonomousAiTransport? = null,
+    private val freeAiTransport: AutonomousAiTransport? = null,
 ) {
     private val _snapshot = MutableStateFlow(AutonomousLoopSnapshot())
     val snapshot: StateFlow<AutonomousLoopSnapshot> = _snapshot.asStateFlow()
@@ -105,10 +152,15 @@ class AutonomousBridgeLoop(
     @Volatile
     private var confirmDeferred: CompletableDeferred<Boolean>? = null
 
+    @Volatile
+    private var activeFreeAiRequestId: String? = null
+
     fun cancel(reason: String = "Cancelled by user") {
         cancelRequested = true
         confirmDeferred?.complete(false)
         confirmDeferred = null
+        activeFreeAiRequestId = null
+        freeAiProvider?.cancelActive()
         bridge.sessionManager.cancelActive(reason)
         _snapshot.value = _snapshot.value.copy(
             state = AutonomousLoopState.CANCELLED,
@@ -164,26 +216,38 @@ class AutonomousBridgeLoop(
         minCyclesExpected: Int = 1,
         maxCorrectionAttemptsPerStep: Int = DEFAULT_MAX_CORRECTIONS_PER_STEP,
         speakUpdates: Boolean = prefs.speakProgress,
+        executionMode: ExecutionMode = prefs.executionMode,
     ): AutonomousLoopSnapshot {
         val runStartMs = System.currentTimeMillis()
         cancelRequested = false
         processedResponseFingerprints.clear()
         sentRequestIds.clear()
+        activeFreeAiRequestId = null
 
         val parentTaskId = "pt_${UUID.randomUUID().toString().take(8)}"
         val hardMax = maxSteps.coerceAtLeast(10).coerceAtMost(20)
+        val overallTimeout = if (executionMode == ExecutionMode.FREEAI_BACKGROUND || executionMode == ExecutionMode.INTELLIGENT_AUTO) {
+            180_000L
+        } else {
+            120_000L
+        }
         val budget = AdaptiveBudget(
             initialSteps = maxSteps.coerceIn(4, 10),
             hardMaxSteps = hardMax,
             extensionStep = 2,
             maxNoProgressSteps = 3,
-            overallTimeoutMs = 120_000L,
+            overallTimeoutMs = overallTimeout,
         )
         val session = bridge.sessionManager.startSession("Autonomous: ${userGoal.take(60)}", userAuthorized = true, maxSteps = hardMax)
         val checkpoints = ArrayList<LoopCheckpoint>()
         val targetTracker = TargetNavigationTracker()
         var cycles = 0
         var totalCorrections = 0
+        var freeAiReqs = 0
+        var chatGptReqs = 0
+        var fallbackCount = 0
+        var lastFallbackReason = ""
+        var totalAiResponseMs = 0L
         var activeTargetPackage: String? = null
         var lastTargetScreenSummary: String? = null
         var lastObservedScreenHash = 0
@@ -193,16 +257,44 @@ class AutonomousBridgeLoop(
             parentTaskId = parentTaskId,
             maxSteps = budget.currentLimit,
             userCommand = userGoal,
+            executionMode = executionMode.name,
+            activeProvider = SelectedAiProvider.NONE_LOCAL.wireName,
         )
 
-        if (!forceChatGPTLoop) {
+        // ORIGINAL_LUIMAS stays independent and untouched; never hijack it into bridge AI loops.
+        if (executionMode == ExecutionMode.ORIGINAL_LUIMAS) {
+            return failLoop(
+                checkpoints,
+                "ORIGINAL_LUIMAS mode is active: use the Home Screen chat/voice assistant (bridge loop did not call ChatGPT or FreeAi).",
+                activeTargetPackage, runStartMs, budget,
+            ).also {
+                BridgeEventLog.info("ProviderRouter", "Blocked bridge loop because executionMode=ORIGINAL_LUIMAS")
+            }
+        }
+
+        // `forceChatGPTLoop` is preserved ONLY as "skip local fast-path" — it MUST NOT silently override
+        // explicit FREEAI_BACKGROUND or LOCAL_ONLY modes!
+        val skipLocalFastPath = forceChatGPTLoop && executionMode != ExecutionMode.LOCAL_ONLY
+        if (forceChatGPTLoop && executionMode == ExecutionMode.FREEAI_BACKGROUND) {
+            BridgeEventLog.info("ProviderRouter", "skip-local flag active; keeping explicit provider FREEAI_BACKGROUND (no ChatGPT override)")
+        }
+
+        if (!skipLocalFastPath) {
             HybridExecutionRouter.routeLocal(
                 rawGoal = userGoal,
                 resolveCalculator = { actionExecutor.findCalculatorPackage() },
                 resolveChrome = { actionExecutor.findChromePackage() },
                 nextId = { nextId("local") },
             )?.let { plan ->
-                executeLocalRoutePlan(plan, session, checkpoints, runStartMs, speakUpdates)?.let { return it }
+                executeLocalRoutePlan(plan, session, checkpoints, runStartMs, speakUpdates)?.let { snap ->
+                    val routed = snap.copy(
+                        executionMode = executionMode.name,
+                        activeProvider = SelectedAiProvider.NONE_LOCAL.wireName,
+                        selectionReason = "Deterministic local fast-path (zero external AI calls)",
+                    )
+                    _snapshot.value = routed
+                    return routed
+                }
             }
 
             tryDeterministicCommand(userGoal)?.let { (action, cmd) ->
@@ -212,7 +304,12 @@ class AutonomousBridgeLoop(
                     }
                     is AdmissionResult.Accepted -> Unit
                 }
-                _snapshot.value = _snapshot.value.copy(state = AutonomousLoopState.EXECUTING, lastAction = action.wireName)
+                _snapshot.value = _snapshot.value.copy(
+                    state = AutonomousLoopState.EXECUTING,
+                    lastAction = action.wireName,
+                    activeProvider = SelectedAiProvider.NONE_LOCAL.wireName,
+                    selectionReason = "Deterministic local fast-path",
+                )
                 val (res, ver) = actionExecutor.execute(cmd, action, session)
                 val fgPkg = res.data?.strField("foreground_package")
                 val cp = LoopCheckpoint(
@@ -241,8 +338,49 @@ class AutonomousBridgeLoop(
             }
         }
 
+        // Resolve the authoritative AI provider via shared AutonomousTurnCoordinator.
+        val freeAiConfigured = freeAiTransport != null || (freeAiProvider?.prefs?.isConfigured() == true)
+        val freeAiEnabled = freeAiTransport != null || (freeAiProvider?.prefs?.enabled == true)
+        val freeAiAck = freeAiTransport != null || (freeAiProvider?.prefs?.privacyAcknowledged == true)
+        val chatGptReady = chatGptTransport != null || bridge.accessibilityExecutor.isAvailable()
+        val route = AutonomousTurnCoordinator.resolveRoute(
+            mode = executionMode,
+            goal = userGoal,
+            forceSkipLocal = forceChatGPTLoop,
+            isDeterministicLocal = false,
+            freeAiEnabled = freeAiEnabled,
+            freeAiPrivacyAck = freeAiAck,
+            freeAiReady = freeAiConfigured,
+            chatGptReady = chatGptReady,
+            allowFallbackToChatGpt = freeAiProvider?.prefs?.allowFallbackToChatGpt == true,
+            router = providerRouter,
+        )
+        BridgeEventLog.info(
+            "ProviderRouter",
+            "mode=$executionMode -> provider=${route.activeProvider.wireName} fallback=${route.fallbackProvider?.wireName ?: "none"} (${route.selectionReason})",
+        )
+        if (route.shouldAbort) {
+            _snapshot.value = _snapshot.value.copy(
+                activeProvider = route.activeProvider.wireName,
+                selectionReason = route.selectionReason,
+            )
+            return failLoop(checkpoints, route.abortReason, activeTargetPackage, runStartMs, budget)
+        }
+
+        var activeProvider = route.activeProvider
+        var fallbackProvider = route.fallbackProvider
+        var selectionReason = route.selectionReason
+        _snapshot.value = _snapshot.value.copy(
+            executionMode = executionMode.name,
+            activeProvider = activeProvider.wireName,
+            selectionReason = selectionReason,
+        )
+
         val relevantAppsHint = BridgeAppResolver.formatPromptHint(appResolver.relevantAppsForGoal(userGoal))
-        if (speakUpdates) safeSpeak("Starting task with ChatGPT.")
+        if (speakUpdates) {
+            val spokenName = if (activeProvider == SelectedAiProvider.FREEAI_BACKGROUND) "FreeAi" else "ChatGPT"
+            safeSpeak("Starting task with $spokenName.")
+        }
 
         var lastResultJson = ""
         var step = 0
@@ -309,43 +447,92 @@ class AutonomousBridgeLoop(
                     budgetExtensions = budget.extensionsUsed,
                 )
 
-                val beforeFg = bridge.ensureDedicatedOrExistingChatGPT()
-                if (beforeFg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
-                    return failLoop(checkpoints, "ChatGPT could not be brought to foreground (${beforeFg.detail})", activeTargetPackage, runStartMs, budget)
+                val turnTimeout = when (activeProvider) {
+                    SelectedAiProvider.FREEAI_BACKGROUND ->
+                        (freeAiProvider?.prefs?.timeoutMs ?: FreeAiTimeoutDefault).coerceAtMost(budget.remainingMs().coerceAtLeast(15_000L))
+                    else -> prefs.responseTimeoutMs.coerceAtMost(budget.remainingMs().coerceAtLeast(10_000L))
                 }
-                val baselineAssistant = bridge.inspectChatGPTScreen().lastAssistantMessage?.text
-
-                val sendRes = bridge.sendMessageToChatGPT(prompt, autoSubmit = true)
-                if (!sendRes.ok) {
-                    return failLoop(checkpoints, "Step $step send failed: ${sendRes.message}", activeTargetPackage, runStartMs, budget)
-                }
-
-                val obsTimeout = prefs.responseTimeoutMs.coerceAtMost(budget.remainingMs().coerceAtLeast(10_000L))
-                val obs = ChatGPTResponseObserver.awaitNextResponse(
-                    baselineAssistantText = baselineAssistant,
-                    inspectNow = { bridge.inspectChatGPTScreen() },
+                val turnReq = AiTurnRequest(
+                    parentTaskId = parentTaskId,
+                    requestId = reqId,
+                    step = step,
+                    prompt = prompt,
+                    timeoutMs = turnTimeout,
                     isCancelled = { isStopped(session) },
-                    timeoutMs = obsTimeout,
-                    quietWindowMs = prefs.streamQuietMs,
-                    ignoredFingerprints = processedResponseFingerprints,
-                    expectedUserPromptPrefix = "LUIMAS_REQ $reqId",
                 )
-                if (obs.state == BridgeResponseState.CANCELLED || isStopped(session)) {
-                    return finishCancelled(checkpoints, "Cancelled while awaiting ChatGPT response", activeTargetPackage, runStartMs, budget)
+
+                val turnOut = AutonomousTurnCoordinator.dispatchTurnWithFallback(
+                    initialProvider = activeProvider,
+                    fallbackProvider = fallbackProvider,
+                    initialSelectionReason = selectionReason,
+                    request = turnReq,
+                    router = providerRouter,
+                    freeAiTransport = { r -> freeAiTransport?.sendTurn(r) ?: defaultFreeAiTurn(r) },
+                    chatGptTransport = { r -> chatGptTransport?.sendTurn(r) ?: defaultChatGptTurn(r) },
+                )
+                freeAiReqs += turnOut.freeAiDelta
+                chatGptReqs += turnOut.chatGptDelta
+                if (turnOut.fallbackTriggered) {
+                    fallbackCount++
+                    lastFallbackReason = turnOut.fallbackReason
+                    BridgeEventLog.warn("ProviderRouter", "Fallback #$fallbackCount: $lastFallbackReason (no previously executed actions replayed)")
+                    activeProvider = turnOut.activeProvider
+                    fallbackProvider = turnOut.remainingFallback
+                    selectionReason = turnOut.selectionReason
+                    _snapshot.value = _snapshot.value.copy(
+                        activeProvider = activeProvider.wireName,
+                        selectionReason = selectionReason,
+                        freeAiRequests = freeAiReqs,
+                        chatGptRequests = chatGptReqs,
+                        fallbackCount = fallbackCount,
+                        lastFallbackReason = lastFallbackReason,
+                    )
                 }
-                if (obs.state != BridgeResponseState.COMPLETED || obs.assistantText.isNullOrBlank()) {
-                    return failLoop(checkpoints, "Step $step response failed (${obs.state}): ${obs.reason}", activeTargetPackage, runStartMs, budget)
+                val turnResult = turnOut.result
+
+                if (turnResult is AiTurnResult.Failure) {
+                    totalAiResponseMs += turnResult.latencyMs
+                    if (turnResult.cancelled || isStopped(session)) {
+                        return finishCancelled(checkpoints, "Cancelled while awaiting ${activeProvider.wireName} response", activeTargetPackage, runStartMs, budget)
+                    }
+                    providerRouter.recordFailure(activeProvider)
+                    _snapshot.value = _snapshot.value.copy(
+                        activeProvider = activeProvider.wireName,
+                        freeAiRequests = freeAiReqs,
+                        chatGptRequests = chatGptReqs,
+                        fallbackCount = fallbackCount,
+                        lastFallbackReason = lastFallbackReason,
+                    )
+                    return failLoop(
+                        checkpoints,
+                        "Step $step ${activeProvider.wireName} failed (${turnResult.errorCode}): ${turnResult.message}",
+                        activeTargetPackage,
+                        runStartMs,
+                        budget,
+                    )
                 }
-                obs.responseFingerprint?.let { fp ->
+
+                val reply = turnResult as AiTurnResult.Reply
+                totalAiResponseMs += reply.latencyMs
+                providerRouter.recordSuccess(reply.provider)
+                reply.fingerprint?.let { fp ->
                     if (fp in processedResponseFingerprints) {
-                        return failLoop(checkpoints, "Rejected duplicate previously processed assistant response", activeTargetPackage, runStartMs, budget)
+                        return failLoop(checkpoints, "Rejected duplicate previously processed ${reply.provider.wireName} response", activeTargetPackage, runStartMs, budget)
                     }
                     processedResponseFingerprints.add(fp)
                 }
                 cycles++
 
-                _snapshot.value = _snapshot.value.copy(state = AutonomousLoopState.VALIDATING, aiCyclesCompleted = cycles)
-                val parsed = parseFromObservation(obs)
+                _snapshot.value = _snapshot.value.copy(
+                    state = AutonomousLoopState.VALIDATING,
+                    aiCyclesCompleted = cycles,
+                    activeProvider = activeProvider.wireName,
+                    freeAiRequests = freeAiReqs,
+                    chatGptRequests = chatGptReqs,
+                    fallbackCount = fallbackCount,
+                    lastFallbackReason = lastFallbackReason,
+                )
+                val parsed = parseFromReply(reply)
                 if (parsed is CommandParseResult.Success) {
                     val hasRealActionExecuted = checkpoints.any {
                         it.status == BridgeResult.STATUS_SUCCESS &&
@@ -443,9 +630,23 @@ class AutonomousBridgeLoop(
                     AutonomousLoopState.COMPLETED
                 }
                 val totalMs = System.currentTimeMillis() - runStartMs
+                val obsSnap = RoutingObservabilitySnapshot(
+                    selectedProvider = activeProvider.wireName,
+                    selectionReason = selectionReason,
+                    executionBackend = checkpoints.lastOrNull { it.backend != "none" }?.backend.orEmpty(),
+                    usedAi = cycles > 0,
+                    aiCycles = cycles,
+                    corrections = totalCorrections,
+                    fallbacks = fallbackCount,
+                    aiResponseMs = totalAiResponseMs,
+                    totalDurationMs = totalMs,
+                    finalForeground = finalFg,
+                    finalStatus = finalState.name,
+                    verificationStage = cp.verificationStage.orEmpty(),
+                )
                 BridgeEventLog.info(
                     "AutonomousLoop",
-                    "Loop $finalState: cycles=$cycles corrections=$totalCorrections steps=$step budgetExt=${budget.extensionsUsed} target=(${targetTracker.snapshotLabel()}) finalFg=${finalFg ?: "?"} duration=${totalMs}ms",
+                    "Loop $finalState: mode=$executionMode provider=${activeProvider.wireName} freeAiReqs=$freeAiReqs chatGptReqs=$chatGptReqs fallbacks=$fallbackCount cycles=$cycles corrections=$totalCorrections steps=$step budgetExt=${budget.extensionsUsed} target=(${targetTracker.snapshotLabel()}) finalFg=${finalFg ?: "?"} duration=${totalMs}ms",
                 )
                 val done = _snapshot.value.copy(
                     state = finalState,
@@ -457,7 +658,15 @@ class AutonomousBridgeLoop(
                     finalForegroundPackage = finalFg,
                     totalDurationMs = totalMs,
                     budgetExtensions = budget.extensionsUsed,
+                    executionMode = executionMode.name,
+                    activeProvider = activeProvider.wireName,
+                    selectionReason = selectionReason,
+                    freeAiRequests = freeAiReqs,
+                    chatGptRequests = chatGptReqs,
+                    fallbackCount = fallbackCount,
+                    lastFallbackReason = lastFallbackReason,
                     checkpoints = checkpoints.toList(),
+                    observability = obsSnap,
                 )
                 _snapshot.value = done
                 return done
@@ -474,7 +683,7 @@ class AutonomousBridgeLoop(
                         result = BridgeResult.failure(
                             taskId = cmd.taskId,
                             status = BridgeResult.STATUS_ERROR,
-                            result = "No target app is open (foreground is ChatGPT). Call open_app first before '${action.wireName}'.",
+                            result = "No target app is open (foreground=${fgPkg ?: "unknown"}). Call open_app first before '${action.wireName}'.",
                             errorCode = "TARGET_APP_NOT_OPEN",
                             parentTaskId = parentTaskId,
                             requestId = stepReqId,
@@ -708,6 +917,157 @@ class AutonomousBridgeLoop(
         val expectedSchema: String,
     )
 
+    private suspend fun dispatchAiTurn(provider: SelectedAiProvider, request: AiTurnRequest): AiTurnResult =
+        when (provider) {
+            SelectedAiProvider.FREEAI_BACKGROUND ->
+                freeAiTransport?.sendTurn(request) ?: defaultFreeAiTurn(request)
+            SelectedAiProvider.CHATGPT_BRIDGE ->
+                chatGptTransport?.sendTurn(request) ?: defaultChatGptTurn(request)
+            else -> AiTurnResult.Failure(
+                provider = provider,
+                errorCode = "UNSUPPORTED_PROVIDER",
+                message = "Provider '${provider.wireName}' cannot execute bridge AI turns",
+                retryable = false,
+            )
+        }
+
+    private suspend fun defaultFreeAiTurn(request: AiTurnRequest): AiTurnResult {
+        val fai = freeAiProvider ?: return AiTurnResult.Failure(
+            provider = SelectedAiProvider.FREEAI_BACKGROUND,
+            errorCode = "FREEAI_NOT_INITIALIZED",
+            message = "FreeAiProvider is not initialized",
+            retryable = false,
+        )
+        if (!fai.prefs.privacyAcknowledged) {
+            return AiTurnResult.Failure(
+                provider = SelectedAiProvider.FREEAI_BACKGROUND,
+                errorCode = "FREEAI_PRIVACY_ACK_REQUIRED",
+                message = "Acknowledge third-party FreeAi privacy notice in FreeAi Settings",
+                retryable = false,
+            )
+        }
+        if (!fai.prefs.enabled) {
+            return AiTurnResult.Failure(
+                provider = SelectedAiProvider.FREEAI_BACKGROUND,
+                errorCode = "FREEAI_DISABLED",
+                message = "FreeAi background provider is disabled",
+                retryable = false,
+            )
+        }
+        val redactedPrompt = bridge.securityManager.redactSensitiveScreenText(request.prompt)
+        activeFreeAiRequestId = request.requestId
+        BridgeEventLog.info(
+            "FreeAiProvider",
+            "Sending step ${request.step} request ${request.requestId} to FreeAi loopback worker (model=${fai.prefs.selectedModel}; ChatGPT untouched)",
+            taskId = request.requestId,
+        )
+        return try {
+            val gen = fai.client.generate(
+                requestId = request.requestId,
+                prompt = redactedPrompt,
+                model = fai.prefs.selectedModel,
+                timeoutMs = request.timeoutMs,
+            )
+            if (request.isCancelled()) {
+                AiTurnResult.Failure(SelectedAiProvider.FREEAI_BACKGROUND, "CANCELLED", "Cancelled during FreeAi request", cancelled = true, latencyMs = gen.latencyMs)
+            } else if (!gen.ok) {
+                AiTurnResult.Failure(
+                    provider = SelectedAiProvider.FREEAI_BACKGROUND,
+                    errorCode = gen.errorCode ?: "FREEAI_ERROR",
+                    message = gen.message.ifBlank { "FreeAi worker failed" },
+                    retryable = gen.retryable,
+                    latencyMs = gen.latencyMs,
+                )
+            } else {
+                BridgeEventLog.info(
+                    "FreeAiProvider",
+                    "Received FreeAi reply for ${request.requestId} via ${gen.source} in ${gen.latencyMs}ms",
+                    taskId = request.requestId,
+                )
+                AiTurnResult.Reply(
+                    provider = SelectedAiProvider.FREEAI_BACKGROUND,
+                    rawText = gen.reply,
+                    candidatePayloads = listOf(gen.reply),
+                    fingerprint = "fai:${gen.reply.trim().hashCode()}:${gen.reply.length}",
+                    latencyMs = gen.latencyMs,
+                )
+            }
+        } finally {
+            if (activeFreeAiRequestId == request.requestId) activeFreeAiRequestId = null
+        }
+    }
+
+    private suspend fun defaultChatGptTurn(request: AiTurnRequest): AiTurnResult {
+        val startMs = System.currentTimeMillis()
+        val beforeFg = bridge.ensureDedicatedOrExistingChatGPT()
+        if (beforeFg.packageName != BridgeConstants.CHATGPT_PACKAGE) {
+            return AiTurnResult.Failure(
+                provider = SelectedAiProvider.CHATGPT_BRIDGE,
+                errorCode = "CHATGPT_FOREGROUND_FAILED",
+                message = "ChatGPT could not be brought to foreground (${beforeFg.detail})",
+                retryable = true,
+                latencyMs = System.currentTimeMillis() - startMs,
+            )
+        }
+        val baselineAssistant = bridge.inspectChatGPTScreen().lastAssistantMessage?.text
+        val sendRes = bridge.sendMessageToChatGPT(request.prompt, autoSubmit = true)
+        if (!sendRes.ok) {
+            return AiTurnResult.Failure(
+                provider = SelectedAiProvider.CHATGPT_BRIDGE,
+                errorCode = sendRes.errorCode ?: "CHATGPT_SEND_FAILED",
+                message = "Step ${request.step} send failed: ${sendRes.message}",
+                retryable = sendRes.transientFailure,
+                latencyMs = System.currentTimeMillis() - startMs,
+            )
+        }
+        val obs = ChatGPTResponseObserver.awaitNextResponse(
+            baselineAssistantText = baselineAssistant,
+            inspectNow = { bridge.inspectChatGPTScreen() },
+            isCancelled = request.isCancelled,
+            timeoutMs = request.timeoutMs,
+            quietWindowMs = prefs.streamQuietMs,
+            ignoredFingerprints = processedResponseFingerprints,
+            expectedUserPromptPrefix = "LUIMAS_REQ ${request.requestId}",
+        )
+        val latencyMs = System.currentTimeMillis() - startMs
+        if (obs.state == BridgeResponseState.CANCELLED || request.isCancelled()) {
+            return AiTurnResult.Failure(SelectedAiProvider.CHATGPT_BRIDGE, "CANCELLED", "Cancelled while awaiting ChatGPT response", cancelled = true, latencyMs = latencyMs)
+        }
+        if (obs.state != BridgeResponseState.COMPLETED || obs.assistantText.isNullOrBlank()) {
+            return AiTurnResult.Failure(
+                provider = SelectedAiProvider.CHATGPT_BRIDGE,
+                errorCode = "CHATGPT_${obs.state.name}",
+                message = "Step ${request.step} response failed (${obs.state}): ${obs.reason}",
+                retryable = obs.state == BridgeResponseState.TIMEOUT,
+                latencyMs = latencyMs,
+            )
+        }
+        return AiTurnResult.Reply(
+            provider = SelectedAiProvider.CHATGPT_BRIDGE,
+            rawText = obs.assistantText,
+            candidatePayloads = obs.candidatePayloads,
+            fingerprint = obs.responseFingerprint,
+            latencyMs = latencyMs,
+        )
+    }
+
+    private fun parseFromReply(reply: AiTurnResult.Reply): CommandParseResult {
+        val candidates = buildList {
+            add(reply.rawText)
+            reply.candidatePayloads.forEach { if (it !in this) add(it) }
+        }
+        var lastRejected: CommandParseResult.Rejected? = null
+        for (c in candidates) {
+            if (ChatGPTNodeInspector.isDiagProbeText(c)) continue
+            when (val res = CommandParser.parseFirst(c)) {
+                is CommandParseResult.Success -> return res
+                is CommandParseResult.Rejected -> lastRejected = res
+                is CommandParseResult.NotFound -> Unit
+            }
+        }
+        return lastRejected ?: CommandParseResult.NotFound("No valid LUIMAS_V1 JSON found in ${reply.provider.wireName} response")
+    }
+
     private fun parseFromObservation(obs: StreamObservation): CommandParseResult {
         val candidates = buildList {
             obs.assistantText?.let(::add)
@@ -914,6 +1274,7 @@ class AutonomousBridgeLoop(
 
     companion object {
         const val DEFAULT_MAX_CORRECTIONS_PER_STEP = 2
+        private const val FreeAiTimeoutDefault = 60_000L
 
         private val nonRecoverableErrorCodes = setOf(
             "FORBIDDEN_ACTION",

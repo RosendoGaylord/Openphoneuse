@@ -89,7 +89,15 @@ object BridgeGraph {
                         nativeInfo = nativeInfoBackend,
                         structuredShell = structuredShellBackend,
                     )
-                    autonomousLoop = AutonomousBridgeLoop(app, bridge, actionExecutor, prefs, appResolver = appResolver)
+                    autonomousLoop = AutonomousBridgeLoop(
+                        context = app,
+                        bridge = bridge,
+                        actionExecutor = actionExecutor,
+                        prefs = prefs,
+                        appResolver = appResolver,
+                        freeAiProvider = freeAiProvider,
+                        providerRouter = aiProviderRouter,
+                    )
                     feedbackManager = ResultFeedbackManager(app)
                     prototypeRunner = PrototypeTaskRunner(bridge, feedbackManager, actionExecutor, autonomousLoop, prefs)
                     initialized = true
