@@ -102,8 +102,38 @@ object ActionVerifier {
             }
 
             BridgeAction.SCROLL -> {
-                if (before == null || after == null) {
-                    VerificationOutcome(
+                val statusStr = outcome.data["scroll_status"]
+                val verifiedCount = outcome.data["verified_count"]?.toIntOrNull()
+                val requestedCount = outcome.data["requested_count"]?.toIntOrNull()
+                when {
+                    statusStr == ScrollVerificationStatus.VERIFIED_MOVEMENT.name -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message.ifBlank { "Scroll movement verified (${verifiedCount ?: 1}/${requestedCount ?: 1})" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.UI_CHANGED,
+                        observedPackage = observedPkg,
+                    )
+                    statusStr == ScrollVerificationStatus.BOUNDARY_REACHED.name -> VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        outcome.message.ifBlank { "Scroll boundary reached" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.ACCEPTED,
+                        observedPackage = observedPkg,
+                    )
+                    statusStr == ScrollVerificationStatus.NO_MOVEMENT.name ||
+                        statusStr == ScrollVerificationStatus.INSUFFICIENT_MOVEMENT.name ||
+                        statusStr == ScrollVerificationStatus.TARGET_LOST.name ||
+                        statusStr == ScrollVerificationStatus.GESTURE_CANCELLED.name -> VerificationOutcome(
+                        VerificationVerdict.FAILED,
+                        outcome.message.ifBlank { "Scroll did not verify movement ($statusStr)" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        observedPackage = observedPkg,
+                    )
+                    before == null || after == null -> VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
                         "Scroll dispatched without both before/after snapshots",
                         before?.structuralHash,
@@ -111,19 +141,17 @@ object ActionVerifier {
                         stage = VerificationStage.DISPATCHED,
                         observedPackage = observedPkg,
                     )
-                } else if (before.structuralHash != after.structuralHash || before.compressedText != after.compressedText) {
-                    VerificationOutcome(
+                    ProgressClassifier.semanticFingerprint(before.compressedText) != ProgressClassifier.semanticFingerprint(after.compressedText) -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
-                        "Visible screen content changed after scroll",
+                        "Visible semantic screen content changed after scroll",
                         before.structuralHash,
                         after.structuralHash,
                         stage = VerificationStage.UI_CHANGED,
                         observedPackage = observedPkg,
                     )
-                } else {
-                    VerificationOutcome(
+                    else -> VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
-                        "Screen content unchanged after scroll (possible end of list or non-scrollable view)",
+                        "Screen content unchanged after scroll",
                         before.structuralHash,
                         after.structuralHash,
                         stage = VerificationStage.ACCEPTED,
@@ -137,8 +165,7 @@ object ActionVerifier {
                 val clickedOk = outcome.data["clicked"] == "true"
                 val destChanged = before != null && after != null &&
                     (before.packageName != after.packageName ||
-                        before.structuralHash != after.structuralHash ||
-                        before.compressedText != after.compressedText)
+                        ProgressClassifier.semanticFingerprint(before.compressedText) != ProgressClassifier.semanticFingerprint(after.compressedText))
                 val destMatchesTarget = target.isNotBlank() && after?.compressedText?.contains(target, ignoreCase = true) == true
                 when {
                     clickedOk && destChanged -> VerificationOutcome(
@@ -289,9 +316,36 @@ object ActionVerifier {
                 }
             }
 
+            BridgeAction.HOME, BridgeAction.GO_HOME -> {
+                when {
+                    TargetNavigationTracker.isLauncherPackage(observedPkg) -> VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        "Home launcher confirmed ($observedPkg)",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = observedPkg,
+                    )
+                    observedPkg == null -> VerificationOutcome(
+                        VerificationVerdict.UNCERTAIN,
+                        "Home dispatched; foreground package could not be confirmed",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.DISPATCHED,
+                    )
+                    else -> VerificationOutcome(
+                        VerificationVerdict.FAILED,
+                        "Home did not reach launcher (observed '$observedPkg' still in foreground)",
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        observedPackage = observedPkg,
+                    )
+                }
+            }
+
             BridgeAction.TAP, BridgeAction.CLICK_ELEMENT,
             BridgeAction.BACK, BridgeAction.GO_BACK,
-            BridgeAction.HOME, BridgeAction.GO_HOME,
             -> {
                 if (before == null || after == null) {
                     VerificationOutcome(
@@ -303,8 +357,7 @@ object ActionVerifier {
                         observedPackage = observedPkg,
                     )
                 } else if (before.packageName != after.packageName ||
-                    before.structuralHash != after.structuralHash ||
-                    before.compressedText != after.compressedText
+                    ProgressClassifier.semanticFingerprint(before.compressedText) != ProgressClassifier.semanticFingerprint(after.compressedText)
                 ) {
                     VerificationOutcome(
                         VerificationVerdict.VERIFIED,
@@ -317,7 +370,7 @@ object ActionVerifier {
                 } else {
                     VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
-                        "No visible UI change detected after ${action.wireName}",
+                        "No visible semantic UI change detected after ${action.wireName}",
                         before.structuralHash,
                         after.structuralHash,
                         stage = VerificationStage.ACCEPTED,
@@ -418,11 +471,42 @@ object ActionVerifier {
                 observedPackage = outcome.data["package"] ?: observedPkg,
             )
 
+            BridgeAction.OPEN_SETTINGS -> {
+                val destVerified = outcome.data["destination_verified"] == "true"
+                val destKey = str("destination").orEmpty()
+                if (destVerified) {
+                    VerificationOutcome(
+                        VerificationVerdict.VERIFIED,
+                        outcome.message.ifBlank { "Settings destination '$destKey' verified" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.TARGET_STATE_ACHIEVED,
+                        observedPackage = outcome.data["foreground_package"] ?: observedPkg,
+                    )
+                } else {
+                    VerificationOutcome(
+                        VerificationVerdict.FAILED,
+                        outcome.message.ifBlank { "Settings destination '$destKey' could not be verified" },
+                        before?.structuralHash,
+                        after?.structuralHash,
+                        stage = VerificationStage.FAILED,
+                        observedPackage = outcome.data["foreground_package"] ?: observedPkg,
+                    )
+                }
+            }
+
+            BridgeAction.TASK_FAILED -> VerificationOutcome(
+                VerificationVerdict.FAILED,
+                outcome.message.ifBlank { "Task failed" },
+                before?.structuralHash,
+                after?.structuralHash,
+                stage = VerificationStage.FAILED,
+            )
+
             BridgeAction.REQUEST_CONFIRMATION,
             BridgeAction.WAIT,
             BridgeAction.FINISH,
             BridgeAction.TASK_COMPLETE,
-            BridgeAction.TASK_FAILED,
             BridgeAction.NOOP,
             -> VerificationOutcome(
                 VerificationVerdict.VERIFIED,

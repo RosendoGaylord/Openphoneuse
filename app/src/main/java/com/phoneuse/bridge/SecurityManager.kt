@@ -203,6 +203,17 @@ class SecurityManager {
                 // Individual sub-commands are validated and security-gated independently inside BridgeActionExecutor.
                 SecurityDecision.Allowed
             }
+            BridgeAction.OPEN_SETTINGS -> {
+                val dest = str("destination")?.lowercase(Locale.ROOT).orEmpty()
+                if (dest == "accessibility" && !userConfirmedSensitive) {
+                    SecurityDecision.RequiresConfirmation(
+                        "SECURITY",
+                        "Opening Accessibility settings requires explicit user confirmation",
+                    )
+                } else {
+                    SecurityDecision.Allowed
+                }
+            }
             BridgeAction.SPEAK,
             BridgeAction.READ_SCREEN,
             BridgeAction.INSPECT_SCREEN,

@@ -11,8 +11,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.util.Locale
 import java.util.UUID
@@ -228,13 +231,15 @@ class AutonomousBridgeLoop(
         speakUpdates: Boolean = prefs.speakProgress,
         executionMode: ExecutionMode = prefs.executionMode,
     ): AutonomousLoopSnapshot {
-        val runStartMs = System.currentTimeMillis()
+        val runStartMs = MonotonicClock.nowMs()
         cancelRequested = false
         processedResponseFingerprints.clear()
         sentRequestIds.clear()
         activeFreeAiRequestId = null
 
         val parentTaskId = "pt_${UUID.randomUUID().toString().take(8)}"
+        val effectiveLang = LanguagePolicy.resolveEffectiveLanguage(userGoal, prefs.voiceLanguageTag)
+        val langDirective = LanguagePolicy.buildPromptDirective(effectiveLang)
         val hardMax = maxSteps.coerceAtLeast(10).coerceAtMost(20)
         val overallTimeout = if (executionMode == ExecutionMode.FREEAI_BACKGROUND || executionMode == ExecutionMode.INTELLIGENT_AUTO) {
             180_000L
@@ -247,10 +252,12 @@ class AutonomousBridgeLoop(
             extensionStep = 2,
             maxNoProgressSteps = 3,
             overallTimeoutMs = overallTimeout,
+            clockMs = { MonotonicClock.nowMs() },
         )
         val session = bridge.sessionManager.startSession("Autonomous: ${userGoal.take(60)}", userAuthorized = true, maxSteps = hardMax)
         val checkpoints = ArrayList<LoopCheckpoint>()
         val targetTracker = TargetNavigationTracker()
+        var goalLedger = GoalLedger()
         var cycles = 0
         var totalCorrections = 0
         var freeAiReqs = 0
@@ -258,6 +265,8 @@ class AutonomousBridgeLoop(
         var fallbackCount = 0
         var lastFallbackReason = ""
         var totalAiResponseMs = 0L
+        var lastTurnAiMs = 0L
+        var lastProgressWasVerified = false
         var activeTargetPackage: String? = null
         var lastTargetScreenSummary: String? = null
         var lastObservedScreenHash = 0
@@ -298,13 +307,21 @@ class AutonomousBridgeLoop(
         var recognizedSubgoalCount = 0
         var unresolvedSubgoalCount = 0
 
+        // Always build a goal ledger (even when skipping local fast-path) so AI `task_complete`
+        // is verified against required subgoals rather than accepted blindly!
+        val plannedForLedger = MultiIntentPlanner.plan(
+            rawGoal = userGoal,
+            resolveCalculator = { actionExecutor.findCalculatorPackage() },
+            resolveChrome = { actionExecutor.findChromePackage() },
+            nextId = { nextId("local") },
+        )
+        goalLedger = GoalLedger.fromPlan(
+            plannedForLedger,
+            speakRequested = speakUpdates && looksLikeSpokenAnswerRequest(userGoal),
+        )
+
         if (!skipLocalFastPath) {
-            val multiPlan = MultiIntentPlanner.plan(
-                rawGoal = userGoal,
-                resolveCalculator = { actionExecutor.findCalculatorPackage() },
-                resolveChrome = { actionExecutor.findChromePackage() },
-                nextId = { nextId("local") },
-            )
+            val multiPlan = plannedForLedger
             requestedSubgoalCount = multiPlan.intents.size
             recognizedSubgoalCount = multiPlan.supportedIntents.size
             unresolvedSubgoalCount = multiPlan.unresolvedIntents.size
@@ -318,6 +335,8 @@ class AutonomousBridgeLoop(
                     checkpoints = checkpoints,
                     runStartMs = runStartMs,
                     speakUpdates = speakUpdates,
+                    effectiveLang = effectiveLang,
+                    ledger = goalLedger,
                 )?.let { return it }
             } else if (multiPlan.hasPartialLocal) {
                 // Execute supported local intents ONCE; never repeat them when escalating unresolved clauses to AI.
@@ -327,12 +346,16 @@ class AutonomousBridgeLoop(
                     session = session,
                     parentTaskId = parentTaskId,
                     checkpoints = checkpoints,
+                    ledger = goalLedger,
                 )
                 completedLocalNotes = partialExec.notes
                 localCompletedCount = partialExec.completed
                 localVerifiedCount = partialExec.verified
                 localFailedCount = partialExec.failed
                 activeTargetPackage = partialExec.lastTargetPackage
+                if (activeTargetPackage != null) {
+                    targetTracker.setExplicitTarget(activeTargetPackage, triggerAction = "local_partial")
+                }
                 if (executionMode == ExecutionMode.LOCAL_ONLY) {
                     val finalState = if (partialExec.completed > 0) AutonomousLoopState.PARTIALLY_COMPLETED else AutonomousLoopState.FAILED
                     val summary = buildString {
@@ -345,7 +368,7 @@ class AutonomousBridgeLoop(
                     }
                     if (finalState == AutonomousLoopState.FAILED) bridge.sessionManager.failActive(summary)
                     else bridge.sessionManager.completeActive()
-                    if (speakUpdates && summary.isNotBlank()) safeSpeak(summary)
+                    if (speakUpdates && summary.isNotBlank()) safeSpeak(summary, effectiveLang)
                     val done = _snapshot.value.copy(
                         state = finalState,
                         stepIndex = checkpoints.size,
@@ -355,7 +378,7 @@ class AutonomousBridgeLoop(
                         selectionReason = "Mixed local/unresolved command in LOCAL_ONLY mode (zero external AI calls)",
                         activeTargetPackage = activeTargetPackage,
                         finalForegroundPackage = partialExec.lastForegroundPackage,
-                        totalDurationMs = System.currentTimeMillis() - runStartMs,
+                        totalDurationMs = (MonotonicClock.nowMs() - runStartMs).coerceAtLeast(0L),
                         requestedSubgoals = requestedSubgoalCount,
                         recognizedSubgoals = recognizedSubgoalCount,
                         completedSubgoals = localCompletedCount,
@@ -413,7 +436,7 @@ class AutonomousBridgeLoop(
         val relevantAppsHint = BridgeAppResolver.formatPromptHint(appResolver.relevantAppsForGoal(userGoal))
         if (speakUpdates) {
             val spokenName = if (activeProvider == SelectedAiProvider.FREEAI_BACKGROUND) "FreeAi" else "ChatGPT"
-            safeSpeak("Starting task with $spokenName.")
+            safeSpeak("Starting task with $spokenName.", effectiveLang)
         }
 
         var lastResultJson = ""
@@ -458,6 +481,7 @@ class AutonomousBridgeLoop(
                         maxSteps = budget.currentLimit,
                         minCycles = minCyclesExpected,
                         installedAppsHint = relevantAppsHint,
+                        languageDirective = langDirective,
                     )
                     else -> buildFollowUpPrompt(
                         parentTaskId = parentTaskId,
@@ -468,6 +492,7 @@ class AutonomousBridgeLoop(
                         activeTargetPackage = activeTargetPackage,
                         targetScreenSummary = lastTargetScreenSummary,
                         isFinalStep = budget.isFinalReservedStep(),
+                        languageDirective = langDirective,
                     )
                 }
 
@@ -525,6 +550,7 @@ class AutonomousBridgeLoop(
                 val turnResult = turnOut.result
 
                 if (turnResult is AiTurnResult.Failure) {
+                    lastTurnAiMs = turnResult.latencyMs
                     totalAiResponseMs += turnResult.latencyMs
                     if (turnResult.cancelled || isStopped(session)) {
                         return finishCancelled(checkpoints, "Cancelled while awaiting ${activeProvider.wireName} response", activeTargetPackage, runStartMs, budget)
@@ -547,6 +573,7 @@ class AutonomousBridgeLoop(
                 }
 
                 val reply = turnResult as AiTurnResult.Reply
+                lastTurnAiMs = reply.latencyMs
                 totalAiResponseMs += reply.latencyMs
                 providerRouter.recordSuccess(reply.provider)
                 reply.fingerprint?.let { fp ->
@@ -587,6 +614,23 @@ class AutonomousBridgeLoop(
                             continue
                         }
                         return failLoop(checkpoints, "Step $step stopped: premature task_complete before any verified action", activeTargetPackage, runStartMs, budget)
+                    }
+
+                    // Treat AI task_complete as a request, never proof: check GoalLedger subgoals!
+                    if ((parsed.action == BridgeAction.TASK_COMPLETE || parsed.action == BridgeAction.FINISH) &&
+                        !goalLedger.canAcceptTaskComplete() &&
+                        !budget.isFinalReservedStep() &&
+                        correctionAttempt < maxCorrectionAttemptsPerStep
+                    ) {
+                        val pendingText = goalLedger.unverifiedSubgoals().joinToString("; ") { "${it.kind} (${it.description})" }
+                        correctionAttempt++
+                        totalCorrections++
+                        pendingCorrection = PendingCorrection(
+                            errorCode = "INCOMPLETE_SUBGOALS",
+                            reason = "Cannot accept task_complete yet; unverified required subgoal(s): $pendingText. Execute/verify them or return task_failed with reason.",
+                            expectedSchema = BridgeActionRegistry.compactPromptCatalog(),
+                        )
+                        continue
                     }
 
                     validatedCmd = parsed.command.copy(
@@ -634,49 +678,60 @@ class AutonomousBridgeLoop(
             val cmd = validatedCmd
             val action = validatedAction ?: continue
 
-            when (val admission = bridge.sessionManager.admitCommand(cmd)) {
+            val allowRepeat = action == BridgeAction.ENTER_KEYPAD_SEQUENCE ||
+                (action == BridgeAction.SCROLL && lastProgressWasVerified)
+            when (val admission = bridge.sessionManager.admitCommand(cmd, screenHash = lastObservedScreenHash, allowIntentionalRepeat = allowRepeat)) {
                 is AdmissionResult.Rejected -> {
                     return failLoop(checkpoints, "Step $step rejected (${admission.errorCode}): ${admission.reason}", activeTargetPackage, runStartMs, budget)
                 }
                 is AdmissionResult.Accepted -> Unit
             }
 
-            // Terminal actions: restore target app cleanly when appropriate so phone isn't stranded in ChatGPT.
+            // Terminal actions: verify against GoalLedger and restore target app cleanly so phone isn't stranded in ChatGPT.
             if (action.isTerminal) {
-                val aiSummary = cmd.parameters["summary"]?.toString()?.trim('"')
-                    ?: cmd.parameters["reason"]?.toString()?.trim('"')
+                val aiSummary = cmd.parameters.strField("summary")
+                    ?: cmd.parameters.strField("reason")
                     ?: action.wireName
                 val summary = if (completedLocalNotes.isNotEmpty()) {
                     (completedLocalNotes + aiSummary).joinToString("; ")
                 } else aiSummary
+                val isAiFailure = action == BridgeAction.TASK_FAILED
+                val finalState = if (!goalLedger.isEmpty()) {
+                    goalLedger.resolveTerminalState(aiRequestedFailure = isAiFailure)
+                } else if (isAiFailure && localCompletedCount > 0) {
+                    AutonomousLoopState.PARTIALLY_COMPLETED
+                } else if (isAiFailure) {
+                    AutonomousLoopState.FAILED
+                } else {
+                    AutonomousLoopState.COMPLETED
+                }
+                val termStage = when (finalState) {
+                    AutonomousLoopState.COMPLETED -> VerificationStage.TARGET_STATE_ACHIEVED.name
+                    AutonomousLoopState.PARTIALLY_COMPLETED -> VerificationStage.UI_CHANGED.name
+                    else -> VerificationStage.FAILED.name
+                }
                 val cp = LoopCheckpoint(
                     step, stepReqId, cmd.taskId, action.wireName,
-                    if (action == BridgeAction.TASK_FAILED) "error" else "success",
-                    true, summary, targetPackage = activeTargetPackage,
-                    verificationStage = VerificationStage.TARGET_STATE_ACHIEVED.name, backend = "none",
+                    if (finalState == AutonomousLoopState.COMPLETED) "success" else "error",
+                    finalState == AutonomousLoopState.COMPLETED,
+                    summary,
+                    targetPackage = activeTargetPackage,
+                    verificationStage = termStage,
+                    backend = "none",
                 )
                 checkpoints.add(cp)
                 // Do not interrupt active speech (e.g., an ongoing screen description) when completing the task!
-                if (speakUpdates && !ReadAloud.speaking.value) safeSpeak(summary)
+                if (speakUpdates && !ReadAloud.speaking.value) safeSpeak(summary, effectiveLang)
                 val finalFg = maybeRestoreTargetOnExit(targetTracker)
-                val finalState = when {
-                    action == BridgeAction.TASK_FAILED && localCompletedCount > 0 -> {
-                        bridge.sessionManager.failActive(summary)
-                        AutonomousLoopState.PARTIALLY_COMPLETED
-                    }
-                    action == BridgeAction.TASK_FAILED -> {
-                        bridge.sessionManager.failActive(summary)
-                        AutonomousLoopState.FAILED
-                    }
-                    else -> {
-                        bridge.sessionManager.completeActive()
-                        AutonomousLoopState.COMPLETED
-                    }
+                when (finalState) {
+                    AutonomousLoopState.COMPLETED -> bridge.sessionManager.completeActive()
+                    else -> bridge.sessionManager.failActive(summary)
                 }
-                val totalMs = System.currentTimeMillis() - runStartMs
-                val totalCompleted = localCompletedCount + if (action != BridgeAction.TASK_FAILED) 1 else 0
-                val totalVerified = localVerifiedCount + if (action != BridgeAction.TASK_FAILED) 1 else 0
-                val totalFailed = localFailedCount + if (action == BridgeAction.TASK_FAILED) 1 else 0
+                val totalMs = (MonotonicClock.nowMs() - runStartMs).coerceAtLeast(0L)
+                val totalCompleted = maxOf(goalLedger.verifiedCount, localCompletedCount + if (!isAiFailure && goalLedger.isEmpty()) 1 else 0)
+                val totalVerified = maxOf(goalLedger.verifiedCount, localVerifiedCount + if (!isAiFailure && goalLedger.isEmpty()) 1 else 0)
+                val totalFailed = maxOf(goalLedger.failedCount, localFailedCount + if (isAiFailure) 1 else 0)
+                val finalUnresolved = if (finalState == AutonomousLoopState.COMPLETED) 0 else maxOf(goalLedger.unresolvedCount, unresolvedSubgoalCount)
                 val obsSnap = RoutingObservabilitySnapshot(
                     selectedProvider = activeProvider.wireName,
                     selectionReason = selectionReason,
@@ -689,7 +744,7 @@ class AutonomousBridgeLoop(
                     totalDurationMs = totalMs,
                     finalForeground = finalFg,
                     finalStatus = finalState.name,
-                    verificationStage = cp.verificationStage.orEmpty(),
+                    verificationStage = termStage,
                 )
                 ActionDiagnosticRecord(
                     sessionId = session.sessionId,
@@ -700,25 +755,29 @@ class AutonomousBridgeLoop(
                     selectedProvider = activeProvider.wireName,
                     selectionReason = selectionReason,
                     recognizedIntents = recognizedSubgoalCount,
-                    unresolvedIntents = unresolvedSubgoalCount,
+                    unresolvedIntents = finalUnresolved,
                     action = action.wireName,
                     backend = "none",
+                    beforeTargetPackage = activeTargetPackage,
                     targetPackage = activeTargetPackage,
                     observedForeground = finalFg,
                     execStatus = cp.status,
-                    verificationStage = cp.verificationStage.orEmpty(),
+                    verificationStage = termStage,
                     budgetLabel = budget.budgetLabel(),
                     budgetExtensionReason = budget.lastExtensionReason,
-                    aiResponseDurationMs = totalAiResponseMs,
+                    aiResponseDurationMs = lastTurnAiMs,
+                    perTurnAiMs = lastTurnAiMs,
+                    cumulativeAiMs = totalAiResponseMs,
                     completedSubgoals = totalCompleted,
                     failedSubgoals = totalFailed,
-                    unresolvedSubgoals = if (finalState == AutonomousLoopState.COMPLETED) 0 else unresolvedSubgoalCount,
+                    unresolvedSubgoals = finalUnresolved,
                     finalStatus = finalState.name,
                 ).emit()
                 val done = _snapshot.value.copy(
                     state = finalState,
                     lastAction = action.wireName,
                     lastResult = summary,
+                    lastError = if (finalState == AutonomousLoopState.COMPLETED) "" else summary,
                     aiCyclesCompleted = cycles,
                     correctionAttempts = totalCorrections,
                     activeTargetPackage = activeTargetPackage,
@@ -732,12 +791,12 @@ class AutonomousBridgeLoop(
                     chatGptRequests = chatGptReqs,
                     fallbackCount = fallbackCount,
                     lastFallbackReason = lastFallbackReason,
-                    requestedSubgoals = requestedSubgoalCount,
+                    requestedSubgoals = maxOf(requestedSubgoalCount, goalLedger.snapshot().size),
                     recognizedSubgoals = recognizedSubgoalCount,
                     completedSubgoals = totalCompleted,
                     verifiedSubgoals = totalVerified,
                     failedSubgoals = totalFailed,
-                    unresolvedSubgoals = if (finalState == AutonomousLoopState.COMPLETED) 0 else unresolvedSubgoalCount,
+                    unresolvedSubgoals = finalUnresolved,
                     checkpoints = checkpoints.toList(),
                     observability = obsSnap,
                 )
@@ -796,6 +855,7 @@ class AutonomousBridgeLoop(
                 }
             }
 
+            val previousTargetPackage = activeTargetPackage
             _snapshot.value = _snapshot.value.copy(state = AutonomousLoopState.EXECUTING, lastAction = action.wireName)
             var (execRes, execVer) = actionExecutor.execute(
                 cmd, action, session,
@@ -816,7 +876,7 @@ class AutonomousBridgeLoop(
                     state = AutonomousLoopState.AWAITING_CONFIRMATION,
                     pendingConfirmation = pending,
                 )
-                if (speakUpdates) safeSpeak("Confirmation required: ${pending.reason}")
+                if (speakUpdates) safeSpeak("Confirmation required: ${pending.reason}", effectiveLang)
                 val approved = deferred.await()
                 confirmDeferred = null
                 if (!approved || isStopped(session)) {
@@ -852,6 +912,18 @@ class AutonomousBridgeLoop(
                         } else requestedPkg
                         targetTracker.setExplicitTarget(nextTarget, triggerAction = action.wireName)
                         activeTargetPackage = targetTracker.activeTargetPackage
+                    }
+                }
+                BridgeAction.OPEN_SETTINGS -> {
+                    if (result.status == BridgeResult.STATUS_SUCCESS && !observedPkg.isNullOrBlank() && observedPkg != BridgeConstants.CHATGPT_PACKAGE) {
+                        if (observedPkg == BridgeConstants.SETTINGS_PACKAGE) {
+                            targetTracker.setExplicitTarget(observedPkg, triggerAction = action.wireName)
+                        } else {
+                            // Keep com.android.settings in restoration history when OEM delegates (e.g. com.oplus.battery).
+                            targetTracker.setExplicitTarget(BridgeConstants.SETTINGS_PACKAGE, triggerAction = action.wireName)
+                            targetTracker.observeTransition(observedPkg, triggerAction = action.wireName, targetLabel = cmd.parameters.strField("destination"), ownPackage = context.packageName)
+                        }
+                        activeTargetPackage = targetTracker.activeTargetPackage ?: observedPkg
                     }
                 }
                 BridgeAction.SEARCH_WEB -> {
@@ -891,11 +963,16 @@ class AutonomousBridgeLoop(
                     }
                 }
                 BridgeAction.GO_HOME, BridgeAction.HOME -> {
-                    targetTracker.clearTarget("Home action executed")
-                    activeTargetPackage = null
+                    if (result.status == BridgeResult.STATUS_SUCCESS && result.verified == true) {
+                        targetTracker.clearTarget("Home action verified")
+                        activeTargetPackage = null
+                    }
                 }
                 else -> Unit
             }
+
+            // Update provider-independent GoalLedger with verified action outcomes.
+            updateLedgerFromAction(goalLedger, action, cmd, result, verification)
 
             // Capture compact, line-intact redacted target preview BEFORE returning to ChatGPT!
             val previewText = result.data?.strField("screen_preview")?.takeIf { it.isNotBlank() }
@@ -918,7 +995,7 @@ class AutonomousBridgeLoop(
                 action = action,
                 execStatus = result.status,
                 verified = result.verified == true,
-                beforePackage = targetTracker.history.lastOrNull()?.fromPackage,
+                beforePackage = previousTargetPackage,
                 afterPackage = observedPkg ?: activeTargetPackage,
                 beforeSemanticHash = lastObservedScreenHash,
                 afterSemanticHash = afterSemanticHash,
@@ -926,6 +1003,13 @@ class AutonomousBridgeLoop(
             )
             if (afterSemanticHash != 0) lastObservedScreenHash = afterSemanticHash
             val madeProgress = progress.madeProgress
+            lastProgressWasVerified = madeProgress && result.verified == true
+
+            // Do not grant budget extensions merely for restoring the same target package after ChatGPT turns.
+            val extensionEligible = madeProgress && !(
+                progress.kind == ProgressKind.FOREGROUND_CHANGED &&
+                    (observedPkg ?: activeTargetPackage) == previousTargetPackage
+                )
 
             _snapshot.value = _snapshot.value.copy(
                 state = AutonomousLoopState.RETURNING_RESULT,
@@ -949,6 +1033,7 @@ class AutonomousBridgeLoop(
                     backend = result.executorUsed,
                 ),
             )
+            val actMs = result.data?.longField("action_duration_ms") ?: result.data?.longField("elapsed_ms") ?: 0L
             ActionDiagnosticRecord(
                 sessionId = session.sessionId,
                 parentTaskId = parentTaskId,
@@ -961,27 +1046,40 @@ class AutonomousBridgeLoop(
                 unresolvedIntents = unresolvedSubgoalCount,
                 action = action.wireName,
                 sanitizedParams = bridge.securityManager.redactSensitiveScreenText(cmd.parameters.toString()),
-                backend = result.executorUsed.orEmpty(),
+                backend = result.data?.strField("backend_detail") ?: result.executorUsed.orEmpty(),
                 targetPackage = activeTargetPackage,
+                beforeTargetPackage = previousTargetPackage,
                 observedForeground = observedPkg,
                 capturePackage = capturedPkg,
-                semanticNodes = result.data?.strField("semantic_nodes")?.toIntOrNull() ?: 0,
+                windowId = result.data?.intField("window_id"),
+                rawNodes = result.data?.intField("raw_nodes") ?: 0,
+                visibleNodes = result.data?.intField("visible_nodes") ?: 0,
+                semanticNodes = result.data?.intField("semantic_nodes") ?: 0,
                 execStatus = result.status,
                 verificationStage = verification.stage.name,
                 progressClass = progress.kind.name,
                 progressReason = progress.reason,
                 recoveryAttempts = correctionAttempt,
+                retryReason = pendingCorrection?.errorCode.orEmpty(),
                 budgetLabel = budget.budgetLabel(),
                 budgetExtensionReason = budget.lastExtensionReason,
-                aiResponseDurationMs = totalAiResponseMs,
-                completedSubgoals = localCompletedCount,
-                failedSubgoals = localFailedCount,
-                unresolvedSubgoals = unresolvedSubgoalCount,
+                actionDurationMs = actMs,
+                gestureMs = result.data?.longField("gesture_ms") ?: 0L,
+                stabilizeMs = result.data?.longField("stabilize_ms") ?: 0L,
+                verifyMs = result.data?.longField("verify_ms") ?: 0L,
+                aiResponseDurationMs = lastTurnAiMs,
+                perTurnAiMs = lastTurnAiMs,
+                cumulativeAiMs = totalAiResponseMs,
+                requestedCount = result.data?.intField("requested_count") ?: 0,
+                completedCount = result.data?.intField("verified_count") ?: 0,
+                completedSubgoals = maxOf(goalLedger.verifiedCount, localCompletedCount),
+                failedSubgoals = maxOf(goalLedger.failedCount, localFailedCount),
+                unresolvedSubgoals = maxOf(goalLedger.unresolvedCount, unresolvedSubgoalCount),
             ).emit()
             _snapshot.value = _snapshot.value.copy(checkpoints = checkpoints.toList())
             lastResultJson = bridge.securityManager.redactSensitiveScreenText(result.toJson(pretty = false))
 
-            if (!budget.recordStep(madeProgress, progress.reason)) {
+            if (!budget.recordStep(extensionEligible, progress.reason)) {
                 return failLoop(checkpoints, budget.stopReason(), activeTargetPackage, runStartMs, budget)
             }
             delay(160L)
@@ -1206,7 +1304,7 @@ class AutonomousBridgeLoop(
         runStartMs: Long,
         budget: AdaptiveBudget,
     ): AutonomousLoopSnapshot {
-        val totalMs = System.currentTimeMillis() - runStartMs
+        val totalMs = (MonotonicClock.nowMs() - runStartMs).coerceAtLeast(0L)
         val snap = _snapshot.value.copy(
             state = AutonomousLoopState.CANCELLED,
             lastError = reason,
@@ -1230,7 +1328,7 @@ class AutonomousBridgeLoop(
     ): AutonomousLoopSnapshot {
         bridge.sessionManager.failActive(reason)
         val finalFg = maybeRestoreTargetOnExit(targetPkg)
-        val totalMs = System.currentTimeMillis() - runStartMs
+        val totalMs = (MonotonicClock.nowMs() - runStartMs).coerceAtLeast(0L)
         BridgeEventLog.warn(
             "AutonomousLoop",
             "FAILED: $reason (finalFg=${finalFg ?: "?"}, duration=${totalMs}ms, budgetExt=${budget.extensionsUsed})",
@@ -1249,9 +1347,73 @@ class AutonomousBridgeLoop(
         return snap
     }
 
-    private fun safeSpeak(text: String) {
+    private fun safeSpeak(text: String, lang: String = prefs.voiceLanguageTag) {
         val _ignored = runCatching {
-            ReadAloud.speak(context, bridge.securityManager.redactSensitiveScreenText(text), prefs.voiceLanguageTag)
+            ReadAloud.speak(context, bridge.securityManager.redactSensitiveScreenText(text), lang)
+        }
+    }
+
+    private fun looksLikeSpokenAnswerRequest(goal: String): Boolean {
+        val low = goal.lowercase(Locale.ROOT)
+        return low.contains("tell me") || low.contains("say ") || low.contains("speak") ||
+            low.contains("read aloud") || low.contains("what is") || low.contains("what's") ||
+            low.contains("how much") || low.contains("which android") || low.contains("বলো") || low.contains("बताओ")
+    }
+
+    private fun updateLedgerFromAction(
+        ledger: GoalLedger,
+        action: BridgeAction,
+        cmd: BridgeCommand,
+        result: BridgeResult,
+        verification: VerificationOutcome,
+    ) {
+        if (ledger.isEmpty()) return
+        val ok = result.status == BridgeResult.STATUS_SUCCESS && verification.verdict == VerificationVerdict.VERIFIED
+        val src = result.data?.strField("backend_detail") ?: result.executorUsed.orEmpty()
+        when (action) {
+            BridgeAction.OPEN_SETTINGS -> {
+                val dest = cmd.parameters.strField("destination")?.lowercase(Locale.ROOT).orEmpty()
+                val kind = "open_settings:$dest"
+                if (ok) ledger.markKindVerified(kind, result.result, src) else ledger.markKindFailed(kind, result.result, src)
+            }
+            BridgeAction.OPEN_APP -> {
+                val pkg = cmd.parameters.strField("package").orEmpty()
+                val kind = "open_app:$pkg"
+                if (ok) ledger.markKindVerified(kind, result.result, src) else ledger.markKindFailed(kind, result.result, src)
+            }
+            BridgeAction.GET_BATTERY_INFO, BridgeAction.GET_MEMORY_INFO,
+            BridgeAction.GET_STORAGE_INFO, BridgeAction.GET_DEVICE_INFO,
+            BridgeAction.GET_NETWORK_INFO,
+            -> {
+                if (ok) ledger.upsertVerified("sg_${action.wireName}", action.wireName, action.wireName, result.result, src)
+                else ledger.markKindFailed(action.wireName, result.result, src)
+            }
+            BridgeAction.ENTER_KEYPAD_SEQUENCE -> {
+                val expr = cmd.parameters.strField("expression").orEmpty()
+                val norm = KeypadPlanner.normalizeExpression(expr)
+                val matched = ledger.snapshot().firstOrNull {
+                    it.kind.startsWith("calculate:") && KeypadPlanner.normalizeExpression(it.kind.removePrefix("calculate:")) == norm
+                }
+                if (matched != null) {
+                    ledger.markStatus(matched.id, if (ok) SubgoalStatus.VERIFIED else SubgoalStatus.FAILED, result.result, src)
+                } else if (ok) {
+                    ledger.upsertVerified("sg_calc", "calculate:$norm", "Calculate $expr", result.result, src)
+                }
+            }
+            BridgeAction.SEARCH_WEB -> {
+                if (ok) ledger.markKindVerified("search_web", result.result, src) else ledger.markKindFailed("search_web", result.result, src)
+            }
+            BridgeAction.SPEAK -> {
+                val ttsOk = result.status == BridgeResult.STATUS_SUCCESS && result.data?.strField("tts_delivery") != TtsDeliveryState.FAILED.name
+                if (ttsOk) ledger.markKindVerified("speak", result.result, src) else ledger.markKindFailed("speak", result.result, src)
+            }
+            BridgeAction.SCROLL -> {
+                if (ok) ledger.markKindVerified("scroll", result.result, src)
+            }
+            BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN -> {
+                if (ok) ledger.markKindVerified("read_screen", result.result, src)
+            }
+            else -> Unit
         }
     }
 
@@ -1270,6 +1432,7 @@ class AutonomousBridgeLoop(
         session: TaskSession,
         parentTaskId: String,
         checkpoints: ArrayList<LoopCheckpoint>,
+        ledger: GoalLedger? = null,
     ): SubIntentExecutionSummary {
         val supported = plan.supportedIntents
         val notesByIndex = arrayOfNulls<String>(supported.size)
@@ -1333,9 +1496,11 @@ class AutonomousBridgeLoop(
             if (info.ok) {
                 completed++
                 verified++
+                ledger?.markKindVerified(cmd.action, info.summary, info.source)
                 notesByIndex[idx] = "${info.summary} [source: ${info.source}]"
             } else {
                 failed++
+                ledger?.markKindFailed(cmd.action, info.summary, info.source)
                 notesByIndex[idx] = "${cmd.action} failed: ${info.summary}"
             }
         }
@@ -1344,7 +1509,7 @@ class AutonomousBridgeLoop(
         for ((idx, item) in supported.withIndex()) {
             if (item is SubIntent.DeviceInfoQuery) continue
             val stepNo = checkpoints.size + 1
-            val startMs = System.currentTimeMillis()
+            val startMs = MonotonicClock.nowMs()
             val taskId = nextId("local")
 
             when (item) {
@@ -1376,15 +1541,17 @@ class AutonomousBridgeLoop(
                             execStatus = BridgeResult.STATUS_SUCCESS,
                             verificationStage = VerificationStage.TARGET_STATE_ACHIEVED.name,
                             progressClass = ProgressKind.SUBGOAL_COMPLETED.name,
-                            actionDurationMs = System.currentTimeMillis() - startMs,
+                            actionDurationMs = (MonotonicClock.nowMs() - startMs).coerceAtLeast(0L),
                         ).emit()
                         completed++
                         verified++
+                        ledger?.markKindVerified("calculate:${item.expression}", msg, "local_arithmetic_parser")
                         notesByIndex[idx] = msg
                     } else {
                         val calcPkg = item.calculatorPackage
                         if (calcPkg == null) {
                             failed++
+                            ledger?.markKindFailed("calculate:${item.expression}", "Calculator app not found on device")
                             notesByIndex[idx] = "Calculator app not found on device"
                             continue
                         }
@@ -1401,6 +1568,7 @@ class AutonomousBridgeLoop(
                         )
                         if (openRes.status != BridgeResult.STATUS_SUCCESS) {
                             failed++
+                            ledger?.markKindFailed("calculate:${item.expression}", openRes.result)
                             notesByIndex[idx] = openRes.result
                             continue
                         }
@@ -1412,7 +1580,7 @@ class AutonomousBridgeLoop(
                                 put("press_equals", true)
                             },
                         )
-                        bridge.sessionManager.admitCommand(keyCmd)
+                        bridge.sessionManager.admitCommand(keyCmd, allowIntentionalRepeat = true)
                         val (keyRes, keyVer) = actionExecutor.execute(keyCmd, BridgeAction.ENTER_KEYPAD_SEQUENCE, session, expectedTargetPackage = calcPkg)
                         val ok = keyVer.verdict == VerificationVerdict.VERIFIED
                         checkpoints.add(
@@ -1424,22 +1592,25 @@ class AutonomousBridgeLoop(
                         if (ok) {
                             completed++
                             verified++
+                            ledger?.markKindVerified("calculate:${item.expression}", keyRes.result, keyRes.executorUsed.orEmpty())
                             notesByIndex[idx] = "Calculator verified ${item.expression} = ${item.expectedResult}"
                         } else {
                             failed++
+                            ledger?.markKindFailed("calculate:${item.expression}", keyRes.result, keyRes.executorUsed.orEmpty())
                             notesByIndex[idx] = keyRes.result
                         }
                     }
                 }
 
                 is SubIntent.OpenSettings -> {
-                    val cmd = BridgeCommand("LUIMAS_V1", taskId, "open_app", buildJsonObject { put("package", BridgeConstants.SETTINGS_PACKAGE) })
+                    val cmd = BridgeCommand("LUIMAS_V1", taskId, "open_settings", buildJsonObject { put("destination", item.destination.key) })
                     bridge.sessionManager.admitCommand(cmd)
                     val out = actionExecutor.openSettingsDestination(item.destination)
                     val fg = out.data["foreground_package"]?.takeIf { it.isNotBlank() } ?: bridge.accessibilityExecutor.foregroundPackage()
                     lastTargetPkg = fg ?: BridgeConstants.SETTINGS_PACKAGE
                     lastFgPkg = fg
                     val stage = if (out.ok) VerificationStage.TARGET_STATE_ACHIEVED.name else VerificationStage.FAILED.name
+                    val backendLbl = out.data["source"] ?: out.backend.name.lowercase(Locale.ROOT)
                     checkpoints.add(
                         LoopCheckpoint(
                             stepNo, "local", taskId, "open_settings:${item.destination.key}",
@@ -1447,7 +1618,7 @@ class AutonomousBridgeLoop(
                             out.ok, out.message,
                             targetPackage = lastTargetPkg,
                             verificationStage = stage,
-                            backend = out.backend.name.lowercase(Locale.ROOT),
+                            backend = backendLbl,
                         ),
                     )
                     ActionDiagnosticRecord(
@@ -1461,10 +1632,13 @@ class AutonomousBridgeLoop(
                         recognizedIntents = supported.size,
                         unresolvedIntents = plan.unresolvedIntents.size,
                         action = "open_settings:${item.destination.key}",
-                        backend = out.backend.name.lowercase(Locale.ROOT),
+                        backend = backendLbl,
                         targetPackage = lastTargetPkg,
                         observedForeground = fg,
                         capturePackage = out.data["captured_package"],
+                        rawNodes = out.data["raw_nodes"]?.toIntOrNull() ?: 0,
+                        visibleNodes = out.data["visible_nodes"]?.toIntOrNull() ?: 0,
+                        semanticNodes = out.data["semantic_nodes"]?.toIntOrNull() ?: 0,
                         execStatus = if (out.ok) BridgeResult.STATUS_SUCCESS else BridgeResult.STATUS_ERROR,
                         verificationStage = stage,
                         progressClass = if (out.ok) ProgressKind.FOREGROUND_CHANGED.name else ProgressKind.NO_PROGRESS_FAILED.name,
@@ -1473,9 +1647,11 @@ class AutonomousBridgeLoop(
                     if (out.ok) {
                         completed++
                         verified++
+                        ledger?.markKindVerified("open_settings:${item.destination.key}", out.message, backendLbl)
                         notesByIndex[idx] = out.message
                     } else {
                         failed++
+                        ledger?.markKindFailed("open_settings:${item.destination.key}", out.message, backendLbl)
                         notesByIndex[idx] = "Failed to open ${item.destination.label} settings: ${out.message}"
                     }
                 }
@@ -1484,6 +1660,7 @@ class AutonomousBridgeLoop(
                     val pkg = item.resolvedPackage
                     if (pkg == null) {
                         failed++
+                        ledger?.markKindFailed("open_app:${item.appKey}", "Could not resolve installed package")
                         notesByIndex[idx] = "Could not resolve installed package for '${item.appKey}'"
                         continue
                     }
@@ -1501,9 +1678,11 @@ class AutonomousBridgeLoop(
                     if (res.status == BridgeResult.STATUS_SUCCESS) {
                         completed++
                         if (res.verified == true) verified++
+                        ledger?.markKindVerified("open_app:$pkg", res.result, res.executorUsed.orEmpty())
                         notesByIndex[idx] = res.result
                     } else {
                         failed++
+                        ledger?.markKindFailed("open_app:$pkg", res.result, res.executorUsed.orEmpty())
                         notesByIndex[idx] = res.result
                     }
                 }
@@ -1529,29 +1708,73 @@ class AutonomousBridgeLoop(
                     if (res.status == BridgeResult.STATUS_SUCCESS) {
                         completed++
                         if (res.verified == true) verified++
+                        ledger?.markKindVerified("search_web", res.result, res.executorUsed.orEmpty())
                         notesByIndex[idx] = res.result
                     } else {
                         failed++
+                        ledger?.markKindFailed("search_web", res.result, res.executorUsed.orEmpty())
                         notesByIndex[idx] = res.result
                     }
                 }
 
                 is SubIntent.SimpleControl -> {
-                    bridge.sessionManager.admitCommand(item.command)
-                    val (res, ver) = actionExecutor.execute(item.command, item.action, session)
-                    lastFgPkg = res.data?.strField("foreground_package")
+                    bridge.sessionManager.admitCommand(item.command, allowIntentionalRepeat = item.action == BridgeAction.SCROLL)
+                    val (res, ver) = actionExecutor.execute(item.command, item.action, session, expectedTargetPackage = lastTargetPkg)
+                    lastFgPkg = res.data?.strField("foreground_package") ?: lastFgPkg
+                    val scrollStatus = res.data?.strField("scroll_status")
+                    val reqCount = res.data?.strField("requested_count")?.toIntOrNull() ?: 1
+                    val verCount = res.data?.strField("verified_count")?.toIntOrNull() ?: 0
+                    val fullOk = if (item.action == BridgeAction.SCROLL && reqCount > 1) {
+                        res.status == BridgeResult.STATUS_SUCCESS && verCount == reqCount
+                    } else {
+                        res.status == BridgeResult.STATUS_SUCCESS && res.verified == true
+                    }
                     checkpoints.add(
                         LoopCheckpoint(
                             stepNo, "local", item.command.taskId, item.action.wireName, res.status, res.verified, res.result,
-                            targetPackage = lastFgPkg, verificationStage = ver.stage.name, backend = res.executorUsed,
+                            targetPackage = lastFgPkg ?: lastTargetPkg, verificationStage = ver.stage.name, backend = res.executorUsed,
                         ),
                     )
-                    if (res.status == BridgeResult.STATUS_SUCCESS) {
+                    ActionDiagnosticRecord(
+                        sessionId = session.sessionId,
+                        parentTaskId = parentTaskId,
+                        requestId = item.command.taskId,
+                        step = stepNo,
+                        executionMode = executionMode.name,
+                        selectedProvider = SelectedAiProvider.NONE_LOCAL.wireName,
+                        selectionReason = "Local control sub-intent",
+                        recognizedIntents = supported.size,
+                        unresolvedIntents = plan.unresolvedIntents.size,
+                        action = item.action.wireName,
+                        backend = res.data?.strField("backend_detail") ?: res.executorUsed.orEmpty(),
+                        beforeTargetPackage = lastTargetPkg,
+                        targetPackage = lastTargetPkg,
+                        observedForeground = lastFgPkg,
+                        capturePackage = res.data?.strField("captured_package"),
+                        rawNodes = res.data?.intField("raw_nodes") ?: 0,
+                        visibleNodes = res.data?.intField("visible_nodes") ?: 0,
+                        semanticNodes = res.data?.intField("semantic_nodes") ?: 0,
+                        requestedCount = if (item.action == BridgeAction.SCROLL) reqCount else 0,
+                        completedCount = if (item.action == BridgeAction.SCROLL) verCount else 0,
+                        execStatus = res.status,
+                        verificationStage = ver.stage.name,
+                        actionDurationMs = res.data?.longField("action_duration_ms") ?: res.data?.longField("elapsed_ms") ?: 0L,
+                        gestureMs = res.data?.longField("gesture_ms") ?: 0L,
+                        stabilizeMs = res.data?.longField("stabilize_ms") ?: 0L,
+                        verifyMs = res.data?.longField("verify_ms") ?: 0L,
+                    ).emit()
+                    if (fullOk) {
                         completed++
-                        if (res.verified == true) verified++
+                        verified++
+                        ledger?.markKindVerified(item.action.wireName, res.result, res.executorUsed.orEmpty())
+                        notesByIndex[idx] = res.result
+                    } else if (item.action == BridgeAction.SCROLL && scrollStatus == ScrollVerificationStatus.BOUNDARY_REACHED.name && verCount > 0) {
+                        completed++
+                        ledger?.markKindFailed(item.action.wireName, res.result, res.executorUsed.orEmpty())
                         notesByIndex[idx] = res.result
                     } else {
                         failed++
+                        ledger?.markKindFailed(item.action.wireName, res.result, res.executorUsed.orEmpty())
                         notesByIndex[idx] = res.result
                     }
                 }
@@ -1578,11 +1801,13 @@ class AutonomousBridgeLoop(
         checkpoints: ArrayList<LoopCheckpoint>,
         runStartMs: Long,
         speakUpdates: Boolean,
+        effectiveLang: String = prefs.voiceLanguageTag,
+        ledger: GoalLedger? = null,
     ): AutonomousLoopSnapshot? {
-        val exec = executeSupportedSubIntents(plan, executionMode, session, parentTaskId, checkpoints)
+        val exec = executeSupportedSubIntents(plan, executionMode, session, parentTaskId, checkpoints, ledger)
         val totalRequested = plan.intents.size
         val finalState = when {
-            exec.completed == totalRequested && exec.failed == 0 -> AutonomousLoopState.COMPLETED
+            exec.completed == totalRequested && exec.verified == totalRequested && exec.failed == 0 -> AutonomousLoopState.COMPLETED
             exec.completed > 0 -> AutonomousLoopState.PARTIALLY_COMPLETED
             else -> AutonomousLoopState.FAILED
         }
@@ -1590,14 +1815,14 @@ class AutonomousBridgeLoop(
         val spoken = exec.notes.joinToString(". ")
         if (finalState == AutonomousLoopState.FAILED) bridge.sessionManager.failActive(combined)
         else bridge.sessionManager.completeActive()
-        if (speakUpdates && spoken.isNotBlank()) safeSpeak(spoken)
-        val totalMs = System.currentTimeMillis() - runStartMs
+        if (speakUpdates && spoken.isNotBlank() && !ReadAloud.speaking.value) safeSpeak(spoken, effectiveLang)
+        val totalMs = (MonotonicClock.nowMs() - runStartMs).coerceAtLeast(0L)
         val snap = _snapshot.value.copy(
             state = finalState,
             stepIndex = checkpoints.size,
             lastAction = if (plan.intents.size == 1) checkpoints.lastOrNull()?.action.orEmpty() else "multi_intent(${plan.intents.size})",
             lastResult = combined,
-            lastError = if (finalState == AutonomousLoopState.COMPLETED) "" else "Failed=${exec.failed}/$totalRequested subgoals",
+            lastError = if (finalState == AutonomousLoopState.COMPLETED) "" else "Verified=${exec.verified}/$totalRequested, Failed=${exec.failed}/$totalRequested subgoals",
             aiCyclesCompleted = 0,
             executionMode = executionMode.name,
             activeProvider = SelectedAiProvider.NONE_LOCAL.wireName,
@@ -1755,6 +1980,15 @@ class AutonomousBridgeLoop(
     private fun kotlinx.serialization.json.JsonObject.strField(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
+    private fun kotlinx.serialization.json.JsonObject.intField(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.let { p -> p.intOrNull ?: p.contentOrNull?.toIntOrNull() }
+
+    private fun kotlinx.serialization.json.JsonObject.longField(key: String): Long? =
+        (this[key] as? JsonPrimitive)?.let { p -> p.longOrNull ?: p.contentOrNull?.toLongOrNull() }
+
+    private fun kotlinx.serialization.json.JsonObject.boolField(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.let { p -> p.booleanOrNull ?: p.contentOrNull?.toBooleanStrictOrNull() }
+
     companion object {
         const val DEFAULT_MAX_CORRECTIONS_PER_STEP = 2
         private const val FreeAiTimeoutDefault = 60_000L
@@ -1766,6 +2000,7 @@ class AutonomousBridgeLoop(
 
         private val captureSummaryActions = setOf(
             BridgeAction.OPEN_APP,
+            BridgeAction.OPEN_SETTINGS,
             BridgeAction.CLICK_ELEMENT,
             BridgeAction.SCROLL_AND_CLICK,
             BridgeAction.TAP,
@@ -1811,9 +2046,11 @@ class AutonomousBridgeLoop(
             maxSteps: Int,
             minCycles: Int,
             installedAppsHint: String = "",
+            languageDirective: String = "",
         ): String = buildString {
             append("LUIMAS_REQ $reqId (parent_task_id=$parentTaskId, request_id=$reqId, step=1/$maxSteps). ")
             append("Goal: $goal. ")
+            if (languageDirective.isNotBlank()) append(languageDirective).append(' ')
             if (installedAppsHint.isNotBlank()) append(installedAppsHint).append(' ')
             append("Reply with ONLY ONE strict LUIMAS_V1 JSON object.")
             if (minCycles >= 2) append(" Execute at least one verified device action before task_complete.")
@@ -1829,9 +2066,11 @@ class AutonomousBridgeLoop(
             activeTargetPackage: String? = null,
             targetScreenSummary: String? = null,
             isFinalStep: Boolean = false,
+            languageDirective: String = "",
         ): String = buildString {
             append("LUIMAS_REQ $reqId (parent_task_id=$parentTaskId, request_id=$reqId, step=$step). ")
             append("Goal: $goal. ")
+            if (languageDirective.isNotBlank()) append(languageDirective).append(' ')
             if (!activeTargetPackage.isNullOrBlank()) {
                 append("Active target app: $activeTargetPackage (restored before device actions). ")
             }

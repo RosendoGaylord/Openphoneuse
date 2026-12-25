@@ -178,6 +178,7 @@ class TargetNavigationTracker {
 
         private val navigationActions = setOf(
             "open_app",
+            "open_settings",
             "click_element",
             "scroll_and_click",
             "tap",
@@ -264,7 +265,7 @@ class TargetNavigationTracker {
                 return TransitionClassification.UNEXPECTED_PACKAGE to "Non-navigation action '$act' should not change target to '$observedPackage'"
             }
 
-            if (act == "open_app" || act == "search_web") {
+            if (act == "open_app" || act == "open_settings" || act == "search_web") {
                 return TransitionClassification.AUTHORIZED_DELEGATION to "Explicit '$act' launched '$observedPackage'"
             }
 

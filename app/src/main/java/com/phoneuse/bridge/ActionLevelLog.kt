@@ -18,18 +18,33 @@ data class ActionDiagnosticRecord(
     val sanitizedParams: String = "",
     val backend: String = "",
     val targetPackage: String? = null,
+    val beforeTargetPackage: String? = null,
     val observedForeground: String? = null,
     val capturePackage: String? = null,
+    val windowId: Int? = null,
+    val rawNodes: Int = 0,
+    val visibleNodes: Int = 0,
     val semanticNodes: Int = 0,
+    val captureSource: String = "",
     val execStatus: String,
     val verificationStage: String = "",
     val progressClass: String = "",
     val progressReason: String = "",
     val recoveryAttempts: Int = 0,
+    val retryReason: String = "",
+    val fallbackReason: String = "",
     val budgetLabel: String = "",
     val budgetExtensionReason: String = "",
     val actionDurationMs: Long = 0L,
+    val dispatchMs: Long = 0L,
+    val gestureMs: Long = 0L,
+    val stabilizeMs: Long = 0L,
+    val verifyMs: Long = 0L,
     val aiResponseDurationMs: Long = 0L,
+    val perTurnAiMs: Long = 0L,
+    val cumulativeAiMs: Long = 0L,
+    val requestedCount: Int = 0,
+    val completedCount: Int = 0,
     val completedSubgoals: Int = 0,
     val failedSubgoals: Int = 0,
     val unresolvedSubgoals: Int = 0,
@@ -49,21 +64,38 @@ data class ActionDiagnosticRecord(
         append(" action=").append(action)
         if (sanitizedParams.isNotBlank()) append(" params=").append(sanitizedParams.take(100))
         if (backend.isNotBlank()) append(" backend=").append(backend)
-        if (!targetPackage.isNullOrBlank() || !observedForeground.isNullOrBlank()) {
-            append(" pkg=").append(targetPackage ?: "-").append("->").append(observedForeground ?: "-")
+        val fromPkg = beforeTargetPackage ?: targetPackage
+        if (!fromPkg.isNullOrBlank() || !observedForeground.isNullOrBlank()) {
+            append(" pkg=").append(fromPkg ?: "-").append("->").append(observedForeground ?: "-")
         }
-        if (!capturePackage.isNullOrBlank() || semanticNodes > 0) {
-            append(" cap=").append(capturePackage ?: "-").append("(sem=").append(semanticNodes).append(')')
+        if (!capturePackage.isNullOrBlank() || semanticNodes > 0 || rawNodes > 0) {
+            append(" cap=").append(capturePackage ?: "-")
+            if (windowId != null && windowId >= 0) append("#w").append(windowId)
+            append('(')
+            if (rawNodes > 0 || visibleNodes > 0) append("raw=").append(rawNodes).append(",vis=").append(visibleNodes).append(',')
+            append("sem=").append(semanticNodes).append(')')
+            if (captureSource.isNotBlank()) append('[').append(captureSource).append(']')
+        }
+        if (requestedCount > 0) {
+            append(" count=").append(completedCount).append('/').append(requestedCount)
         }
         append(" status=").append(execStatus)
         if (verificationStage.isNotBlank()) append(" verify=").append(verificationStage)
         if (progressClass.isNotBlank()) append(" prog=").append(progressClass)
         if (progressReason.isNotBlank()) append('(').append(progressReason.take(48)).append(')')
         if (recoveryAttempts > 0) append(" rec=").append(recoveryAttempts)
+        if (retryReason.isNotBlank()) append(" retry=\"").append(retryReason.take(48)).append('"')
+        if (fallbackReason.isNotBlank()) append(" fb=\"").append(fallbackReason.take(48)).append('"')
         if (budgetLabel.isNotBlank()) append(" budget=").append(budgetLabel)
         if (budgetExtensionReason.isNotBlank()) append(" ext=").append(budgetExtensionReason)
         append(" actMs=").append(actionDurationMs)
-        if (aiResponseDurationMs > 0) append(" aiMs=").append(aiResponseDurationMs)
+        if (dispatchMs > 0) append(" dispMs=").append(dispatchMs)
+        if (gestureMs > 0) append(" gestMs=").append(gestureMs)
+        if (stabilizeMs > 0) append(" stabMs=").append(stabilizeMs)
+        if (verifyMs > 0) append(" verMs=").append(verifyMs)
+        val turnAi = if (perTurnAiMs > 0) perTurnAiMs else aiResponseDurationMs
+        if (turnAi > 0) append(" aiMs=").append(turnAi)
+        if (cumulativeAiMs > 0) append(" cumAiMs=").append(cumulativeAiMs)
         if (completedSubgoals > 0 || failedSubgoals > 0 || unresolvedSubgoals > 0) {
             append(" sub(ok=").append(completedSubgoals)
                 .append(",fail=").append(failedSubgoals)
@@ -106,8 +138,13 @@ object ProgressClassifier {
     /** Computes a clock/status-bar-invariant semantic fingerprint of visible target screen lines. */
     fun semanticFingerprint(screenPreview: String?): Int {
         if (screenPreview.isNullOrBlank()) return 0
-        val normalized = screenPreview.lineSequence()
-            .drop(1) // drop header line with volatile raw/vis counts
+        val lines = screenPreview.lineSequence().toList()
+        val bodyLines = if (lines.size > 1 && (lines[0].startsWith("pkg=") || lines[0].startsWith("app:"))) {
+            lines.drop(1)
+        } else {
+            lines
+        }
+        val normalized = bodyLines
             .map { line ->
                 clockLikeRegex.replace(line, "<TIME>").let { batteryPctRegex.replace(it, "<PCT>") }.trim()
             }

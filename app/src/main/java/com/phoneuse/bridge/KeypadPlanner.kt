@@ -161,6 +161,20 @@ object KeypadPlanner {
     }
 
     /**
+     * Checks if the visible Calculator screen ALREADY displays both the exact requested expression
+     * (normalized across `×`/`*`, `÷`/`/`, whitespace) and its verified numeric result.
+     */
+    fun screenMatchesExpressionAndResult(screenText: String, expression: String, expectedResult: String): Boolean {
+        if (!screenContainsNumericResult(screenText, expectedResult)) return false
+        val normScreen = screenText
+            .replace('×', '*').replace('x', '*').replace('X', '*')
+            .replace('÷', '/').replace('−', '-')
+            .replace(",", "").replace(" ", "")
+        val normExpr = normalizeExpression(expression)
+        return normExpr.isNotEmpty() && normScreen.contains(normExpr)
+    }
+
+    /**
      * Resolves a keypad button inside [elements] by resourceId suffix, exact contentDescription,
      * exact label, or normalized case-insensitive match.
      */

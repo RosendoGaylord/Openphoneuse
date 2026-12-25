@@ -208,7 +208,7 @@ class BridgeActionExecutor(
         safeFieldCallback: ((String) -> Boolean)? = safeFieldWriter,
         expectedTargetPackage: String? = null,
     ): Pair<BridgeResult, VerificationOutcome> {
-        val start = System.currentTimeMillis()
+        val startMonotonic = MonotonicClock.nowMs()
         // Phase 2.3 perf fix: OPEN_APP and SEARCH_WEB only need a lightweight foreground package check,
         // NEVER an expensive pre-launch Accessibility/Shizuku UI dump (fixes 1.17s -> 12.85s regression!).
         val before = if (action in needsBeforeSnapshot) {
@@ -348,19 +348,50 @@ class BridgeActionExecutor(
                 }
             }
 
+            BridgeAction.OPEN_SETTINGS -> {
+                val key = str("destination")?.lowercase(Locale.ROOT).orEmpty()
+                val dest = MultiIntentPlanner.settingsDestinations.firstOrNull { it.key == key }
+                if (dest == null) {
+                    BridgeActionOutcome(false, ExecutionBackend.NONE, "Unknown Settings destination '$key'", "INVALID_DESTINATION")
+                } else {
+                    openSettingsDestination(dest)
+                }
+            }
+
             BridgeAction.SCROLL -> {
                 val dir = str("direction") ?: "down"
-                val amount = (intVal("amount") ?: 1).coerceIn(1, 5)
-                var last = BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Scroll not executed", "SCROLL_FAILED")
-                repeat(amount) {
-                    last = if (bridge.accessibilityExecutor.isAvailable()) {
-                        bridge.accessibilityExecutor.scroll(dir)
-                    } else {
-                        bridge.shizukuExecutor.scroll(dir)
-                    }
-                    if (!last.ok) return@repeat
-                }
-                last
+                val amount = (intVal("amount") ?: 1).coerceIn(1, 10)
+                val slow = boolVal("slow") ?: false
+                val seq = executeScrollSequence(
+                    expectedPkg = expectedTargetPackage ?: currentPkg,
+                    direction = dir,
+                    requestedCount = amount,
+                    slow = slow,
+                )
+                readStateForAfter = seq.lastAfterState
+                BridgeActionOutcome(
+                    ok = seq.result.finalStatus == ScrollVerificationStatus.VERIFIED_MOVEMENT ||
+                        seq.result.finalStatus == ScrollVerificationStatus.BOUNDARY_REACHED,
+                    backend = seq.result.backendUsed,
+                    message = seq.result.detail,
+                    errorCode = when (seq.result.finalStatus) {
+                        ScrollVerificationStatus.VERIFIED_MOVEMENT -> null
+                        ScrollVerificationStatus.BOUNDARY_REACHED -> "SCROLL_BOUNDARY_REACHED"
+                        else -> seq.result.finalStatus.name
+                    },
+                    durationMs = seq.result.totalDurationMs,
+                    data = mapOf(
+                        "scroll_status" to seq.result.finalStatus.name,
+                        "requested_count" to seq.result.requestedCount.toString(),
+                        "attempted_count" to seq.result.attemptedCount.toString(),
+                        "verified_count" to seq.result.verifiedMovementCount.toString(),
+                        "direction" to seq.result.direction,
+                        "slow" to seq.result.slow.toString(),
+                        "boundary_reached" to seq.result.boundaryReached.toString(),
+                        "gesture_ms" to seq.totalGestureMs.toString(),
+                        "stabilize_ms" to seq.totalStabilizeMs.toString(),
+                    ),
+                )
             }
 
             BridgeAction.SCROLL_AND_CLICK -> {
@@ -495,27 +526,51 @@ class BridgeActionExecutor(
                 val lang = str("language") ?: prefs.voiceLanguageTag
                 val safe = bridge.securityManager.redactSensitiveScreenText(text)
                 if (safe.isBlank()) {
-                    BridgeActionOutcome(false, ExecutionBackend.NONE, "Nothing speakable after blank/redaction check", "EMPTY_TTS_TEXT")
-                } else {
-                    ReadAloud.speak(context, safe, lang)
-                    var started = ReadAloud.speaking.value
-                    var waited = 0L
-                    while (!started && waited < 450L) {
-                        delay(75L)
-                        waited += 75L
-                        started = ReadAloud.speaking.value
-                    }
-                    val ttsState = if (started) "speaking" else "queued_or_unavailable"
                     BridgeActionOutcome(
-                        ok = true,
-                        backend = ExecutionBackend.NONE,
-                        message = if (started) {
-                            "TTS actively speaking (${safe.length} chars, lang=$lang)"
-                        } else {
-                            "TTS dispatched (${safe.length} chars, lang=$lang); engine not yet reporting active speech"
-                        },
-                        data = mapOf("tts_state" to ttsState, "char_count" to safe.length.toString(), "language" to lang),
+                        false, ExecutionBackend.NONE, "Nothing speakable after blank/redaction check", "EMPTY_TTS_TEXT",
+                        data = mapOf("tts_state" to TtsDeliveryState.FAILED.name.lowercase(Locale.ROOT)),
                     )
+                } else {
+                    val mismatch = LanguagePolicy.detectMismatch(safe, lang)
+                    if (mismatch != null) {
+                        BridgeEventLog.warn("LanguagePolicy", "Blocked mismatched TTS: $mismatch")
+                        BridgeActionOutcome(
+                            false, ExecutionBackend.NONE, "Language mismatch: $mismatch", "LANGUAGE_MISMATCH",
+                            data = mapOf(
+                                "tts_state" to TtsDeliveryState.FAILED.name.lowercase(Locale.ROOT),
+                                "expected_language" to lang,
+                                "mismatch_reason" to mismatch,
+                            ),
+                        )
+                    } else {
+                        ReadAloud.speak(context, safe, lang)
+                        var started = ReadAloud.speaking.value
+                        var waited = 0L
+                        while (!started && waited < 450L) {
+                            delay(75L)
+                            waited += 75L
+                            started = ReadAloud.speaking.value
+                        }
+                        val ttsState = if (started) "speaking" else "queued_or_unavailable"
+                        val delivery = if (started) TtsDeliveryState.STARTED else TtsDeliveryState.QUEUED
+                        BridgeActionOutcome(
+                            ok = true,
+                            backend = ExecutionBackend.NONE,
+                            message = if (started) {
+                                "TTS actively speaking (${safe.length} chars, lang=$lang)"
+                            } else {
+                                "TTS dispatched (${safe.length} chars, lang=$lang); engine not yet reporting active speech"
+                            },
+                            durationMs = waited,
+                            data = mapOf(
+                                "tts_state" to ttsState,
+                                "tts_delivery" to delivery.name,
+                                "char_count" to safe.length.toString(),
+                                "language" to lang,
+                                "source" to "android_tts",
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -532,6 +587,8 @@ class BridgeActionExecutor(
             }
         }
 
+        val postDispatchAt = MonotonicClock.nowMs()
+        var extraStabilizeMs = 0L
         val after = when (action) {
             BridgeAction.OPEN_APP -> {
                 val pkg = str("package")
@@ -550,27 +607,42 @@ class BridgeActionExecutor(
                 val bp = str("browser_package")
                 bridge.accessibilityExecutor.awaitBrowserSearchReady(q, bp, currentPkg, timeoutMs = 4_500L)
             }
-            BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN -> readStateForAfter
+            BridgeAction.READ_SCREEN, BridgeAction.INSPECT_SCREEN, BridgeAction.SCROLL, BridgeAction.OPEN_SETTINGS -> readStateForAfter
             // Navigation actions may legitimately transition to a delegated OEM/system package
-            // (e.g. com.android.settings -> com.oplus.battery), so capture the actual foreground window.
+            // (e.g. com.android.settings -> com.oplus.battery); await stabilization first so we
+            // don't capture mid-animation or switch back to ChatGPT before settling completes.
             BridgeAction.CLICK_ELEMENT, BridgeAction.SCROLL_AND_CLICK, BridgeAction.TAP,
             BridgeAction.BACK, BridgeAction.GO_BACK, BridgeAction.HOME, BridgeAction.GO_HOME,
-            -> captureTargetScreen(expectedPackage = null, maxElements = 80, maxChars = 2_000, allowShizukuFallback = false, allowCache = false)
-            BridgeAction.SCROLL, BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT, BridgeAction.ENTER_KEYPAD_SEQUENCE,
-            -> captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 80, maxChars = 2_000, allowShizukuFallback = false, allowCache = false)
+            -> {
+                extraStabilizeMs = BridgeEventBus.awaitStabilized(
+                    sinceMs = postDispatchAt - outcome.durationMs.coerceAtLeast(0L),
+                    quietWindowMs = 180L,
+                    maxWaitMs = 750L,
+                    isCancelled = { bridge.securityManager.isEmergencyStopped },
+                )
+                captureTargetScreen(expectedPackage = null, maxElements = 80, maxChars = 2_000, allowShizukuFallback = false, allowCache = false)
+            }
+            BridgeAction.TYPE_TEXT, BridgeAction.ENTER_TEXT, BridgeAction.ENTER_KEYPAD_SEQUENCE,
+            -> readStateForAfter ?: captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 80, maxChars = 2_000, allowShizukuFallback = false, allowCache = false)
             else -> null
         }
 
+        val verifyStart = MonotonicClock.nowMs()
         val verification = ActionVerifier.verify(command, action, outcome, before, after)
+        val verifyMs = (MonotonicClock.nowMs() - verifyStart).coerceAtLeast(0L)
         val status = when {
             action == BridgeAction.TASK_FAILED -> BridgeResult.STATUS_ERROR
             outcome.ok && verification.verdict != VerificationVerdict.FAILED -> BridgeResult.STATUS_SUCCESS
             else -> BridgeResult.STATUS_ERROR
         }
-        val dataJson = if (outcome.data.isNotEmpty() || after != null) {
+        val elapsedMs = (MonotonicClock.nowMs() - startMonotonic).coerceAtLeast(0L)
+        val backendLabel = outcome.data["source"]?.takeIf { it.isNotBlank() }
+            ?: outcome.backend.name.lowercase(Locale.ROOT)
+        val dataJson = if (outcome.data.isNotEmpty() || after != null || elapsedMs >= 0L) {
             buildJsonObject {
                 outcome.data.forEach { (k, v) -> put(k, v) }
                 after?.packageName?.let { put("foreground_package", it) }
+                after?.snapshot?.roots?.firstOrNull()?.windowId?.let { put("window_id", it) }
                 after?.semanticSummary?.let { sem ->
                     put("captured_package", sem.capturedPackage ?: "")
                     put("window_match", sem.windowMatchStatus.name)
@@ -580,12 +652,19 @@ class BridgeActionExecutor(
                     put("returned_nodes", sem.returnedNodes)
                     put("scroll_more", sem.hasScrollMore)
                 }
-                if (action == BridgeAction.OPEN_APP || action == BridgeAction.SEARCH_WEB || action == BridgeAction.SCROLL_AND_CLICK) {
+                if (action == BridgeAction.OPEN_APP || action == BridgeAction.SEARCH_WEB ||
+                    action == BridgeAction.SCROLL_AND_CLICK || action == BridgeAction.OPEN_SETTINGS ||
+                    action == BridgeAction.SCROLL
+                ) {
                     after?.compressedText?.takeIf { it.isNotBlank() }?.let {
                         put("screen_preview", bridge.securityManager.redactSensitiveScreenText(it))
                     }
                 }
-                put("elapsed_ms", System.currentTimeMillis() - start)
+                put("backend_detail", backendLabel)
+                put("action_duration_ms", outcome.durationMs.takeIf { it > 0L } ?: elapsedMs)
+                if (extraStabilizeMs > 0L && "stabilize_ms" !in outcome.data) put("stabilize_ms", extraStabilizeMs)
+                put("verify_ms", verifyMs)
+                put("elapsed_ms", elapsedMs)
                 put("verification", verification.verdict.name.lowercase(Locale.ROOT))
                 put("verification_stage", verification.stage.name.lowercase(Locale.ROOT))
             }
@@ -597,7 +676,7 @@ class BridgeActionExecutor(
             status = status,
             result = verification.evidence.ifBlank { outcome.message },
             errorCode = outcome.errorCode.takeIf { status != BridgeResult.STATUS_SUCCESS },
-            executorUsed = outcome.backend.name.lowercase(Locale.ROOT),
+            executorUsed = backendLabel,
             verified = verification.verdict == VerificationVerdict.VERIFIED,
             parentTaskId = command.parentTaskId,
             requestId = command.requestId,
@@ -607,9 +686,230 @@ class BridgeActionExecutor(
         return result to verification
     }
 
+    private data class ScrollSeqBundle(
+        val result: ScrollSequenceResult,
+        val lastAfterState: BridgeScreenState?,
+        val totalGestureMs: Long,
+        val totalStabilizeMs: Long,
+    )
+
+    /**
+     * Executes a bounded local scroll sequence (1..10 repeats) without requiring one AI turn per scroll.
+     * Lifecycle per repeat: fresh pre-snapshot -> Accessibility scroll/swipe (65% viewport, slow option)
+     * -> event-driven stabilization -> post-snapshot -> multi-signal evidence check -> Shizuku swipe fallback
+     * only when Accessibility reports NO_MOVEMENT/SCROLL_FAILED.
+     */
+    private suspend fun executeScrollSequence(
+        expectedPkg: String?,
+        direction: String,
+        requestedCount: Int,
+        slow: Boolean,
+    ): ScrollSeqBundle {
+        val seqStart = MonotonicClock.nowMs()
+        val count = requestedCount.coerceIn(1, 10)
+        val dir = direction.lowercase(Locale.ROOT)
+        val perStep = ArrayList<ScrollVerificationStatus>(count)
+        var verifiedCount = 0
+        var attemptedCount = 0
+        var consecutiveNoMove = 0
+        var boundaryReached = false
+        var cancelled = false
+        var targetLost = false
+        var backendUsed = ExecutionBackend.ACCESSIBILITY
+        var totalGestureMs = 0L
+        var totalStabilizeMs = 0L
+        var currentBefore = captureTargetScreen(
+            expectedPackage = expectedPkg, maxElements = 90, maxChars = 2_200,
+            allowShizukuFallback = false, allowCache = false,
+        )
+        var lastAfter = currentBefore
+
+        for (idx in 1..count) {
+            if (bridge.securityManager.isEmergencyStopped) {
+                cancelled = true
+                perStep.add(ScrollVerificationStatus.GESTURE_CANCELLED)
+                break
+            }
+            attemptedCount++
+            val dispatchAt = MonotonicClock.nowMs()
+            var stepEv: ScrollEventInfo? = null
+            var canScrollMore: Boolean? = null
+            var stepBackend = ExecutionBackend.ACCESSIBILITY
+            var gestureMs = 0L
+            var stabilizeMs = 0L
+            var dispatchedOk = false
+
+            if (bridge.accessibilityExecutor.isAvailable()) {
+                val attempt = bridge.accessibilityExecutor.scrollOnceWithStabilization(
+                    direction = dir,
+                    slow = slow,
+                    expectedPackage = expectedPkg,
+                    isCancelled = { bridge.securityManager.isEmergencyStopped },
+                )
+                dispatchedOk = attempt.outcome.ok
+                stepEv = attempt.scrollEvent
+                canScrollMore = attempt.containerCanScrollMore
+                gestureMs = attempt.gestureMs
+                stabilizeMs = attempt.stabilizeMs
+                stepBackend = attempt.outcome.backend
+            } else if (bridge.shizukuExecutor.isAvailable()) {
+                val (w, h) = bridge.shizukuExecutor.displaySize()
+                val spec = ScrollController.computeSwipeGesture(
+                    com.phoneuse.screen.Bounds(0, 0, w, h), dir, w, h, slow = slow,
+                )
+                if (spec != null) {
+                    val sh = bridge.shizukuExecutor.swipe(spec.startX, spec.startY, spec.endX, spec.endY, spec.durationMs)
+                    dispatchedOk = sh.ok
+                    gestureMs = sh.durationMs
+                    stepBackend = ExecutionBackend.SHIZUKU
+                    stabilizeMs = BridgeEventBus.awaitStabilized(
+                        dispatchAt, quietWindowMs = if (slow) ScrollController.SLOW_SETTLE_GAP_MS else 180L,
+                        maxWaitMs = if (slow) 1_100L else 750L,
+                        isCancelled = { bridge.securityManager.isEmergencyStopped },
+                    )
+                }
+            }
+
+            if (bridge.securityManager.isEmergencyStopped) {
+                cancelled = true
+                perStep.add(ScrollVerificationStatus.GESTURE_CANCELLED)
+                break
+            }
+
+            var afterSnap = captureTargetScreen(
+                expectedPackage = expectedPkg, maxElements = 90, maxChars = 2_200,
+                allowShizukuFallback = false, allowCache = false,
+            )
+            var evidence = ScrollController.verifyScrollEvidence(
+                direction = dir,
+                expectedPackage = expectedPkg,
+                before = currentBefore,
+                after = afterSnap,
+                scrollEvent = stepEv,
+                containerCanScrollMore = canScrollMore,
+                consecutiveNoMovement = consecutiveNoMove,
+            )
+
+            // Restricted Shizuku swipe fallback when Accessibility scroll yielded zero movement and boundary isn't certain.
+            if ((evidence.status == ScrollVerificationStatus.NO_MOVEMENT || !dispatchedOk) &&
+                canScrollMore != false &&
+                stepBackend == ExecutionBackend.ACCESSIBILITY &&
+                bridge.shizukuExecutor.isAvailable() &&
+                !bridge.securityManager.isEmergencyStopped
+            ) {
+                val width = afterSnap?.displayWidth ?: currentBefore?.displayWidth ?: 1080
+                val height = afterSnap?.displayHeight ?: currentBefore?.displayHeight ?: 2400
+                val roots = afterSnap?.snapshot?.let { SemanticScreenBuilder.selectTargetRoots(it, expectedPkg).roots }.orEmpty()
+                val container = ScrollController.selectScrollableContainer(roots, dir, width, height)
+                val spec = ScrollController.computeSwipeGesture(
+                    container?.bounds ?: com.phoneuse.screen.Bounds(0, 0, width, height),
+                    dir, width, height, slow = slow,
+                )
+                if (spec != null) {
+                    val fbAt = MonotonicClock.nowMs()
+                    val sh = bridge.shizukuExecutor.swipe(spec.startX, spec.startY, spec.endX, spec.endY, spec.durationMs)
+                    if (sh.ok) {
+                        stepBackend = ExecutionBackend.SHIZUKU
+                        gestureMs += sh.durationMs
+                        stabilizeMs += BridgeEventBus.awaitStabilized(
+                            fbAt, quietWindowMs = if (slow) ScrollController.SLOW_SETTLE_GAP_MS else 180L,
+                            maxWaitMs = if (slow) 1_100L else 750L,
+                            isCancelled = { bridge.securityManager.isEmergencyStopped },
+                        )
+                        afterSnap = captureTargetScreen(
+                            expectedPackage = expectedPkg, maxElements = 90, maxChars = 2_200,
+                            allowShizukuFallback = false, allowCache = false,
+                        ) ?: afterSnap
+                        evidence = ScrollController.verifyScrollEvidence(
+                            direction = dir,
+                            expectedPackage = expectedPkg,
+                            before = currentBefore,
+                            after = afterSnap,
+                            scrollEvent = BridgeEventBus.scrollEventSince(fbAt, expectedPkg) ?: stepEv,
+                            containerCanScrollMore = canScrollMore,
+                            consecutiveNoMovement = consecutiveNoMove,
+                        )
+                    }
+                }
+            }
+
+            backendUsed = stepBackend
+            totalGestureMs += gestureMs
+            totalStabilizeMs += stabilizeMs
+            perStep.add(evidence.status)
+            lastAfter = afterSnap ?: lastAfter
+
+            when (evidence.status) {
+                ScrollVerificationStatus.VERIFIED_MOVEMENT -> {
+                    verifiedCount++
+                    consecutiveNoMove = 0
+                    currentBefore = afterSnap ?: currentBefore
+                }
+                ScrollVerificationStatus.BOUNDARY_REACHED -> {
+                    boundaryReached = true
+                    break
+                }
+                ScrollVerificationStatus.TARGET_LOST -> {
+                    targetLost = true
+                    break
+                }
+                ScrollVerificationStatus.GESTURE_CANCELLED -> {
+                    cancelled = true
+                    break
+                }
+                else -> {
+                    consecutiveNoMove++
+                    if (consecutiveNoMove >= 2) {
+                        boundaryReached = true
+                        break
+                    }
+                    // Allow one gentle retry before stopping early on a transient animation.
+                    currentBefore = afterSnap ?: currentBefore
+                }
+            }
+        }
+
+        val finalStatus = when {
+            cancelled -> ScrollVerificationStatus.GESTURE_CANCELLED
+            targetLost -> ScrollVerificationStatus.TARGET_LOST
+            boundaryReached -> ScrollVerificationStatus.BOUNDARY_REACHED
+            verifiedCount > 0 -> ScrollVerificationStatus.VERIFIED_MOVEMENT
+            else -> perStep.lastOrNull() ?: ScrollVerificationStatus.NO_MOVEMENT
+        }
+        val detail = buildString {
+            append("Scroll ").append(dir)
+            if (slow) append(" (slow)")
+            append(": verified ").append(verifiedCount).append('/').append(count)
+            append(" (attempted=").append(attemptedCount).append(", status=").append(finalStatus.name)
+            if (boundaryReached) append(", boundary=true")
+            append(", backend=").append(backendUsed.name.lowercase(Locale.ROOT)).append(')')
+        }
+        return ScrollSeqBundle(
+            result = ScrollSequenceResult(
+                requestedCount = count,
+                attemptedCount = attemptedCount,
+                verifiedMovementCount = verifiedCount,
+                direction = dir,
+                slow = slow,
+                boundaryReached = boundaryReached,
+                cancelled = cancelled,
+                targetLost = targetLost,
+                backendUsed = backendUsed,
+                finalStatus = finalStatus,
+                perStepStatuses = perStep,
+                detail = detail,
+                totalDurationMs = (MonotonicClock.nowMs() - seqStart).coerceAtLeast(0L),
+            ),
+            lastAfterState = lastAfter,
+            totalGestureMs = totalGestureMs,
+            totalStabilizeMs = totalStabilizeMs,
+        )
+    }
+
     /**
      * Bounded local scroll-and-search to locate and click a semantic element without spending
-     * one 7–9 s ChatGPT round trip per scroll. Detects repeated hashes and scroll boundaries.
+     * one AI round trip per scroll. Uses [ScrollController] so a single unchanged snapshot
+     * never prematurely declares `SCROLL_BOUNDARY_REACHED` while `scroll_more=true`.
      */
     private suspend fun executeScrollAndClick(
         expectedPkg: String?,
@@ -619,12 +919,19 @@ class BridgeActionExecutor(
         direction: String,
         maxScrolls: Int,
     ): BridgeActionOutcome {
-        val seenHashes = HashSet<Int>()
+        var prevSnap: BridgeScreenState? = null
+        var consecutiveNoMove = 0
+        var totalGestureMs = 0L
+        var totalStabilizeMs = 0L
+
         for (scrollIdx in 0..maxScrolls) {
             if (bridge.securityManager.isEmergencyStopped) {
                 return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Emergency stop active", "EMERGENCY_STOPPED")
             }
-            val snap = captureTargetScreen(expectedPackage = expectedPkg, maxElements = 120, maxChars = 2_400)
+            val snap = captureTargetScreen(
+                expectedPackage = expectedPkg, maxElements = 120, maxChars = 2_400,
+                allowShizukuFallback = false, allowCache = false,
+            )
             val roots = snap?.snapshot?.let { SemanticScreenBuilder.selectTargetRoots(it, expectedPkg).roots }.orEmpty()
             val found = findSemanticNode(roots, targetText, contentDesc, resourceId, null)
             if (found != null) {
@@ -635,27 +942,77 @@ class BridgeActionExecutor(
                     } else {
                         "Found '${targetText ?: contentDesc ?: resourceId}' after $scrollIdx scroll(s) but click failed: ${clickRes.message}"
                     },
-                    data = mapOf("clicked" to clickRes.ok.toString(), "scrolls_performed" to scrollIdx.toString()),
+                    data = mapOf(
+                        "clicked" to clickRes.ok.toString(),
+                        "scrolls_performed" to scrollIdx.toString(),
+                        "gesture_ms" to totalGestureMs.toString(),
+                        "stabilize_ms" to totalStabilizeMs.toString(),
+                    ),
                 )
             }
             if (scrollIdx == maxScrolls) break
-            val hash = snap?.structuralHash ?: 0
-            if (hash != 0 && !seenHashes.add(hash)) {
-                return BridgeActionOutcome(
-                    ok = false,
-                    backend = snap?.backend ?: ExecutionBackend.ACCESSIBILITY,
-                    message = "Reached scroll boundary after $scrollIdx scroll(s); '${targetText ?: contentDesc ?: resourceId}' not found",
-                    errorCode = "SCROLL_BOUNDARY_REACHED",
-                    data = mapOf("clicked" to "false", "scrolls_performed" to scrollIdx.toString()),
+            prevSnap = snap
+            val attempt = if (bridge.accessibilityExecutor.isAvailable()) {
+                bridge.accessibilityExecutor.scrollOnceWithStabilization(
+                    direction = direction,
+                    slow = false,
+                    expectedPackage = expectedPkg,
+                    isCancelled = { bridge.securityManager.isEmergencyStopped },
+                )
+            } else {
+                val fb = bridge.shizukuExecutor.scroll(direction)
+                AccessibilityExecutor.StabilizedScrollAttempt(fb, null, null, fb.durationMs, 0L, true)
+            }
+            totalGestureMs += attempt.gestureMs
+            totalStabilizeMs += attempt.stabilizeMs
+            if (!attempt.outcome.ok) {
+                return attempt.outcome.copy(
+                    data = mapOf(
+                        "clicked" to "false",
+                        "scrolls_performed" to scrollIdx.toString(),
+                        "gesture_ms" to totalGestureMs.toString(),
+                        "stabilize_ms" to totalStabilizeMs.toString(),
+                    ),
                 )
             }
-            val scrollOutcome = if (bridge.accessibilityExecutor.isAvailable()) {
-                bridge.accessibilityExecutor.scroll(direction)
-            } else {
-                bridge.shizukuExecutor.scroll(direction)
-            }
-            if (!scrollOutcome.ok) {
-                return scrollOutcome.copy(data = mapOf("clicked" to "false", "scrolls_performed" to scrollIdx.toString()))
+            val afterSnap = captureTargetScreen(
+                expectedPackage = expectedPkg, maxElements = 120, maxChars = 2_400,
+                allowShizukuFallback = false, allowCache = false,
+            )
+            val ev = ScrollController.verifyScrollEvidence(
+                direction = direction,
+                expectedPackage = expectedPkg,
+                before = prevSnap,
+                after = afterSnap,
+                scrollEvent = attempt.scrollEvent,
+                containerCanScrollMore = attempt.containerCanScrollMore,
+                consecutiveNoMovement = consecutiveNoMove,
+            )
+            when (ev.status) {
+                ScrollVerificationStatus.VERIFIED_MOVEMENT -> consecutiveNoMove = 0
+                ScrollVerificationStatus.BOUNDARY_REACHED -> return BridgeActionOutcome(
+                    ok = false,
+                    backend = afterSnap?.backend ?: snap?.backend ?: ExecutionBackend.ACCESSIBILITY,
+                    message = "Reached scroll boundary after ${scrollIdx + 1} scroll(s); '${targetText ?: contentDesc ?: resourceId}' not found (${ev.reason})",
+                    errorCode = "SCROLL_BOUNDARY_REACHED",
+                    data = mapOf(
+                        "clicked" to "false",
+                        "scrolls_performed" to (scrollIdx + 1).toString(),
+                        "scroll_status" to ev.status.name,
+                    ),
+                )
+                else -> {
+                    consecutiveNoMove++
+                    if (consecutiveNoMove >= 2 && attempt.containerCanScrollMore == false) {
+                        return BridgeActionOutcome(
+                            ok = false,
+                            backend = afterSnap?.backend ?: ExecutionBackend.ACCESSIBILITY,
+                            message = "Reached scroll boundary after ${scrollIdx + 1} scroll(s); '${targetText ?: contentDesc ?: resourceId}' not found",
+                            errorCode = "SCROLL_BOUNDARY_REACHED",
+                            data = mapOf("clicked" to "false", "scrolls_performed" to (scrollIdx + 1).toString()),
+                        )
+                    }
+                }
             }
         }
         return BridgeActionOutcome(
@@ -663,13 +1020,68 @@ class BridgeActionExecutor(
             backend = ExecutionBackend.ACCESSIBILITY,
             message = "Element '${targetText ?: contentDesc ?: resourceId}' not found after $maxScrolls scroll(s)",
             errorCode = "ELEMENT_NOT_FOUND",
-            data = mapOf("clicked" to "false", "scrolls_performed" to maxScrolls.toString()),
+            data = mapOf(
+                "clicked" to "false",
+                "scrolls_performed" to maxScrolls.toString(),
+                "gesture_ms" to totalGestureMs.toString(),
+                "stabilize_ms" to totalStabilizeMs.toString(),
+            ),
         )
     }
 
+    /** Counts recognizable Calculator keypad elements (`0`..`9`, `+`, `-`, `×`, `÷`, `=`, `AC`). */
+    private fun countKeypadButtons(elements: List<SemanticElement>): Int {
+        val coreTokens = listOf(
+            KeypadToken.D0, KeypadToken.D1, KeypadToken.D2, KeypadToken.D3, KeypadToken.D4,
+            KeypadToken.D5, KeypadToken.D6, KeypadToken.D7, KeypadToken.D8, KeypadToken.D9,
+            KeypadToken.PLUS, KeypadToken.MINUS, KeypadToken.MULTIPLY, KeypadToken.DIVIDE,
+            KeypadToken.EQUALS, KeypadToken.CLEAR,
+        )
+        return coreTokens.count { KeypadPlanner.findKeypadElement(elements, it) != null }
+    }
+
     /**
-     * Executes a native keypad button sequence (e.g. Calculator `256*48=`) using semantic button
-     * matching, avoiding fragile `ACTION_SET_TEXT` mutations on custom formula widgets.
+     * Waits for Calculator keypad accessibility tree to stabilize with >=10 usable buttons,
+     * bypassing the 450ms snapshot cache and falling back to Shizuku XML when Accessibility
+     * yields a partial keypad (observed on OnePlus 12R Android 16 after Clear / target restore).
+     */
+    private suspend fun awaitCalculatorKeypadReady(
+        expectedPkg: String?,
+        timeoutMs: Long = 2_000L,
+        allowShizukuFallback: Boolean = true,
+    ): BridgeScreenState? {
+        val start = MonotonicClock.nowMs()
+        var best: BridgeScreenState? = null
+        var bestCount = -1
+        while (MonotonicClock.nowMs() - start < timeoutMs) {
+            if (bridge.securityManager.isEmergencyStopped) return best
+            val snap = captureTargetScreen(
+                expectedPackage = expectedPkg,
+                maxElements = 120,
+                maxChars = 2_400,
+                allowShizukuFallback = false,
+                allowCache = false,
+            )
+            val count = countKeypadButtons(snap?.semanticSummary?.elements.orEmpty())
+            if (count > bestCount) {
+                best = snap
+                bestCount = count
+            }
+            if (count >= 10) return snap
+            BridgeEventBus.awaitStabilized(MonotonicClock.nowMs() - 60L, quietWindowMs = 120L, maxWaitMs = 260L)
+        }
+        if (allowShizukuFallback && bestCount < 10 && bridge.shizukuExecutor.isAvailable()) {
+            val shSnap = bridge.shizukuExecutor.readTargetScreen(expectedPkg, maxElements = 120, maxChars = 2_400)
+            val shCount = countKeypadButtons(shSnap?.semanticSummary?.elements.orEmpty())
+            if (shCount > bestCount && shSnap != null) return shSnap
+        }
+        return best
+    }
+
+    /**
+     * Executes a native keypad button sequence (e.g. Calculator `572*36=`) using fresh semantic button
+     * matching, pre-existing state verification, bounded post-Clear stabilization, and Shizuku XML fallback.
+     * Never substitutes unverified `ACTION_SET_TEXT` on custom formula widgets.
      */
     private suspend fun executeKeypadSequence(
         expectedPkg: String?,
@@ -680,33 +1092,67 @@ class BridgeActionExecutor(
         val tokens = KeypadPlanner.planSequence(expression, clearFirst, pressEquals)
             ?: return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Invalid math expression '$expression'", "INVALID_EXPRESSION")
         val expectedResult = KeypadPlanner.evaluateArithmetic(expression)
-        var screen = captureTargetScreen(expectedPackage = expectedPkg, maxElements = 120, maxChars = 2_400)
+        var screen = awaitCalculatorKeypadReady(expectedPkg, timeoutMs = 2_000L, allowShizukuFallback = true)
             ?: return BridgeActionOutcome(false, ExecutionBackend.ACCESSIBILITY, "Could not inspect keypad screen", "READ_FAILED")
+
+        // Reuse existing exact Calculator state instead of needlessly clearing and re-typing.
+        if (expectedResult != null && KeypadPlanner.screenMatchesExpressionAndResult(screen.compressedText, expression, expectedResult)) {
+            return BridgeActionOutcome(
+                ok = true,
+                backend = screen.backend,
+                message = "Calculator already displays '$expression' = $expectedResult (reused verified state)",
+                data = mapOf(
+                    "pressed" to "0",
+                    "reused_existing" to "true",
+                    "expected_result" to expectedResult,
+                    "observed_result" to expectedResult,
+                    "result_verified" to "true",
+                    "state_persisted" to "true",
+                    "screen_preview" to bridge.securityManager.redactSensitiveScreenText(screen.compressedText),
+                ),
+            )
+        }
+
         var elements = screen.semanticSummary?.elements.orEmpty()
         var lastBackend = screen.backend
         var pressed = 0
+        var retriesUsed = 0
 
         for (tok in tokens) {
             if (bridge.securityManager.isEmergencyStopped) {
                 return BridgeActionOutcome(false, lastBackend, "Emergency stop active", "EMERGENCY_STOPPED")
             }
             var btn = KeypadPlanner.findKeypadElement(elements, tok)
-            if (btn == null) {
-                // Re-read once (handles animated keypad / Clear->AC transition).
-                screen = captureTargetScreen(expectedPackage = expectedPkg, maxElements = 120, maxChars = 2_400) ?: screen
+            var attempt = 0
+            while (btn == null && attempt < 3) {
+                attempt++
+                retriesUsed++
+                // Force fresh uncached capture; fall back to Shizuku XML on final retry if keypad looks partial.
+                screen = if (attempt == 3) {
+                    awaitCalculatorKeypadReady(expectedPkg, timeoutMs = 1_500L, allowShizukuFallback = true) ?: screen
+                } else {
+                    BridgeEventBus.awaitStabilized(MonotonicClock.nowMs() - 40L, quietWindowMs = 110L, maxWaitMs = 280L)
+                    captureTargetScreen(
+                        expectedPackage = expectedPkg, maxElements = 120, maxChars = 2_400,
+                        allowShizukuFallback = false, allowCache = false,
+                    ) ?: screen
+                }
                 elements = screen.semanticSummary?.elements.orEmpty()
                 btn = KeypadPlanner.findKeypadElement(elements, tok)
             }
             if (btn == null) {
                 // If CLEAR is optional and missing on an already empty calculator, continue safely.
                 if (tok == KeypadToken.CLEAR) continue
+                val keyCount = countKeypadButtons(elements)
                 return BridgeActionOutcome(
                     ok = false,
                     backend = lastBackend,
-                    message = "Keypad button '${tok.display}' not found after pressing $pressed/${tokens.size} keys",
+                    message = "Keypad button '${tok.display}' not found after pressing $pressed/${tokens.size} keys (keypadButtons=$keyCount, retries=$retriesUsed)",
                     errorCode = "KEYPAD_BUTTON_NOT_FOUND",
                     data = mapOf(
                         "pressed" to pressed.toString(),
+                        "keypad_buttons" to keyCount.toString(),
+                        "retries" to retriesUsed.toString(),
                         "expected_result" to (expectedResult ?: ""),
                         "result_verified" to "false",
                     ),
@@ -727,12 +1173,22 @@ class BridgeActionExecutor(
             }
             lastBackend = clickRes.backend
             pressed++
-            delay(55L)
+            if (tok == KeypadToken.CLEAR) {
+                // CLEAR triggers formula/layout animations on OxygenOS 16; refresh full keypad uncached!
+                BridgeEventBus.awaitStabilized(MonotonicClock.nowMs(), quietWindowMs = 150L, maxWaitMs = 550L)
+                screen = awaitCalculatorKeypadReady(expectedPkg, timeoutMs = 1_500L, allowShizukuFallback = false) ?: screen
+                elements = screen.semanticSummary?.elements.orEmpty()
+            } else {
+                delay(55L)
+            }
         }
 
-        // Wait briefly for live/equals result to render, then verify against expected arithmetic result.
-        delay(220L)
-        val after = captureTargetScreen(expectedPackage = expectedPkg, maxElements = 100, maxChars = 2_000)
+        // Wait via stabilization for live/equals result to render, then verify against expected arithmetic result.
+        BridgeEventBus.awaitStabilized(MonotonicClock.nowMs(), quietWindowMs = 180L, maxWaitMs = 600L)
+        val after = captureTargetScreen(
+            expectedPackage = expectedPkg, maxElements = 100, maxChars = 2_000,
+            allowShizukuFallback = true, allowCache = false,
+        )
         val resultText = after?.compressedText.orEmpty()
         val verified = expectedResult != null && KeypadPlanner.screenContainsNumericResult(resultText, expectedResult)
         return BridgeActionOutcome(
@@ -745,6 +1201,7 @@ class BridgeActionExecutor(
             },
             data = buildMap {
                 put("pressed", pressed.toString())
+                put("retries", retriesUsed.toString())
                 put("expected_result", expectedResult ?: "")
                 put("observed_result", if (verified) expectedResult.orEmpty() else "")
                 put("result_verified", verified.toString())
@@ -984,7 +1441,7 @@ class BridgeActionExecutor(
      * falls back to Accessibility scroll-and-click if no intent resolves or opens the target.
      */
     suspend fun openSettingsDestination(dest: SettingsDestination): BridgeActionOutcome {
-        val start = System.currentTimeMillis()
+        val start = MonotonicClock.nowMs()
         invalidateSnapshotCache()
 
         // 1. Standard Android Settings intent fast-path (no hardcoded coordinates, no OEM-only package names!).
@@ -1005,7 +1462,12 @@ class BridgeActionExecutor(
                     BridgeConstants.SETTINGS_PACKAGE, obsPkg, "open_app", dest.label, context.packageName,
                 ).first == TransitionClassification.AUTHORIZED_DELEGATION)
             if (accepted && obsPkg != null) {
-                val snap = captureTargetScreen(expectedPackage = obsPkg, maxElements = 50, maxChars = 1_200, allowShizukuFallback = false)
+                BridgeEventBus.awaitStabilized(start, quietWindowMs = 150L, maxWaitMs = 500L)
+                val snap = captureTargetScreen(
+                    expectedPackage = obsPkg, maxElements = 50, maxChars = 1_200,
+                    allowShizukuFallback = false, allowCache = false,
+                )
+                val sem = snap?.semanticSummary
                 val previewLow = snap?.compressedText?.lowercase(Locale.ROOT).orEmpty()
                 val destVerified = dest.key == "root" ||
                     obsPkg.contains(dest.key, ignoreCase = true) ||
@@ -1019,14 +1481,22 @@ class BridgeActionExecutor(
                         "Launched $action ($obsPkg) but ${dest.label} destination keywords not confirmed"
                     },
                     errorCode = if (destVerified) null else "DESTINATION_UNVERIFIED",
-                    durationMs = System.currentTimeMillis() - start,
-                    data = mapOf(
-                        "foreground_package" to obsPkg,
-                        "captured_package" to (snap?.packageName ?: obsPkg),
-                        "intent_action" to action,
-                        "destination_verified" to destVerified.toString(),
-                        "screen_preview" to (snap?.compressedText.orEmpty()),
-                    ),
+                    durationMs = (MonotonicClock.nowMs() - start).coerceAtLeast(0L),
+                    data = buildMap {
+                        put("foreground_package", obsPkg)
+                        put("captured_package", sem?.capturedPackage ?: snap?.packageName ?: obsPkg)
+                        put("intent_action", action)
+                        put("destination_verified", destVerified.toString())
+                        put("source", "android_settings_intent")
+                        if (sem != null) {
+                            put("raw_nodes", sem.totalCapturedNodes.toString())
+                            put("visible_nodes", sem.visibleNodes.toString())
+                            put("semantic_nodes", sem.semanticNodes.toString())
+                            put("returned_nodes", sem.returnedNodes.toString())
+                            put("scroll_more", sem.hasScrollMore.toString())
+                        }
+                        put("screen_preview", bridge.securityManager.redactSensitiveScreenText(snap?.compressedText.orEmpty()))
+                    },
                 )
             }
         }
@@ -1038,7 +1508,12 @@ class BridgeActionExecutor(
             launchViaContext(BridgeConstants.SETTINGS_PACKAGE)
         }
         if (!rootOpen.ok) return rootOpen
-        if (dest.key == "root") return rootOpen
+        if (dest.key == "root") {
+            return rootOpen.copy(
+                durationMs = (MonotonicClock.nowMs() - start).coerceAtLeast(0L),
+                data = rootOpen.data + ("destination_verified" to "true") + ("foreground_package" to BridgeConstants.SETTINGS_PACKAGE),
+            )
+        }
         bridge.accessibilityExecutor.awaitForegroundPackage(BridgeConstants.SETTINGS_PACKAGE, timeoutMs = 2_800L)
         val clickRes = executeScrollAndClick(
             expectedPkg = BridgeConstants.SETTINGS_PACKAGE,
@@ -1048,33 +1523,54 @@ class BridgeActionExecutor(
             direction = "down",
             maxScrolls = 5,
         )
+        BridgeEventBus.awaitStabilized(MonotonicClock.nowMs() - 40L, quietWindowMs = 150L, maxWaitMs = 550L)
         val finalFg = bridge.accessibilityExecutor.foregroundPackage()
+        val snap = finalFg?.let {
+            captureTargetScreen(expectedPackage = it, maxElements = 50, maxChars = 1_200, allowShizukuFallback = false, allowCache = false)
+        }
+        val previewLow = snap?.compressedText?.lowercase(Locale.ROOT).orEmpty()
+        val destVerified = clickRes.ok && (
+            finalFg?.contains(dest.key, ignoreCase = true) == true ||
+                dest.expectedKeywords.any { previewLow.contains(it) }
+            )
         return clickRes.copy(
-            durationMs = System.currentTimeMillis() - start,
-            data = clickRes.data + ("foreground_package" to finalFg.orEmpty()) + ("fallback" to "scroll_and_click"),
+            ok = destVerified,
+            errorCode = if (destVerified) null else (clickRes.errorCode ?: "DESTINATION_UNVERIFIED"),
+            durationMs = (MonotonicClock.nowMs() - start).coerceAtLeast(0L),
+            data = clickRes.data + buildMap {
+                put("foreground_package", finalFg.orEmpty())
+                put("fallback", "scroll_and_click")
+                put("destination_verified", destVerified.toString())
+                snap?.semanticSummary?.let { sem ->
+                    put("captured_package", sem.capturedPackage ?: finalFg.orEmpty())
+                    put("raw_nodes", sem.totalCapturedNodes.toString())
+                    put("visible_nodes", sem.visibleNodes.toString())
+                    put("semantic_nodes", sem.semanticNodes.toString())
+                    put("returned_nodes", sem.returnedNodes.toString())
+                    put("scroll_more", sem.hasScrollMore.toString())
+                }
+                snap?.compressedText?.takeIf { it.isNotBlank() }?.let {
+                    put("screen_preview", bridge.securityManager.redactSensitiveScreenText(it))
+                }
+            },
         )
     }
 
     /** Event-driven bounded wait for search results to appear after typing into a search input. */
     suspend fun awaitSearchResultsReady(expectedPkg: String?, beforeHash: Int, timeoutMs: Long = 1_800L): BridgeScreenState? {
-        val start = System.currentTimeMillis()
-        ChatGPTResponseObserver.beginSession()
-        try {
-            while (System.currentTimeMillis() - start < timeoutMs) {
-                ChatGPTResponseObserver.awaitEventOrTimeout(240L)
-                val snap = captureTargetScreen(
-                    expectedPackage = expectedPkg,
-                    maxElements = 60,
-                    maxChars = 1_500,
-                    allowShizukuFallback = false,
-                    allowCache = false,
-                )
-                if (snap != null && snap.structuralHash != beforeHash && (snap.semanticSummary?.semanticNodes ?: 0) >= 2) {
-                    return snap
-                }
+        val start = MonotonicClock.nowMs()
+        while (MonotonicClock.nowMs() - start < timeoutMs) {
+            BridgeEventBus.awaitStabilized(start, quietWindowMs = 160L, maxWaitMs = 260L)
+            val snap = captureTargetScreen(
+                expectedPackage = expectedPkg,
+                maxElements = 60,
+                maxChars = 1_500,
+                allowShizukuFallback = false,
+                allowCache = false,
+            )
+            if (snap != null && snap.structuralHash != beforeHash && (snap.semanticSummary?.semanticNodes ?: 0) >= 2) {
+                return snap
             }
-        } finally {
-            ChatGPTResponseObserver.endSession()
         }
         return null
     }

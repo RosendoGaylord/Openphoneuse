@@ -174,6 +174,14 @@ object MultiIntentPlanner {
         """^open\s+(?:android\s+|phone\s+|system\s+)?([a-z0-9\-\s]{2,24}?)(?:\s+settings)?$""",
         RegexOption.IGNORE_CASE,
     )
+    private val repeatedScrollRegex = Regex(
+        """^scroll\s+(down|up|left|right)(?:\s+(\d{1,2})(?:\s+times?)?)?(?:\s+(slowly|slow))?$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val harmlessNoClickConstraintRegex = Regex(
+        """(?:[.,;]\s*|\s+)(?:do\s+not|don't)\s+click(?:\s+on)?\s+(?:anything|any\s+item|any\s+element)\s*[.?!।]*$""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun plan(
         rawGoal: String,
@@ -181,7 +189,8 @@ object MultiIntentPlanner {
         resolveChrome: () -> String? = { "com.android.chrome" },
         nextId: () -> String = { "local_${System.nanoTime()}" },
     ): MultiIntentPlan {
-        val cleanedGoal = rawGoal.trim().trimEnd('.', '?', '!', '।')
+        val withoutNoClick = harmlessNoClickConstraintRegex.replace(rawGoal.trim(), "").trim()
+        val cleanedGoal = withoutNoClick.trimEnd('.', '?', '!', '।')
         if (cleanedGoal.isEmpty()) return MultiIntentPlan(rawGoal, emptyList())
 
         // 1. Check whole-goal compound patterns that shouldn't be split awkwardly.
@@ -305,27 +314,30 @@ object MultiIntentPlanner {
         }
 
         // Simple navigation/screen controls
+        repeatedScrollRegex.matchEntire(low)?.let { m ->
+            val dir = m.groupValues[1].lowercase(Locale.ROOT)
+            val amount = m.groupValues[2].toIntOrNull()?.coerceIn(1, 10) ?: 1
+            val slow = m.groupValues[3].isNotBlank()
+            val label = buildString {
+                append("Scroll ").append(dir)
+                if (amount > 1) append(' ').append(amount).append(" times")
+                if (slow) append(" slowly")
+            }
+            return SubIntent.SimpleControl(
+                BridgeAction.SCROLL,
+                BridgeCommand("LUIMAS_V1", nextId(), "scroll", kotlinx.serialization.json.buildJsonObject {
+                    put("direction", kotlinx.serialization.json.JsonPrimitive(dir))
+                    if (amount > 1) put("amount", kotlinx.serialization.json.JsonPrimitive(amount))
+                    if (slow) put("slow", kotlinx.serialization.json.JsonPrimitive(true))
+                }),
+                label,
+            )
+        }
         return when (low) {
             "go back", "back" ->
                 SubIntent.SimpleControl(BridgeAction.GO_BACK, BridgeCommand("LUIMAS_V1", nextId(), "go_back"), "Go back")
             "go home", "home" ->
                 SubIntent.SimpleControl(BridgeAction.GO_HOME, BridgeCommand("LUIMAS_V1", nextId(), "go_home"), "Go home")
-            "scroll down" ->
-                SubIntent.SimpleControl(
-                    BridgeAction.SCROLL,
-                    BridgeCommand("LUIMAS_V1", nextId(), "scroll", kotlinx.serialization.json.buildJsonObject {
-                        put("direction", kotlinx.serialization.json.JsonPrimitive("down"))
-                    }),
-                    "Scroll down",
-                )
-            "scroll up" ->
-                SubIntent.SimpleControl(
-                    BridgeAction.SCROLL,
-                    BridgeCommand("LUIMAS_V1", nextId(), "scroll", kotlinx.serialization.json.buildJsonObject {
-                        put("direction", kotlinx.serialization.json.JsonPrimitive("up"))
-                    }),
-                    "Scroll up",
-                )
             "read screen", "read this screen", "tell me what you see", "what is on screen" ->
                 SubIntent.SimpleControl(BridgeAction.READ_SCREEN, BridgeCommand("LUIMAS_V1", nextId(), "read_screen"), "Read screen")
             else -> null

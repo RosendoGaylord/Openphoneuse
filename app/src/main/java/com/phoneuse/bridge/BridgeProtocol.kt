@@ -56,7 +56,10 @@ enum class BridgeAction(val wireName: String) {
     GET_DEVICE_INFO("get_device_info"),
     GET_NETWORK_INFO("get_network_info"),
     RESOLVE_INSTALLED_APP("resolve_installed_app"),
-    GET_FOREGROUND_ACTIVITY("get_foreground_activity");
+    GET_FOREGROUND_ACTIVITY("get_foreground_activity"),
+
+    // Phase 3.3 deterministic Settings destination action
+    OPEN_SETTINGS("open_settings");
 
     val isTerminal: Boolean
         get() = this == FINISH || this == TASK_COMPLETE || this == TASK_FAILED
@@ -292,12 +295,13 @@ object BridgeActionRegistry {
         ),
         ActionSchema(
             action = BridgeAction.SCROLL,
-            description = "Scroll the current target screen",
+            description = "Scroll the current target screen (executes bounded sequence locally with movement verification)",
             params = listOf(
                 ParamSchema("direction", "string", required = true, constraints = "up|down|left|right"),
-                ParamSchema("amount", "int", required = false, constraints = "1..5"),
+                ParamSchema("amount", "int", required = false, constraints = "1..10"),
+                ParamSchema("slow", "bool", required = false, constraints = "true|false"),
             ),
-            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"scroll","parameters":{"direction":"down","amount":1}}""",
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"step_3","action":"scroll","parameters":{"direction":"down","amount":5,"slow":true}}""",
         ),
         ActionSchema(
             action = BridgeAction.GO_BACK,
@@ -491,11 +495,20 @@ object BridgeActionRegistry {
             params = emptyList(),
             exampleJson = """{"protocol":"LUIMAS_V1","task_id":"info_7","action":"get_foreground_activity","parameters":{}}""",
         ),
+        ActionSchema(
+            action = BridgeAction.OPEN_SETTINGS,
+            description = "Open a standard Android Settings destination directly (supports OEM delegation e.g. com.oplus.battery)",
+            params = listOf(
+                ParamSchema("destination", "string", required = true, constraints = "battery|wifi|bluetooth|display|sound|storage|apps|location|accessibility|notifications|about|root"),
+            ),
+            exampleJson = """{"protocol":"LUIMAS_V1","task_id":"set_1","action":"open_settings","parameters":{"destination":"battery"}}""",
+        ),
     ).associateBy { it.action }
 
-    /** Preferred Phase 2.4 actions advertised in AI prompts (omits legacy aliases to keep prompts compact). */
+    /** Preferred Phase 3.3 actions advertised in AI prompts (omits legacy aliases to keep prompts compact). */
     val promptActions: List<BridgeAction> = listOf(
         BridgeAction.OPEN_APP,
+        BridgeAction.OPEN_SETTINGS,
         BridgeAction.INSPECT_SCREEN,
         BridgeAction.READ_SCREEN,
         BridgeAction.CLICK_ELEMENT,
@@ -533,7 +546,8 @@ object BridgeActionRegistry {
         append(promptActions.joinToString(" | ") { schemaFor(it).compactSpec() })
         append(". ")
         append("Rules: open_app uses {\"package\":\"exact.pkg\"} (never package_name/app_name); ")
-        append("scroll direction=up|down|left|right (amount 1..5); ")
+        append("open_settings uses {\"destination\":\"battery|wifi|...\"} directly; ")
+        append("scroll direction=up|down|left|right (amount 1..10, slow=bool; executes bounded sequence locally); ")
         append("scroll_and_click scrolls locally (max_scrolls 1..6) to click target_text/content_desc/resource_id; ")
         append("enter_keypad_sequence presses native calculator keys (avoid enter_text on calculators); ")
         append("execute_batch bundles 1..8 valid sub-commands; ")
@@ -689,9 +703,12 @@ object BridgeSchemaValidator {
                 if ("amount" in params) {
                     val amount = intVal("amount")
                         ?: return CommandValidationResult.Invalid("INVALID_AMOUNT", "amount must be an integer")
-                    if (amount !in 1..5) {
-                        return CommandValidationResult.Invalid("INVALID_AMOUNT", "amount must be in 1..5")
+                    if (amount !in 1..10) {
+                        return CommandValidationResult.Invalid("INVALID_AMOUNT", "amount must be in 1..10")
                     }
+                }
+                if ("slow" in params && boolVal("slow") == null) {
+                    return CommandValidationResult.Invalid("INVALID_SLOW", "slow must be a boolean")
                 }
                 null
             }
@@ -830,6 +847,14 @@ object BridgeSchemaValidator {
                 val q = str("query")
                 if (q.isNullOrBlank() || q.length > 80) {
                     CommandValidationResult.Invalid("INVALID_QUERY", "resolve_installed_app requires non-blank 'query' (1..80 chars)")
+                } else null
+            }
+            BridgeAction.OPEN_SETTINGS -> {
+                val dest = str("destination")?.lowercase(Locale.ROOT)
+                    ?: return CommandValidationResult.Invalid("MISSING_DESTINATION", "open_settings requires string parameter 'destination'")
+                val allowed = MultiIntentPlanner.settingsDestinations.mapTo(HashSet()) { it.key }
+                if (dest !in allowed) {
+                    CommandValidationResult.Invalid("INVALID_DESTINATION", "destination must be one of ${allowed.sorted()}")
                 } else null
             }
             BridgeAction.SCROLL_AND_CLICK -> {
