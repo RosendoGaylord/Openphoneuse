@@ -135,23 +135,15 @@ object HybridExecutionRouter {
         }
     }
 
-    /** Converts spoken math ("256 multiplied by 48", "10 plus 5") into strict ASCII math chars. */
-    fun normalizeSpokenArithmetic(raw: String): String? {
-        var s = raw.trim().lowercase(Locale.ROOT)
-        s = s.replace("multiplied by", "*")
-            .replace("times", "*")
-            .replace("divided by", "/")
-            .replace("over", "/")
-            .replace("plus", "+")
-            .replace("minus", "-")
-            .replace("×", "*")
-            .replace("÷", "/")
-            .replace("x", "*")
-            .replace(" ", "")
-        if (s.isEmpty() || s.length > 64) return null
-        if (!Regex("""^[0-9+\-*/().]+$""").matches(s)) return null
-        return s
-    }
+    fun planMultiIntent(
+        rawGoal: String,
+        resolveCalculator: () -> String? = { null },
+        resolveChrome: () -> String? = { "com.android.chrome" },
+        nextId: () -> String = { "local_${System.nanoTime()}" },
+    ): MultiIntentPlan = MultiIntentPlanner.plan(rawGoal, resolveCalculator, resolveChrome, nextId)
+
+    /** Converts spoken math (English, Bengali, Hindi, or symbols) into strict ASCII math chars. */
+    fun normalizeSpokenArithmetic(raw: String): String? = MultilingualArithmetic.normalize(raw)
 
     /** Safe recursive-descent arithmetic evaluator (+, -, *, /, parentheses, decimals). NO eval! */
     fun evalArithmetic(expr: String): Double? {

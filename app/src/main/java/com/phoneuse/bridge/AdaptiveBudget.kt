@@ -25,6 +25,8 @@ class AdaptiveBudget(
         private set
     var consecutiveNoProgress: Int = 0
         private set
+    var lastExtensionReason: String = ""
+        private set
 
     fun isTimedOut(): Boolean = (clockMs() - startedAtMs) >= overallTimeoutMs
 
@@ -38,7 +40,7 @@ class AdaptiveBudget(
      * Records one step outcome and extends the budget if nearing the limit with genuine progress.
      * Returns `true` if execution may proceed, `false` if budget/timeout/no-progress stop hit.
      */
-    fun recordStep(madeProgress: Boolean): Boolean {
+    fun recordStep(madeProgress: Boolean, progressReason: String = ""): Boolean {
         stepsUsed++
         if (madeProgress) {
             consecutiveNoProgress = 0
@@ -51,14 +53,17 @@ class AdaptiveBudget(
             val added = extensionStep.coerceAtMost(hardMaxSteps - currentLimit)
             currentLimit += added
             extensionsUsed++
+            lastExtensionReason = if (progressReason.isNotBlank()) "+$added ($progressReason)" else "+$added (progress observed)"
         }
         return stepsUsed < currentLimit
     }
+
+    fun budgetLabel(): String = "$stepsUsed/$currentLimit(hard=$hardMaxSteps,ext=$extensionsUsed)"
 
     fun stopReason(): String = when {
         isTimedOut() -> "Overall task timeout (${overallTimeoutMs}ms) reached"
         consecutiveNoProgress >= maxNoProgressSteps -> "Stopped after $consecutiveNoProgress consecutive no-progress steps"
         stepsUsed >= hardMaxSteps -> "Hard max step limit ($hardMaxSteps) reached"
-        else -> "Adaptive step budget ($currentLimit/$hardMaxSteps) exhausted"
+        else -> "Soft step budget ($stepsUsed/$currentLimit, hard=$hardMaxSteps) exhausted without boundary progress"
     }
 }
