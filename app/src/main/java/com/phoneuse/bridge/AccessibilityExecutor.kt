@@ -287,22 +287,97 @@ class AccessibilityExecutor : BridgeExecutor {
     }
 
     override suspend fun scroll(direction: String): BridgeActionOutcome {
-        val start = System.currentTimeMillis()
-        val s = service() ?: return BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF")
+        val res = scrollOnceWithStabilization(direction, slow = false, expectedPackage = null)
+        return res.outcome
+    }
+
+    data class StabilizedScrollAttempt(
+        val outcome: BridgeActionOutcome,
+        val containerCanScrollMore: Boolean?,
+        val scrollEvent: ScrollEventInfo?,
+        val gestureMs: Long,
+        val stabilizeMs: Long,
+        val usedSwipeFallback: Boolean,
+    )
+
+    /**
+     * Executes ONE scroll attempt using the Phase 3.3 hierarchy:
+     * 1. Axis-matching visible scrollable container (`ScrollController.selectScrollableContainer`).
+     * 2. Native Accessibility scroll action, falling back to safe viewport-relative swipe (~65%).
+     * 3. Event-driven stabilization via `BridgeEventBus.awaitStabilized` (never large blind sleeps).
+     */
+    suspend fun scrollOnceWithStabilization(
+        direction: String,
+        slow: Boolean = false,
+        expectedPackage: String? = null,
+        isCancelled: () -> Boolean = { false },
+    ): StabilizedScrollAttempt {
+        val start = MonotonicClock.nowMs()
+        val s = service() ?: return StabilizedScrollAttempt(
+            BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF"),
+            null, null, 0L, 0L, false,
+        )
         return try {
-            val snap = s.controller.snapshot()
-            val scrollable = findLargestScrollable(snap.appRoots)
-            val ok = s.controller.scroll(scrollable, direction)
-            if (ok) s.controller.settleAfterAction(null, SettleKind.ACTION)
-            BridgeActionOutcome(
-                ok = ok,
-                backend = backend,
-                message = if (ok) "Scrolled $direction" else "Scroll $direction failed",
-                errorCode = if (ok) null else "SCROLL_FAILED",
-                durationMs = System.currentTimeMillis() - start,
+            val snapState = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)
+            val snap = snapState?.snapshot
+            val roots = if (snap != null) {
+                SemanticScreenBuilder.selectTargetRoots(snap, expectedPackage).roots.ifEmpty { snap.appRoots }
+            } else emptyList()
+            val container = if (snap != null) {
+                ScrollController.selectScrollableContainer(roots, direction, snap.displayWidth, snap.displayHeight)
+            } else null
+            val canScrollMore = when (direction.lowercase(java.util.Locale.ROOT)) {
+                "down", "right" -> container?.moreAfter
+                "up", "left" -> container?.moreBefore
+                else -> null
+            }
+
+            val dispatchAt = MonotonicClock.nowMs()
+            var usedSwipe = false
+            // Prefer deliberate swipe when slow=true so animations visibly travel a controlled distance.
+            var ok = if (!slow && container != null) {
+                s.controller.scroll(container, direction)
+            } else false
+
+            if (!ok && !isCancelled()) {
+                val width = snap?.displayWidth ?: s.resources.displayMetrics.widthPixels
+                val height = snap?.displayHeight ?: s.resources.displayMetrics.heightPixels
+                val bounds = container?.bounds ?: com.phoneuse.screen.Bounds(0, 0, width, height)
+                val spec = ScrollController.computeSwipeGesture(bounds, direction, width, height, slow = slow)
+                if (spec != null) {
+                    usedSwipe = true
+                    ok = s.controller.swipe(spec.startX, spec.startY, spec.endX, spec.endY, spec.durationMs)
+                }
+            }
+            val gestureMs = (MonotonicClock.nowMs() - dispatchAt).coerceAtLeast(0L)
+            val stabilizeMs = if (ok && !isCancelled()) {
+                val quiet = if (slow) ScrollController.SLOW_SETTLE_GAP_MS else 180L
+                val maxW = if (slow) 1_100L else 750L
+                BridgeEventBus.awaitStabilized(dispatchAt, quietWindowMs = quiet, maxWaitMs = maxW, isCancelled = isCancelled)
+            } else 0L
+            val ev = BridgeEventBus.scrollEventSince(dispatchAt, expectedPackage)
+            val totalMs = (MonotonicClock.nowMs() - start).coerceAtLeast(0L)
+            StabilizedScrollAttempt(
+                outcome = BridgeActionOutcome(
+                    ok = ok,
+                    backend = backend,
+                    message = if (ok) {
+                        "Scrolled $direction (slow=$slow, swipe=$usedSwipe, gesture=${gestureMs}ms, settle=${stabilizeMs}ms)"
+                    } else "Scroll $direction failed",
+                    errorCode = if (ok) null else "SCROLL_FAILED",
+                    durationMs = totalMs,
+                ),
+                containerCanScrollMore = canScrollMore,
+                scrollEvent = ev,
+                gestureMs = gestureMs,
+                stabilizeMs = stabilizeMs,
+                usedSwipeFallback = usedSwipe,
             )
         } catch (t: Throwable) {
-            BridgeActionOutcome(false, backend, t.message ?: "Scroll exception", "SCROLL_EXCEPTION", System.currentTimeMillis() - start)
+            StabilizedScrollAttempt(
+                BridgeActionOutcome(false, backend, t.message ?: "Scroll exception", "SCROLL_EXCEPTION", MonotonicClock.nowMs() - start),
+                null, null, 0L, 0L, false,
+            )
         }
     }
 

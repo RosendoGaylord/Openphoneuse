@@ -66,7 +66,11 @@ class TaskSessionManager(
         return session
     }
 
-    fun admitCommand(command: BridgeCommand, screenHash: Int? = null): AdmissionResult = synchronized(lock) {
+    fun admitCommand(
+        command: BridgeCommand,
+        screenHash: Int? = null,
+        allowIntentionalRepeat: Boolean = false,
+    ): AdmissionResult = synchronized(lock) {
         val session = active
             ?: return AdmissionResult.Rejected("NO_ACTIVE_SESSION", "No active task session")
         if (!session.userAuthorized) {
@@ -92,13 +96,13 @@ class TaskSessionManager(
         }
 
         val fp = BridgeSchemaValidator.fingerprint(command)
-        val loopSignature = if (screenHash != null) "$fp|screen=$screenHash" else fp
+        val loopSignature = if (screenHash != null && screenHash != 0) "$fp|screen=$screenHash" else fp
         val identicalCount = if (session.lastActionSignature == loopSignature) {
             session.consecutiveIdenticalActions + 1
         } else {
             1
         }
-        if (identicalCount >= maxLoopRepeats) {
+        if (!allowIntentionalRepeat && identicalCount >= maxLoopRepeats) {
             return AdmissionResult.Rejected(
                 "LOOP_DETECTED",
                 "Repeated identical action on unchanged screen ($identicalCount times); stopped to prevent loop",
