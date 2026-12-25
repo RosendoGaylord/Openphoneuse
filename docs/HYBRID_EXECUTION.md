@@ -59,3 +59,21 @@ Luimas's experimental bridge routes tasks across five independent backends, choo
   - `ProgressClassifier` strips volatile clock/percentage strings so status-bar churn never counts as progress.
   - `AdaptiveBudget` tracks `lastExtensionReason` and clarifies soft-limit vs hard-limit vs no-progress stops.
   - Privacy-safe `ActionDiagnosticRecord` logs every local and AI action (zero bearer tokens or secrets).
+
+## Phase 3.3 — Action Stabilization, Rebuilt Scroll Controller & Calculator Hardening
+
+- **Pre-Phase-3.3 rollback tag:** `checkpoint-pre-phase33` → `f22fbe6`.
+- **Shared Action Stabilization (`BridgeEventBus.kt`):** Navigation and scroll actions await event-driven quiet windows before post-action capture, preventing premature capture or early switching back to ChatGPT before animations finish.
+- **Rebuilt Scroll Controller (`ScrollController.kt`):**
+  - Selects visible, uncovered, axis-matching scrollable containers (nested horizontal vs vertical scrollables).
+  - Normal (`340 ms`) and slow (`720 ms`) viewport-relative swipes (~65% usable height, safe margins).
+  - Restricted Shizuku `input swipe` fallback only when Accessibility reports `NO_MOVEMENT`/`SCROLL_FAILED`.
+  - Never reports `BOUNDARY_REACHED` from a single unchanged snapshot while `scroll_more=true`; requires `!canScrollMore` OR two consecutive `NO_MOVEMENT` attempts.
+  - Executes repeated scroll goals (e.g., `"Open Settings and scroll down 5 times slowly. Do not click anything."`) in one bounded local sequence (`1..10`) without five AI round trips.
+- **Loop detection & progress fix (`TaskSessionManager.kt`, `AutonomousBridgeLoop.kt`):**
+  - Passes `screenHash` and `allowIntentionalRepeat` into `admitCommand(...)` so intentional multi-scrolls and keypad digits are never rejected with `LOOP_DETECTED`.
+  - Tracks `previousTargetPackage` across AI turns, fixing false `FOREGROUND_CHANGED(null -> com.android.settings)` and preventing budget extensions on same-target restoration.
+- **Calculator keypad hardening (`BridgeActionExecutor.kt`, `KeypadPlanner.kt`):**
+  - Always passes `allowCache = false` on Calculator captures, awaits ≥10 keypad buttons after `CLEAR`/target restore (`awaitCalculatorKeypadReady`), falls back to Shizuku XML when Accessibility returns a partial keypad, and reuses pre-existing exact expression+result state without needless clearing.
+- **Deterministic Settings navigation:** Adds `open_settings(destination)` using standard Android Settings intents with OEM delegation (`com.oplus.battery`) and complete node telemetry on fallback.
+- **Honest diagnostic telemetry (`ActionLevelLog.kt`):** Fixes `sem=0` (parses numeric JSON primitives), `actMs=0` (`MonotonicClock`), `backend=none` (uses `source`), separates `perTurnAiMs` vs `cumulativeAiMs`, and records `windowId`, `rawNodes`, `visibleNodes`, `gestureMs`, `stabilizeMs`, `verifyMs`, and `requestedCount`/`completedCount`.

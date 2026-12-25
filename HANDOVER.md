@@ -18,6 +18,25 @@ Updated 2026-12-22 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
 
+## ChatGPT Android Bridge — Phase 3.3 Unified Reliability & Stabilization (branch `experiment/chatgpt-android-bridge`)
+
+- **Rollback checkpoints:** `checkpoint-pre-phase33` → `f22fbe6` (Phase 3.2 CI `51807220961` GREEN) · Phase 3.3 tag: `checkpoint-phase33`.
+- **Architectural boundary preserved:** Original Luimas Home/voice/providers/`AgentLoop`, `AndroidTextEntry`, `AccessibilityTreeReader`, `ReadAloud`, ChatGPT Bridge auto-send/correlation/conversation reuse, FreeAi worker (`9/9` Node tests), Shizuku allowlist, Emergency Stop, confirmations, and fast local multi-intent/arithmetic remain intact.
+- **Phase 3.3 confirmed root causes & fixes:**
+  1. **Shared scroll `LOOP_DETECTED` across ChatGPT & FreeAi:** `AutonomousBridgeLoop` never passed `screenHash` to `admitCommand()`. Now passes `screenHash` + `allowIntentionalRepeat` (`TaskSessionManager.kt`), handles bounded local repeated scrolls (`amount=1..10, slow=bool`) via `ScrollController`, and strictly prioritizes matching scroll axis over container area.
+  2. **Stabilization & premature boundary/restore:** Added `BridgeEventBus` (`TYPE_VIEW_SCROLLED`, `TYPE_WINDOW_STATE_CHANGED`, `TYPE_WINDOWS_CHANGED`, non-SystemUI `TYPE_WINDOW_CONTENT_CHANGED`, hooked in `PhoneUseAccessibilityService.onAccessibilityEvent`) + `MonotonicClock`. Scroll never claims `BOUNDARY_REACHED` from one unchanged snapshot while `scroll_more=true`; navigation/scroll settle before capture and before returning to ChatGPT.
+  3. **Calculator partial keypad (`raw=96,vis=30,sem=7`, digit `5` missing):** `executeKeypadSequence` used 450 ms cached snapshots and single retry without post-Clear settling or Shizuku XML fallback. Now always uses `allowCache = false`, awaits ≥10 keypad buttons (`awaitCalculatorKeypadReady`), retries up to 3 fresh reads with Shizuku XML fallback, and reuses pre-existing exact expression+result state (`KeypadPlanner.screenMatchesExpressionAndResult`).
+  4. **Deterministic Settings & target tracking:** Added `open_settings(destination)` to single-source `BridgeActionRegistry`, `SecurityManager` (confirmation only for `accessibility`), `ActionVerifier`, and `TargetNavigationTracker` (`navigationActions` + OEM delegation `com.android.settings` → `com.oplus.battery`).
+  5. **Goal-aware verification & language policy:** Added `GoalLedger` (AI `task_complete` treated as request only; honest `PARTIALLY_COMPLETED` when Battery info + speech verify while page fails) and `LanguagePolicy` (blocks unintended French speech on English tasks, honors `en-IN`/`en-US`/`bn-IN`/`hi-IN` + explicit overrides, adds `TtsDeliveryState`).
+  6. **Diagnostic & verifier accuracy:** Fixed `sem=0` (JSON numeric primitives), `actMs=0` (`MonotonicClock`), `backend=none` (prefers `source`), false `FOREGROUND_CHANGED(null -> pkg)` (`previousTargetPackage`), `TASK_FAILED` logging `TARGET_STATE_ACHIEVED` (now `FAILED`), `go_home` passing while ChatGPT stayed foreground (now requires launcher package), and separated `perTurnAiMs` vs `cumulativeAiMs`.
+  7. **Regression-test catches:** Fixed `TargetNavigationTracker` missing `"open_settings"` delegation, `ScrollController` axis-vs-area scoring + clock-only label filtering, and `ProgressClassifier.semanticFingerprint` dropping single-line previews without a `pkg=` header.
+- **Verification (JVM / Node, no physical device attached here):**
+  - `:app:testDebugUnitTest`: **2,113 total** (**0 failures**, **0 errors**, 1 skipped; **134/134** `com.phoneuse.bridge.*`, incl. **30/30** `Phase33ReliabilityTest`).
+  - `node --test freeai-worker/test/worker.test.js`: **9/9 PASS**.
+  - `:app:lintDebug`: **PASS**.
+  - `:app:assembleDebug`: **PASS** (181 MB, SHA-256 `bd38f0289aa5c7c31ee3797978213ba0a661fbc18c317b896ec4c59c952e407c`).
+- **Next step:** Run Phase 3.3 physical tests on OnePlus 12R (see [CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md)). All Phase 3.3 physical checks are **NOT TESTED** yet.
+
 ## ChatGPT Android Bridge — Phase 2.2 Overhaul (branch `experiment/chatgpt-android-bridge`)
 
 - **Rollback checkpoints:**

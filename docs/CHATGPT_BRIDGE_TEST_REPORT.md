@@ -6,6 +6,55 @@
 
 > **Honesty policy:** No physical OnePlus 12R device is attached to this build environment. All on-device checks below are recorded accurately as **NOT TESTED** until executed physically using the diagnostic screen (**Settings → ChatGPT Bridge (Experimental)**).
 
+## Automated Build & JVM Unit Test Results (Phase 3.3)
+
+- **Rollback checkpoints:** `checkpoint-pre-phase33` (`f22fbe6`, Phase 3.2 CI `51807220961` GREEN) · `checkpoint-phase33` (Phase 3.3 HEAD).
+- **Gradle `:app:assembleDebug`:** **PASS** (`app/build/outputs/apk/debug/app-debug.apk`, 181 MB, debug-signed, SHA-256 `bd38f0289aa5c7c31ee3797978213ba0a661fbc18c317b896ec4c59c952e407c`).
+- **Gradle `:app:lintDebug`:** **PASS** (0 errors).
+- **FreeAi Node tests (`freeai-worker/test/worker.test.js`):** **9/9 PASS**.
+- **Gradle `:app:testDebugUnitTest` (FULL suite):** **PASS** — **2,113 total tests**, **0 failures**, **0 errors**, **1 skipped** (**134/134** bridge tests):
+  - `BridgeProtocolAndParserTest`: 8/8
+  - `ChatGPTInspectorAndObserverTest`: 11/11
+  - `Phase21ReliabilityTest`: 9/9
+  - `Phase22ReliabilityTest`: 19/19
+  - `Phase23ReliabilityTest`: 5/5
+  - `Phase24HybridTest`: 6/6
+  - `Phase2BridgeTest`: 10/10
+  - `Phase30FreeAiTest`: 3/3
+  - `Phase31HotfixRoutingTest`: 7/7
+  - `Phase31RoutingTest`: 3/3
+  - `Phase32MultiIntentTest`: 10/10
+  - `Phase33ReliabilityTest`: 30/30
+  - `SecurityAndSessionTest`: 6/6
+  - `ShizukuAndRecoveryTest`: 7/7
+
+### Phase 3.3 Confirmed Root Causes vs. Unconfirmed Hypotheses
+- **Confirmed in code:**
+  - `LOOP_DETECTED` on 3rd scroll across ChatGPT & FreeAi (`admitCommand` called without `screenHash` or `allowIntentionalRepeat`).
+  - False `BOUNDARY_REACHED` while `scroll_more=true` (stopped on 1st unchanged snapshot hash).
+  - False `FOREGROUND_CHANGED(null -> pkg)` (`beforePackage` read from `history.lastOrNull()?.fromPackage`).
+  - `sem=0` & `actMs=0` (`strField` ignored numeric JSON primitives; `actionDurationMs` omitted), `backend=none` (ignored `source`), `TASK_FAILED` logging `TARGET_STATE_ACHIEVED`, `go_home` passing while ChatGPT stayed foreground.
+  - Calculator partial keypad captures caused by 450 ms snapshot cache, single retry, 55 ms post-Clear delay, and missing Shizuku XML fallback.
+  - DeepSeek French output allowed because prompts lacked language directives and `SPEAK` had no mismatch guard.
+  - Test-caught bugs fixed before push: `TargetNavigationTracker` missing `"open_settings"` delegation, `ScrollController` container scoring letting area beat axis match + clock-only edge labels, and `ProgressClassifier.semanticFingerprint` dropping single-line previews lacking a header.
+- **Unconfirmed hypotheses (needs OnePlus 12R test):**
+  - Whether OxygenOS 16 Calculator also briefly hides sibling keypad nodes (`covered`/invisible) during Clear animation beyond cache staleness — `awaitCalculatorKeypadReady` + Shizuku fallback mitigates both.
+
+### Phase 3.3 OnePlus 12R Physical Verification Plan (ALL **NOT TESTED** YET)
+
+| # | Command / Check | Mode | Expected | Status |
+|---|---|---|---|---|
+| 1 | `"Open Settings and scroll down 5 times slowly. Do not click anything."` | Local / ChatGPT / FreeAi | All 5 scrolls verified locally (`count=5/5`, no `LOOP_DETECTED`, no premature ChatGPT return) | **NOT TESTED** |
+| 2 | `"Open Calculator and calculate 572 multiplied by 36."` | ChatGPT Bridge & FreeAi | `20592` verified via native keypad after Clear & target restore (no digit-5 missing) | **NOT TESTED** |
+| 3 | Repeat #2 when `572×36 = 20592` is already shown | ChatGPT / FreeAi | Reuses verified existing state without needless Clear | **NOT TESTED** |
+| 4 | `"Open Battery settings and tell me my battery percentage."` | ChatGPT / FreeAi | Opens Battery (`com.oplus.battery` or Settings), speaks %; `PARTIALLY_COMPLETED` if page fails | **NOT TESTED** |
+| 5 | `"Open Settings and tell me what you see."` (with `en-IN`) | FreeAi DeepSeek / GPT5 | Spoken in English (`en-IN`), French blocked if returned | **NOT TESTED** |
+| 6 | Check `ActionDiag` log output | Logcat / Diagnostics | Real `sem>0`, `actMs>0`, `gestMs`/`stabMs`/`verMs`, `aiMs` vs `cumAiMs`, `backend=native_android_api`, no `null->pkg` | **NOT TESTED** |
+| 7 | T11 Round Trip + Local multi-intent + EN/BN/HI math | ChatGPT / Local | Existing behavior & 1–14 ms local latency preserved | **NOT TESTED** |
+| 8 | Original Luimas Home chat & voice | Original | Completely unaffected | **NOT TESTED** |
+
+---
+
 ## Automated Build & JVM Unit Test Results (Phase 2.2)
 
 - **Rollback checkpoints:**

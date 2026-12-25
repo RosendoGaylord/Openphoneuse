@@ -31,3 +31,9 @@ Luimas maintains **three completely independent AI systems**:
 - **`LOCAL_ONLY`:** executes supported local sub-intents and reports `PARTIALLY_COMPLETED` (if ≥1 succeeded) or `FAILED` (if 0 succeeded), explicitly listing unresolved clauses with zero external AI calls.
 - **`FREEAI_BACKGROUND`:** never switches to ChatGPT; `forceChatGPTLoop` strictly means skip local fast-path.
 - **`ORIGINAL_LUIMAS`:** remains completely independent and untouched.
+
+## Phase 3.3 Provider-Independent Execution Guarantees
+
+- **Shared stabilization & scroll engine:** Both ChatGPT Bridge and FreeAi execute through the identical `BridgeEventBus` + `ScrollController` + `GoalLedger` pipeline (eliminating the shared 3rd-scroll `LOOP_DETECTED` failure across providers).
+- **`LanguagePolicy`:** Effective BCP-47 speech language (`en-IN`, `en-US`, `bn-IN`, `hi-IN`, or explicit override) is injected into both initial and follow-up prompts across all providers; `SPEAK` rejects clear language mismatches (e.g., unintended French from DeepSeek on English tasks).
+- **Per-turn vs cumulative AI latency:** `ActionDiagnosticRecord` now reports both `aiMs` (per turn) and `cumAiMs` (session total).

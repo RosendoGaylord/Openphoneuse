@@ -184,3 +184,16 @@ Additional strict read-only Shizuku allowlist entries (`ShizukuCommandValidator`
 - `ip addr`
 
 Shell output is bounded (`16 KB` preview), redacted, and treated strictly as untrusted data.
+
+## Phase 3.3 Protocol Additions & Schema Updates
+
+| Action | Allowed Parameters | Validation Rules | Sensitive Gate |
+| --- | --- | --- | --- |
+| `open_settings` | `destination` (string, required) | Must match `battery\|wifi\|bluetooth\|display\|sound\|storage\|apps\|location\|accessibility\|notifications\|about\|root` | Confirmation required for `accessibility` |
+| `scroll` _(updated)_ | `direction*` (`up\|down\|left\|right`), `amount?` (int `1..10`), `slow?` (bool) | Executes bounded sequence locally with per-step verification | Safe |
+
+Additional Phase 3.3 protocol behaviors:
+- **Goal-aware `task_complete`:** Treated as a completion request, never proof. If `GoalLedger` has unverified required subgoals (and budget allows), the loop returns a bounded `INCOMPLETE_SUBGOALS` correction.
+- **`TASK_FAILED` verification stage:** Always records `VerificationStage.FAILED` (never `TARGET_STATE_ACHIEVED`), resolving to `PARTIALLY_COMPLETED` when verified subgoals exist.
+- **`GO_HOME` / `HOME` verification:** Verifies launcher foreground package rather than generic screen change.
+- **Language guard (`SPEAK`):** Rejects mismatched scripts/French markers for English tasks with `LANGUAGE_MISMATCH`.
