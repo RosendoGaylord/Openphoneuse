@@ -377,8 +377,13 @@ class Phase2BridgeTest {
 
         val homeCmd = BridgeCommand("LUIMAS_V1", "hm1", "go_home")
         assertEquals(
-            VerificationVerdict.VERIFIED,
+            VerificationVerdict.FAILED,
             ActionVerifier.verify(homeCmd, BridgeAction.GO_HOME, okOutcome, before, after).verdict,
+        )
+        val launcherAfter = screenState("com.android.launcher", hash = 25, compressed = "home")
+        assertEquals(
+            VerificationVerdict.VERIFIED,
+            ActionVerifier.verify(homeCmd, BridgeAction.GO_HOME, okOutcome, before, launcherAfter).verdict,
         )
 
         val browserAfter = screenState("com.android.chrome", hash = 30, compressed = "search")
