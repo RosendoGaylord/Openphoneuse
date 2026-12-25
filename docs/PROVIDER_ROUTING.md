@@ -22,3 +22,12 @@ Luimas maintains **three completely independent AI systems**:
 - **Privacy-sensitive task guard**: tasks mentioning passwords, OTPs, bank/UPI/payments, card numbers, Aadhaar/passport, API keys, tokens, medical or tax info refuse automatic routing to third-party FreeAi.
 - **No action replay on fallback**: provider fallback uses `LoopCheckpoint` history so previously executed device actions are never repeated.
 - **Observability snapshot** (`RoutingObservabilitySnapshot`): tracks `selectedProvider`, `selectionReason`, `executionBackend`, `usedAi`, `aiCycles`, `corrections`, `fallbacks`, per-stage timings (`promptInsertMs`, `aiResponseMs`, `appLaunchMs`, `shellExecMs`, `screenCaptureMs`, `verificationMs`, `totalDurationMs`), `finalForeground`, `finalStatus`, and `verificationStage`.
+
+
+## Phase 3.2 Routing & Escalation Updates
+
+- **Fully local multi-intent tasks** stay entirely local (`0` AI cycles, `0` UI dumps for native queries).
+- **Mixed local + AI tasks:** supported local sub-intents execute once and are summarized as completed context; **only** unresolved clauses escalate to the selected permitted AI provider (never replaying already-completed side effects!).
+- **`LOCAL_ONLY`:** executes supported local sub-intents and reports `PARTIALLY_COMPLETED` (if ≥1 succeeded) or `FAILED` (if 0 succeeded), explicitly listing unresolved clauses with zero external AI calls.
+- **`FREEAI_BACKGROUND`:** never switches to ChatGPT; `forceChatGPTLoop` strictly means skip local fast-path.
+- **`ORIGINAL_LUIMAS`:** remains completely independent and untouched.

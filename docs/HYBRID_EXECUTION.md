@@ -36,3 +36,26 @@ Luimas's experimental bridge routes tasks across five independent backends, choo
 - Non-launcher delegated activities (like `com.oplus.battery`) are restored via Shizuku `am start -n <pkg>/<act>` when `getLaunchIntentForPackage` returns `null`, falling back to the parent target (`com.android.settings`).
 - `BridgeActionExecutor` removes `OPEN_APP` / `SEARCH_WEB` from pre-action snapshot capture, adds a 450 ms snapshot cache (invalidated on mutating actions), and never falls back to Shizuku `uiautomator dump` when `ownAppInFront == true` or `allowShizukuFallback == false`.
 - `ShizukuExecutor.dumpUiXml()` now tries `uiautomator dump --compressed /data/local/tmp/luimas_ui.xml` first instead of wasting ~4 s on `/dev/tty`.
+
+
+## Phase 3.2 — Multi-Intent Planning, Multilingual Math & Navigation Reliability
+
+- **Pre-Phase-3.2 rollback tag:** `checkpoint-pre-phase32-ad12e2e`
+- **Multi-intent planner (`MultiIntentPlanner.kt`):**
+  - Replaces single first-match local routing with structured typed `SubIntent` extraction (`DeviceInfoQuery`, `OpenSettings`, `OpenApp`, `Calculate`, `WebSearch`, `SimpleControl`, `Unresolved`).
+  - Fixes `"Tell me my current battery percentage, available RAM, free storage space, and Android version."` — runs all 4 independent read-only native queries concurrently via `coroutineScope`/`async`, aggregates in order, speaks combined result once, and emits honest `ActionDiagnosticRecord` logs.
+  - Preserves unmatched clauses as `SubIntent.Unresolved` instead of silently dropping them; mixed commands execute local parts once and escalate only unresolved portions (or report `PARTIALLY_COMPLETED` in `LOCAL_ONLY`).
+- **Multilingual safe arithmetic (`MultilingualArithmetic`):**
+  - English (`plus`, `minus`, `multiplied by`, `times`, `into`, `divided by`, `over`, spoken number words), Bengali (`যোগ`, `বিয়োগ`, `গুণ`, `ভাগ`, digits `০–৯`), Hindi (`जोड़`, `घटा`, `गुणा`, `भाग`, digits `०–९`), symbols, decimals, parentheses, negatives, precedence.
+  - Answer-only math calculates locally without opening Calculator; explicit `"Open Calculator and calculate ..."` uses the verified native keypad path.
+- **Honest completion & step accounting:**
+  - Adds `AutonomousLoopState.PARTIALLY_COMPLETED` and subgoal counters (`requested`, `recognized`, `completed`, `verified`, `failed`, `unresolved`).
+  - Every executed local intent calls `TaskSessionManager.admitCommand(...)` so session step counts match UI `Step=N`.
+- **Settings / Battery navigation fix:**
+  - Adds `BridgeActionExecutor.openSettingsDestination(...)` using standard Android Settings intents (`ACTION_POWER_USAGE_SUMMARY`, etc.) with OEM delegation support (`com.oplus.battery`) and Accessibility fallback.
+  - Fixes `SemanticScreenBuilder.findSemanticNode()` to prefer non-editable clickable result rows over an editable search box whose text matches the query.
+  - Adds `awaitSearchResultsReady()` bounded event-driven wait after typing into search inputs.
+- **Clock-invariant progress & diagnostics (`ActionLevelLog.kt`, `AdaptiveBudget.kt`):**
+  - `ProgressClassifier` strips volatile clock/percentage strings so status-bar churn never counts as progress.
+  - `AdaptiveBudget` tracks `lastExtensionReason` and clarifies soft-limit vs hard-limit vs no-progress stops.
+  - Privacy-safe `ActionDiagnosticRecord` logs every local and AI action (zero bearer tokens or secrets).

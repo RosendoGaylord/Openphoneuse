@@ -288,3 +288,11 @@ original `AppGraph`, Home Screen chat/voice, authentication, AI providers, `Agen
   privacy-sensitive task guards, no silent mode switching, and observability metrics. See [PROVIDER_ROUTING.md](PROVIDER_ROUTING.md).
 - **Preservation:** Original Luimas chat/voice, ChatGPT Subscription auth, OpenAI/Claude/Gemini/Grok/Other
   providers, `AgentLoop`, `AndroidTextEntry`, and `AccessibilityTreeReader` remain untouched.
+
+
+## Phase 3.2 — Structured Multi-Intent & Honest Completion Architecture
+
+- **`MultiIntentPlanner.kt` & `MultilingualArithmetic`:** Replaces first-match regex routing with typed `SubIntent` lists supporting English, Bengali, and Hindi math plus standard Android Settings destination intents.
+- **`ActionLevelLog.kt`:** Adds privacy-safe `ActionDiagnosticRecord` (redacted, zero secrets) and clock/percentage-invariant `ProgressClassifier`.
+- **`AutonomousBridgeLoop.kt`:** Adds `PARTIALLY_COMPLETED`, subgoal accounting (`requested`, `recognized`, `completed`, `verified`, `failed`, `unresolved`), concurrent read-only native query execution, synchronized `TaskSessionManager` step accounting, and mixed local+AI escalation without replaying completed actions.
+- **`SemanticScreenBuilder.kt` & `BridgeActionExecutor.kt`:** Prioritizes non-editable clickable result rows over editable search inputs, adds standard Android Settings intent opening with OEM cross-package verification, and waits event-driven for search results after text entry.

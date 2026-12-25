@@ -172,3 +172,29 @@ All 14 observed ChatGPT prompt insertions and sends succeeded with zero AI corre
 | Q | Original Luimas voice assistant & provider settings regression | NOT TESTED |
 | R | Cold-start and warm-start performance comparison | NOT TESTED |
 | S | Android process restart and worker reconnection behavior | NOT TESTED |
+
+
+## Phase 3.1 Hotfix Confirmed Physical Evidence (OnePlus 12R, commit `ad12e2e`)
+
+- FreeAi Background: **37/37** observed requests returned successfully; zero unexpected ChatGPT requests or fallbacks.
+- Local app opening: **825 ms**; Local Chrome search: **1,058 ms**; Local Calculator (`256 * 48`): **3,866 ms**.
+- Individual battery/RAM/storage/Android version queries: **~80–150 ms** with confirmed spoken output.
+- FreeAi Settings read: **7,299 ms**; FreeAi Calculator: **16,062 ms**; FreeAi Chrome search: **21,794 ms**.
+- Issues confirmed and addressed in Phase 3.2:
+  1. Multi-intent query dropped RAM/storage/Android version and reported `COMPLETED` in ~117 ms.
+  2. `"Calculate 256 multiplied by 48 and tell me the answer."` failed `LOCAL_ONLY_NO_AI`.
+  3. Battery settings navigation failed after Settings search because the editable search box matched `target_text="Battery"`.
+  4. `TaskSessionManager` reported `0 steps` while UI reported `Step=1` for local info queries.
+
+## Phase 3.2 Physical Device Regression Checklist (Pending)
+
+> Status: **NOT TESTED** on physical OnePlus 12R yet.
+
+1. `"Tell me my current battery percentage, available RAM, free storage space, and Android version."` → all 4 returned & spoken, `COMPLETED`, `Step=4`, `aiCycles=0`.
+2. `"Tell me my battery percentage and summarize my latest email."` in `LOCAL_ONLY` → `PARTIALLY_COMPLETED`, battery returned, email clause marked unresolved, `0` AI calls.
+3. `"Calculate 256 multiplied by 48 and tell me the answer."` in `LOCAL_ONLY` → `12288` locally spoken **without** opening Calculator.
+4. `"Open Calculator and calculate 256 * 48"` → Calculator opens, native keypad verifies `12288`.
+5. Bengali / Hindi math (`"২৫৬ গুণ ৪৮"`, `"२५६ गुणा ४८"`) → `12288` locally.
+6. `"Open Battery settings and tell me my battery percentage."` → Battery page (`com.oplus.battery`) actually opened & verified **plus** battery % reported; if page fails, reports `PARTIALLY_COMPLETED` (not `COMPLETED`).
+7. Confirm **ActionDiag** logs appear in Diagnostic Logs with `sess=`, `action=`, `backend=`, `verify=`, `prog=`, `budget=`, and **zero** bearer tokens.
+8. Confirm `FREEAI_BACKGROUND` never opens ChatGPT and original Luimas Home Screen voice/chat remains intact.

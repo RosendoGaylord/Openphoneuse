@@ -221,3 +221,15 @@ Ask for only the relevant phone checks. Do not request all of these every turn.
 - **Fix:** Added `AutonomousTurnCoordinator`, provider-independent `AutonomousAiTransport` hooks in `AutonomousBridgeLoop`, explicit `executionMode` propagation from `BridgeGraph`/`ChatGPTBridgeScreen`, `forceChatGPTLoop` restricted to skip-local-only, active provider/count/fallback diagnostics in UI & logs, and Bearer Token masking (`PasswordVisualTransformation` + `Show`/`Hide`).
 - **Automated verification:** **2,073** JVM tests (0 fail, 0 err, 1 skip; **94/94** bridge), **9/9** Node.js tests, `:app:lintDebug` PASS, debug APK SHA-256 `19fcc44915c29ddf84dbabeed32b4a7a1b398612965ca30a3893d0bdeb3b6092`.
 - **Physical verification:** **PENDING** user re-test of the new APK on OnePlus 12R (`FREEAI_BACKGROUND` `"Open Settings and tell me what you see."` without opening ChatGPT).
+
+
+### Phase 3.2 — Intelligent Execution, Multi-Intent Planning & Reliability
+- **Rollback tag before Phase 3.2:** `checkpoint-pre-phase32-ad12e2e`
+- **Confirmed physical evidence (pre-fix `ad12e2e`):** FreeAi **37/37** requests ok (no ChatGPT hijack); local open app `825 ms`, local Chrome `1,058 ms`, local Calculator `3,866 ms`, single device info `~80–150 ms`.
+- **Root causes fixed:**
+  1. First-match `HybridExecutionRouter` dropped RAM/storage/Android version from multi-intent prompts → replaced with typed `MultiIntentPlanner` running independent read-only native queries concurrently and preserving unresolved clauses.
+  2. `calculateRegex` rejected trailing answer clauses and lacked Bengali/Hindi → added `MultilingualArithmetic` (EN/BN/HI + `০–৯` / `०–९` digits + spoken English numbers + safe recursive-descent eval) distinguishing answer-only math from explicit Calculator UI.
+  3. `SemanticScreenBuilder.findSemanticNode()` let editable search boxes hijack clicks on matching search results (e.g. `"Battery"`) → prefers non-editable clickable result rows + added standard Android Settings intents (`openSettingsDestination`) with OEM delegation (`com.oplus.battery`) + `awaitSearchResultsReady()`.
+  4. `TaskSessionManager` reported `0 steps` for local device info queries & loop lacked `PARTIALLY_COMPLETED` → every local sub-intent calls `admitCommand()`, added `PARTIALLY_COMPLETED` + subgoal counters, clock-invariant `ProgressClassifier`, `AdaptiveBudget.lastExtensionReason`, and redacted `ActionDiagnosticRecord` logging.
+- **Automated verification:** **2,083** JVM tests (0 fail, 0 err, 1 skip; **104/104** bridge), **9/9** Node.js FreeAi tests, `:app:lintDebug` PASS, debug APK SHA-256 `69acbe7d6441a37112fe52e0be0982eefc7b2ec29c0c753b485f05b57a1e84e7` (`181 MB`, debug-signed).
+- **Physical verification:** **PENDING** OnePlus 12R regression checklist in [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md).
