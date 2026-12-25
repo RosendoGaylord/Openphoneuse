@@ -50,6 +50,15 @@ class BridgePrefs(context: Context) {
             prefs.edit().putString(KEY_VOICE_LANG_TAG, value.trim().ifBlank { "en-IN" }).apply()
         }
 
+    var executionMode: ExecutionMode
+        get() {
+            val raw = prefs.getString(KEY_EXECUTION_MODE, ExecutionMode.INTELLIGENT_AUTO.name).orEmpty()
+            return ExecutionMode.entries.firstOrNull { it.name == raw } ?: ExecutionMode.INTELLIGENT_AUTO
+        }
+        set(value) {
+            prefs.edit().putString(KEY_EXECUTION_MODE, value.name).apply()
+        }
+
     companion object {
         private const val PREFS_NAME = "luimas_bridge_prefs"
         private const val KEY_CONVERSATION_ID = "dedicated_conversation_id"
@@ -58,6 +67,7 @@ class BridgePrefs(context: Context) {
         private const val KEY_MAX_STEPS = "max_autonomous_steps"
         private const val KEY_SPEAK_PROGRESS = "speak_progress"
         private const val KEY_VOICE_LANG_TAG = "voice_language_tag"
+        private const val KEY_EXECUTION_MODE = "execution_mode"
 
         private val convUrlRegex = Regex("""chatgpt\.com/c/([a-zA-Z0-9\-]{6,128})""")
         private val convIdRegex = Regex("""^[a-zA-Z0-9\-]{6,128}$""")

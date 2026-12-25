@@ -44,6 +44,12 @@ object BridgeGraph {
         private set
     lateinit var prototypeRunner: PrototypeTaskRunner
         private set
+    lateinit var freeAiPrefs: com.phoneuse.bridge.freeai.FreeAiPrefs
+        private set
+    lateinit var freeAiProvider: com.phoneuse.bridge.freeai.FreeAiProvider
+        private set
+    lateinit var aiProviderRouter: AiProviderRouter
+        private set
 
     fun get(context: Context): BridgeGraph {
         if (!initialized) {
@@ -61,6 +67,9 @@ object BridgeGraph {
                     errorRecoveryManager = ErrorRecoveryManager()
                     nativeInfoBackend = NativeDeviceInfoBackend(app, appResolver)
                     structuredShellBackend = StructuredShellBackend(shizukuManager)
+                    freeAiPrefs = com.phoneuse.bridge.freeai.FreeAiPrefs(app)
+                    freeAiProvider = com.phoneuse.bridge.freeai.FreeAiProvider(freeAiPrefs, securityManager = securityManager)
+                    aiProviderRouter = AiProviderRouter()
                     bridge = ChatGPTCommunicationBridge(
                         context = app,
                         accessibilityExecutor = accessibilityExecutor,

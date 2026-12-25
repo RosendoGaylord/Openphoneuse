@@ -110,6 +110,7 @@ fun ChatGPTBridgeScreen(
     var forceChatGptLoop by remember { mutableStateOf(false) }
     var speakProgress by remember { mutableStateOf(graph.prefs.speakProgress) }
     var selectedLang by remember { mutableStateOf(graph.prefs.voiceLanguageTag) }
+    var executionMode by remember { mutableStateOf(graph.prefs.executionMode) }
     var voicePartial by remember { mutableStateOf("") }
     var isListening by remember { mutableStateOf(false) }
 
@@ -706,6 +707,16 @@ fun ChatGPTBridgeScreen(
                 )
             }
         }
+
+        Spacer(Modifier.height(12.dp))
+        FreeAiSetupCard(
+            graph = graph,
+            selectedMode = executionMode,
+            onModeChanged = {
+                executionMode = it
+                graph.prefs.executionMode = it
+            },
+        )
 
         Spacer(Modifier.height(12.dp))
         TerminalDiagnosticsCard(graph = graph, shizukuStatus = shizukuStatus)
