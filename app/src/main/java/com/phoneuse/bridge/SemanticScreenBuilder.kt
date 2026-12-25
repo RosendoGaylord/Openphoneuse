@@ -408,10 +408,18 @@ object SemanticScreenBuilder {
         }
         if (!targetText.isNullOrBlank()) {
             val needle = targetText.trim().lowercase(Locale.ROOT)
+            val nonEditable = all.filter { !it.node.editable }
+            // Prefer non-editable exact/clickable result rows so typing "Battery" in a search bar
+            // never causes a follow-up click("Battery") to hit the search input itself!
+            pick(nonEditable.firstOrNull { it.clickableParent != null && it.node.text?.trim()?.lowercase(Locale.ROOT) == needle })?.let { return it }
+            pick(nonEditable.firstOrNull { it.node.text?.trim()?.lowercase(Locale.ROOT) == needle })?.let { return it }
+            pick(nonEditable.firstOrNull { it.node.contentDescription?.trim()?.lowercase(Locale.ROOT) == needle })?.let { return it }
+            pick(nonEditable.firstOrNull { it.clickableParent != null && it.node.text?.lowercase(Locale.ROOT)?.contains(needle) == true })?.let { return it }
+            pick(nonEditable.firstOrNull { it.node.text?.lowercase(Locale.ROOT)?.contains(needle) == true })?.let { return it }
+            pick(nonEditable.firstOrNull { it.node.contentDescription?.lowercase(Locale.ROOT)?.contains(needle) == true })?.let { return it }
+            // Only fall back to editable nodes if nothing else matched.
             pick(all.firstOrNull { it.node.text?.trim()?.lowercase(Locale.ROOT) == needle })?.let { return it }
-            pick(all.firstOrNull { it.node.contentDescription?.trim()?.lowercase(Locale.ROOT) == needle })?.let { return it }
             pick(all.firstOrNull { it.node.text?.lowercase(Locale.ROOT)?.contains(needle) == true })?.let { return it }
-            pick(all.firstOrNull { it.node.contentDescription?.lowercase(Locale.ROOT)?.contains(needle) == true })?.let { return it }
         }
         if (index != null) {
             val actionable = all.mapNotNull { it.node.takeIf { n -> n.isActionable } }

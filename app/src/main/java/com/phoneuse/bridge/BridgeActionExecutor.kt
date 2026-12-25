@@ -436,7 +436,22 @@ class BridgeActionExecutor(
                         ownAttempt
                     }
                 } else {
-                    bridge.accessibilityExecutor.typeTextWithWait(text, targetHint = hint, resourceId = resId, index = intVal("index"))
+                    val typed = bridge.accessibilityExecutor.typeTextWithWait(text, targetHint = hint, resourceId = resId, index = intVal("index"))
+                    val looksLikeSearch = hint?.contains("search", ignoreCase = true) == true ||
+                        resId?.contains("search", ignoreCase = true) == true
+                    if (typed.ok && looksLikeSearch) {
+                        val ready = awaitSearchResultsReady(expectedTargetPackage ?: currentPkg, before?.structuralHash ?: 0, timeoutMs = 1_800L)
+                        if (ready != null) {
+                            readStateForAfter = ready
+                            typed.copy(
+                                data = typed.data + mapOf(
+                                    "search_results_ready" to "true",
+                                    "captured_package" to (ready.packageName ?: ""),
+                                    "screen_preview" to bridge.securityManager.redactSensitiveScreenText(ready.compressedText),
+                                ),
+                            )
+                        } else typed
+                    } else typed
                 }
             }
 
@@ -962,4 +977,105 @@ class BridgeActionExecutor(
         durationMs = info.durationMs,
         data = info.fields + ("source" to info.source) + ("capability" to info.capability),
     )
+
+    /**
+     * Opens a recognized Settings destination via standard Android Settings intents first
+     * (supporting OEM delegation like `com.android.settings` -> `com.oplus.battery`), then
+     * falls back to Accessibility scroll-and-click if no intent resolves or opens the target.
+     */
+    suspend fun openSettingsDestination(dest: SettingsDestination): BridgeActionOutcome {
+        val start = System.currentTimeMillis()
+        invalidateSnapshotCache()
+
+        // 1. Standard Android Settings intent fast-path (no hardcoded coordinates, no OEM-only package names!).
+        for (action in dest.intentActions) {
+            val intent = Intent(action).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val resolved = intent.resolveActivity(context.packageManager)
+            if (resolved == null) continue
+            val launched = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+            if (!launched) continue
+            val expectedPkg = resolved.packageName
+            val after = bridge.accessibilityExecutor.awaitForegroundPackage(expectedPkg, timeoutMs = 2_800L)
+            val obsPkg = after.packageName
+            val accepted = obsPkg == expectedPkg ||
+                obsPkg == BridgeConstants.SETTINGS_PACKAGE ||
+                (obsPkg != null && TargetNavigationTracker.classifyTransition(
+                    BridgeConstants.SETTINGS_PACKAGE, obsPkg, "open_app", dest.label, context.packageName,
+                ).first == TransitionClassification.AUTHORIZED_DELEGATION)
+            if (accepted && obsPkg != null) {
+                val snap = captureTargetScreen(expectedPackage = obsPkg, maxElements = 50, maxChars = 1_200, allowShizukuFallback = false)
+                val previewLow = snap?.compressedText?.lowercase(Locale.ROOT).orEmpty()
+                val destVerified = dest.key == "root" ||
+                    obsPkg.contains(dest.key, ignoreCase = true) ||
+                    dest.expectedKeywords.any { previewLow.contains(it) }
+                return BridgeActionOutcome(
+                    ok = destVerified,
+                    backend = ExecutionBackend.ACCESSIBILITY,
+                    message = if (destVerified) {
+                        "Opened ${dest.label} settings ($obsPkg) via $action"
+                    } else {
+                        "Launched $action ($obsPkg) but ${dest.label} destination keywords not confirmed"
+                    },
+                    errorCode = if (destVerified) null else "DESTINATION_UNVERIFIED",
+                    durationMs = System.currentTimeMillis() - start,
+                    data = mapOf(
+                        "foreground_package" to obsPkg,
+                        "captured_package" to (snap?.packageName ?: obsPkg),
+                        "intent_action" to action,
+                        "destination_verified" to destVerified.toString(),
+                        "screen_preview" to (snap?.compressedText.orEmpty()),
+                    ),
+                )
+            }
+        }
+
+        // 2. Fallback: open Settings root and use semantic scroll-and-click (which skips editable search boxes!).
+        val rootOpen = if (bridge.accessibilityExecutor.isAvailable()) {
+            bridge.accessibilityExecutor.openApp(BridgeConstants.SETTINGS_PACKAGE)
+        } else {
+            launchViaContext(BridgeConstants.SETTINGS_PACKAGE)
+        }
+        if (!rootOpen.ok) return rootOpen
+        if (dest.key == "root") return rootOpen
+        bridge.accessibilityExecutor.awaitForegroundPackage(BridgeConstants.SETTINGS_PACKAGE, timeoutMs = 2_800L)
+        val clickRes = executeScrollAndClick(
+            expectedPkg = BridgeConstants.SETTINGS_PACKAGE,
+            targetText = dest.label,
+            contentDesc = dest.label,
+            resourceId = null,
+            direction = "down",
+            maxScrolls = 5,
+        )
+        val finalFg = bridge.accessibilityExecutor.foregroundPackage()
+        return clickRes.copy(
+            durationMs = System.currentTimeMillis() - start,
+            data = clickRes.data + ("foreground_package" to finalFg.orEmpty()) + ("fallback" to "scroll_and_click"),
+        )
+    }
+
+    /** Event-driven bounded wait for search results to appear after typing into a search input. */
+    suspend fun awaitSearchResultsReady(expectedPkg: String?, beforeHash: Int, timeoutMs: Long = 1_800L): BridgeScreenState? {
+        val start = System.currentTimeMillis()
+        ChatGPTResponseObserver.beginSession()
+        try {
+            while (System.currentTimeMillis() - start < timeoutMs) {
+                ChatGPTResponseObserver.awaitEventOrTimeout(240L)
+                val snap = captureTargetScreen(
+                    expectedPackage = expectedPkg,
+                    maxElements = 60,
+                    maxChars = 1_500,
+                    allowShizukuFallback = false,
+                    allowCache = false,
+                )
+                if (snap != null && snap.structuralHash != beforeHash && (snap.semanticSummary?.semanticNodes ?: 0) >= 2) {
+                    return snap
+                }
+            }
+        } finally {
+            ChatGPTResponseObserver.endSession()
+        }
+        return null
+    }
 }

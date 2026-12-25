@@ -429,7 +429,7 @@ fun ChatGPTBridgeScreen(
             if (loopSnap.parentTaskId.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "State=${loopSnap.state} · Mode=${loopSnap.executionMode.ifBlank { executionMode.name }} · Provider=${loopSnap.activeProvider.ifBlank { "-" }} · FreeAi=${loopSnap.freeAiRequests} · ChatGPT=${loopSnap.chatGptRequests} · Fallbacks=${loopSnap.fallbackCount} · Parent=${loopSnap.parentTaskId} · Step=${loopSnap.stepIndex}/${loopSnap.maxSteps} (ext=${loopSnap.budgetExtensions}) · AI Cycles=${loopSnap.aiCyclesCompleted} · Corrections=${loopSnap.correctionAttempts} · Target=${loopSnap.activeTargetPackage ?: "none"} · FinalFg=${loopSnap.finalForegroundPackage ?: "-"} · ${loopSnap.totalDurationMs}ms",
+                    "State=${loopSnap.state} · Mode=${loopSnap.executionMode.ifBlank { executionMode.name }} · Provider=${loopSnap.activeProvider.ifBlank { "-" }} · FreeAi=${loopSnap.freeAiRequests} · ChatGPT=${loopSnap.chatGptRequests} · Fallbacks=${loopSnap.fallbackCount} · Parent=${loopSnap.parentTaskId} · Step=${loopSnap.stepIndex}/${loopSnap.maxSteps} (ext=${loopSnap.budgetExtensions}) · Subgoals(ok=${loopSnap.completedSubgoals},ver=${loopSnap.verifiedSubgoals},fail=${loopSnap.failedSubgoals},unres=${loopSnap.unresolvedSubgoals}) · AI Cycles=${loopSnap.aiCyclesCompleted} · Corrections=${loopSnap.correctionAttempts} · Target=${loopSnap.activeTargetPackage ?: "none"} · FinalFg=${loopSnap.finalForegroundPackage ?: "-"} · ${loopSnap.totalDurationMs}ms",
                     color = c.textSub,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
