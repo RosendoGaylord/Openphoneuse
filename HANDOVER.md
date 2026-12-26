@@ -18,6 +18,52 @@ Updated 2026-12-22 IST · [Repository](https://github.com/RosendoGaylord/Openpho
 5. If explicitly asked for status, check once. On “Failed”, inspect the relevant failed job or the owner's error excerpt, isolate the first actionable error, fix in scope, test and follow the same one-push rule. On “Success”, give only the requested next step or short test list. Distinguish CI success from device behavior. Do not merge, publish, sign a release, add a large model or change the permission model without an explicit request.
 6. Keep the handover current alongside future substantive changes. Record the source SHA, relevant run link if already known, what was tested and the next unresolved issue. Avoid separate pushes just to update a build status.
 
+## ChatGPT Android Bridge — Phase 3.3.1 device-feedback reliability (26 December)
+
+- Base: `811b5b19bba8ec8288e32562245034689e84d8de` (`checkpoint-phase33`); retain original experimental branch and draft PR #5. Do not merge or publish.
+- OnePlus 12R Phase 3.3 hardware results reported by owner: Calculator 572×36=20592 (fresh and reused) and Battery page/47% spoken passed; FreeAi and LOCAL_ONLY scrolled to bottom physically but undercounted movement; ChatGPT Bridge reported premature boundary with a toolbar-only capture. DeepSeek repeated battery/speech in batches; Notes mistakenly wrote the body in title; Gmail saved draft but verifier did not confirm and repeated creation; browser playback was heard but not verified.
+- Phase 3.3.1 changes confined to experimental bridge: apply each executed batch child's real result to the ledger; count cumulative directional scrolls and distinguish true/uncertain boundaries; pause after target restore, reject transient sparse viewport and use post-gesture scrollability; explicit/wrapped no-click constraint for AI actions; stop already-completed or boundary-reached individual scroll requests; track root Settings app launch and actual catalog-resolved app launches; verify text against a uniquely identified editor with exact fresh field readback (never fall back to unrelated focus); classify search only when search readiness was observed; preserve partial session state; reduce text-bearing ActionDiag parameters; prefer the installed video app over guessed package, including recognized ReVanced/Vanced labels. Existing original Home/voice loop and worker code unchanged.
+- Verification: 13 new JVM regression cases added to Phase33ReliabilityTest; **not run locally** (Gradle distribution download denied by network; Android SDK absent). FreeAi worker Node tests **9/9 passed**; git diff --check passed. Full compile, tests, lint and APK are CI-pending at this change. **No physical device attached here**; device claims for Phase 3.3.1 remain NOT TESTED.
+- Limitations: generic note/email persistence and media playback still lack authoritative goal-specific completion proof. Prompts now request verification of existing saved records rather than creating duplicates; this is guidance, not guaranteed deduplication. Custom inaccessible editors may correctly refuse ambiguous text writes. TTS STARTED is not utterance completion. Scroll counts are verified movement, not number of attempted gestures; reaching bottom before five movements is partial, not a false full success. Full typed-text logging audit and Freefall-inspired unification remain later work.
+- Device retest after CI: five slow Settings scrolls across all three routes; genuine boundary versus more-below; DeepSeek Battery task without repeated speech; Settings screen description; exact note title/body; Gmail draft only (inspect Drafts, no send); Calculator fresh and reuse. Use non-private disposable test content. Keep developer settings UI unchanged until testing finishes.
+
+## ChatGPT Android Bridge — Phase 3.3 Unified Reliability & Stabilization (branch `experiment/chatgpt-android-bridge`)
+
+- **Rollback checkpoints:** `checkpoint-pre-phase33` → `f22fbe6` (Phase 3.2 CI `51807220961` GREEN) · Phase 3.3 tag: `checkpoint-phase33`.
+- **Architectural boundary preserved:** Original Luimas Home/voice/providers/`AgentLoop`, `AndroidTextEntry`, `AccessibilityTreeReader`, `ReadAloud`, ChatGPT Bridge auto-send/correlation/conversation reuse, FreeAi worker (`9/9` Node tests), Shizuku allowlist, Emergency Stop, confirmations, and fast local multi-intent/arithmetic remain intact.
+- **Phase 3.3 confirmed root causes & fixes:**
+  1. **Shared scroll `LOOP_DETECTED` across ChatGPT & FreeAi:** `AutonomousBridgeLoop` never passed `screenHash` to `admitCommand()`. Now passes `screenHash` + `allowIntentionalRepeat` (`TaskSessionManager.kt`), handles bounded local repeated scrolls (`amount=1..10, slow=bool`) via `ScrollController`, and strictly prioritizes matching scroll axis over container area.
+  2. **Stabilization & premature boundary/restore:** Added `BridgeEventBus` (`TYPE_VIEW_SCROLLED`, `TYPE_WINDOW_STATE_CHANGED`, `TYPE_WINDOWS_CHANGED`, non-SystemUI `TYPE_WINDOW_CONTENT_CHANGED`, hooked in `PhoneUseAccessibilityService.onAccessibilityEvent`) + `MonotonicClock`. Scroll never claims `BOUNDARY_REACHED` from one unchanged snapshot while `scroll_more=true`; navigation/scroll settle before capture and before returning to ChatGPT.
+  3. **Calculator partial keypad (`raw=96,vis=30,sem=7`, digit `5` missing):** `executeKeypadSequence` used 450 ms cached snapshots and single retry without post-Clear settling or Shizuku XML fallback. Now always uses `allowCache = false`, awaits ≥10 keypad buttons (`awaitCalculatorKeypadReady`), retries up to 3 fresh reads with Shizuku XML fallback, and reuses pre-existing exact expression+result state (`KeypadPlanner.screenMatchesExpressionAndResult`).
+  4. **Deterministic Settings & target tracking:** Added `open_settings(destination)` to single-source `BridgeActionRegistry`, `SecurityManager` (confirmation only for `accessibility`), `ActionVerifier`, and `TargetNavigationTracker` (`navigationActions` + OEM delegation `com.android.settings` → `com.oplus.battery`).
+  5. **Goal-aware verification & language policy:** Added `GoalLedger` (AI `task_complete` treated as request only; honest `PARTIALLY_COMPLETED` when Battery info + speech verify while page fails) and `LanguagePolicy` (blocks unintended French speech on English tasks, honors `en-IN`/`en-US`/`bn-IN`/`hi-IN` + explicit overrides, adds `TtsDeliveryState`).
+  6. **Diagnostic & verifier accuracy:** Fixed `sem=0` (JSON numeric primitives), `actMs=0` (`MonotonicClock`), `backend=none` (prefers `source`), false `FOREGROUND_CHANGED(null -> pkg)` (`previousTargetPackage`), `TASK_FAILED` logging `TARGET_STATE_ACHIEVED` (now `FAILED`), `go_home` passing while ChatGPT stayed foreground (now requires launcher package), and separated `perTurnAiMs` vs `cumulativeAiMs`.
+  7. **Regression-test catches:** Fixed `TargetNavigationTracker` missing `"open_settings"` delegation, `ScrollController` axis-vs-area scoring + clock-only label filtering, and `ProgressClassifier.semanticFingerprint` dropping single-line previews without a `pkg=` header.
+- **Verification (JVM / Node, no physical device attached here):**
+  - `:app:testDebugUnitTest`: **2,113 total** (**0 failures**, **0 errors**, 1 skipped; **134/134** `com.phoneuse.bridge.*`, incl. **30/30** `Phase33ReliabilityTest`).
+  - `node --test freeai-worker/test/worker.test.js`: **9/9 PASS**.
+  - `:app:lintDebug`: **PASS**.
+  - `:app:assembleDebug`: **PASS** (181 MB, SHA-256 `bd38f0289aa5c7c31ee3797978213ba0a661fbc18c317b896ec4c59c952e407c`).
+- **Next step:** Run Phase 3.3 physical tests on OnePlus 12R (see [CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md)). All Phase 3.3 physical checks are **NOT TESTED** yet.
+
+## ChatGPT Android Bridge — Phase 2.2 Overhaul (branch `experiment/chatgpt-android-bridge`)
+
+- **Rollback checkpoints:**
+  - `checkpoint-pre-phase22-74c92fd` → `74c92fd` (docs head before Phase 2.2).
+  - `checkpoint-phase21-device-pass` → `5d930d1` (Task G physical PASS on OnePlus 12R: 3 cycles, 21.785 s, 4,277 chars).
+  - `checkpoint-phase2-d29064b` → `d29064b` · `checkpoint-chatgpt-t11-pass-82fad3b` → `82fad3b`.
+- **Architectural boundary preserved:** Original Luimas system (Home Screen chat/voice, ChatGPT Subscription auth, OpenAI/Claude/Gemini/Grok/Other providers, `AgentLoop`, `AccessibilityTreeReader`, `AndroidTextEntry`, memory, settings) is untouched. No FreeAi / unified router implemented yet (deferred to Phase 2.3 after device verification).
+- **Phase 2.2 confirmed root causes & fixes (all isolated in `com.phoneuse.bridge.*`):**
+  1. **Target window & truncated previews (Test E / 136 vs 22 nodes):** `AccessibilityTreeReader` includes `TYPE_SYSTEM` windows, and `BridgeActionExecutor` passed `maxNodes = 200` raw nodes + `.take(1200)`/`.take(500)` mid-line truncation. Added `SemanticScreenBuilder` (excludes status bar/System UI, preserves interactive dialogs, reads full `MAX_NODES = 3000`, emits line-intact viewport semantic previews with `raw/vis/sem/shown` counts, actionable-parent lookup, and Shizuku semantic XML parsing).
+  2. **Calculator package guessing & state persistence (Test B):** Reused existing `PhoneIndex` via `BridgeAppResolver` to inject only relevant installed apps into prompts (resolving `com.oneplus.calculator` directly). Added `KeypadPlanner` + `enter_keypad_sequence` to press native keypad buttons and verify calculated numeric results instead of relying on fragile `ACTION_SET_TEXT` formula mutations.
+  3. **Browser search premature `UNCERTAIN` & composer `EMPTY_FIELD` (Test C):** Replaced fixed 450 ms wait with event-driven `awaitBrowserSearchReady()` (up to 4.5 s). Added bounded 2-attempt ChatGPT composer recovery (fresh focus + `ACTION_SET_TEXT`, then guarded clipboard paste for non-sensitive prompts) + anti-duplicate chat-history send post-check while keeping `AndroidTextEntry` intact.
+  4. **Local scroll-and-click, multi-action batch & adaptive budget (Test E / latency):** Added `scroll_and_click` (max 6 local scrolls with hash boundary detection), `execute_batch` (1..8 independently validated/gated sub-commands, no nesting), and `AdaptiveBudget` (initial 6, progress-aware +2 extensions up to hard max, overall timeout, no-progress stop, final reserved step).
+  5. **Honest verification & session failure semantics:** Added `VerificationStage` (`DISPATCHED`, `ACCEPTED`, `UI_CHANGED`, `TARGET_STATE_ACHIEVED`, `UNCERTAIN`, `FAILED`) in `ActionVerifier` and `failActive()` in `TaskSessionManager` (fixing failures previously logged as completed).
+  6. **Final target-app restoration:** `AutonomousBridgeLoop` restores `activeTargetPackage` on exit when currently inside ChatGPT (respecting cancellation/manual switch).
+  7. **Screenshot limitation:** Shizuku `captureScreenshot()` remains behind a tested interface; this Accessibility bridge cannot attach raw images to `com.openai.chatgpt` directly, so no image transmission is faked.
+- **Verification (JVM, no physical device attached here):** Complete `:app:testDebugUnitTest` passed **2,049 total tests** (**0 failures**, **0 errors**, 1 skipped; **70/70** in `com.phoneuse.bridge.*`, incl. 19/19 new `Phase22ReliabilityTest`). `:app:assembleDebug` passed (181 MB debug-signed, SHA-256 `482ddc1b3eb7a427bfeb4be14f812a82095f69b2b185fb73dd83ee7ddf1c0eef`).
+- **Next step:** Run Phase 2.2 OnePlus 12R physical Test Plan **A–H** (see [CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md)). Do not claim physical-device PASS until verified on handset.
+
 ## Hands-free workflows · 22 December
 
 - Based on successful [CI #47 source](https://github.com/RosendoGaylord/Openphoneuse/commit/134b47ab2d31152ccf6b714cb95897809114564e). The new code still needs CI and device testing. A focused Kotlin harness passed 22 tests with Android SDK classes and stubbed workflow dependencies. It does not exercise Compose, the real device, Google accounts or third-party apps.
@@ -160,3 +206,58 @@ Ask for only the relevant phone checks. Do not request all of these every turn.
 - Use a real, ephemeral IPv4 loopback origin for pinned read-only model/runtime assets so nested workers and WASM can fetch without relying on WebView request interception. Random per-engine path; exact asset allowlist, same-origin CSP, no reply text or PCM over HTTP; private WebMessagePort remains the synthesis bridge. Existing localhost-only cleartext allowance is unchanged.
 - The old downloaded pack is retained. A completed preview is required before the engine is considered ready; the verification is scoped to the engine revision and WebView version. Failed synthesis invalidates it; normal voice input uses system/Kokoro until verified. Preview initialization errors are surfaced, and live voice resumes listening after a speech timeout.
 - Android device verification pending: open Voice Studio, preview Bengali Satvik and Charvi, confirm Ready and audio, select a voice, test a Bengali live command, switch to Kokoro and System. Check cold start and restart. Do not claim native Mithi: inference remains on-device WASM/WebView.
+
+## Experimental ChatGPT Android Communication Bridge · 24 December
+
+- **Branch:** `experiment/chatgpt-android-bridge` (branched from `feature/local-task-memory` at `5460bc1`). **Do not merge into `main` or `feature/local-task-memory` until physical-device verification succeeds.**
+- **Scope:** Added an isolated, non-root experimental bridge targeting official unmodified `com.openai.chatgpt` without private API interception, token extraction, or external AI API keys. Preserves all existing Luimas features (including screenshot-based AI analysis, voice, routines, and memory).
+- **Modules added (`app/src/main/java/com/phoneuse/bridge/` + `aidl/` + `ui/bridge/`):**
+  - `BridgeProtocol.kt` & `CommandParser.kt` (`LUIMAS_V1` strict schema validation, allowlisted actions only, zero shell exposure)
+  - `SecurityManager.kt` & `TaskSessionManager.kt` (user-authorized sessions, `RiskGuard` confirmation gates, duplicate detection, loop prevention, Emergency Stop)
+  - `ChatGPTNodeInspector.kt` & `ChatGPTResponseObserver.kt` (heuristic composer/send/stop/message role/Voice Mode inspector + streaming stability observer)
+  - `ChatGPTCommunicationBridge.kt` & `ResultFeedbackManager.kt` (diagnostic suite T01–T12 + clipboard/Accessibility return path)
+  - `AccessibilityExecutor.kt`, `ShizukuExecutor.kt`, `VisionFallbackExecutor.kt`, `ActionVerifier.kt`, `ErrorRecoveryManager.kt`, `PrototypeTaskRunner.kt`, `BridgeGraph.kt`, `BridgeEventLog.kt`
+  - Optional Shizuku `UserService` (`dev.rikka.shizuku:api:13.1.5`, `IShizukuShellService.aidl`, `ShizukuShellService.kt`, `ShizukuCommandValidator.kt`, `ShizukuManager.kt`) — avoids deprecated `Shizuku#newProcess`; falls back cleanly to Accessibility Service when absent or disconnected.
+  - Diagnostics UI: **Settings → ChatGPT Bridge (Experimental)** (`ChatGPTBridgeScreen.kt`).
+- **Docs added:** [docs/CHATGPT_BRIDGE_FEASIBILITY.md](docs/CHATGPT_BRIDGE_FEASIBILITY.md), [docs/LUIMAS_V1_PROTOCOL.md](docs/LUIMAS_V1_PROTOCOL.md), [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Automated verification:** `:app:assembleDebug` succeeded (180 MB debug-signed APK, SHA-256 `ec237f9880fa01aae0d5b7466482f8466b6217d8838b9935b88cfe3e0ca8fabe`); `:app:testDebugUnitTest` passed **2,002 tests** (0 failures, 0 errors, 1 skipped; **23/23** new `com.phoneuse.bridge.*` tests).
+- **Physical device tests:** **NOT TESTED** on OnePlus 12R (Android 16) yet. Follow the checklist in `docs/CHATGPT_BRIDGE_TEST_REPORT.md` and copy redacted logs from the diagnostic screen.
+
+
+## Unified Upgrade Status (Phases 2.3, 2.4, 3.0 & 3.1)
+
+- **Rollback checkpoints:**
+  - `checkpoint-pre-unified-9d98ecc` (Phase 2.2 CI PASS baseline)
+  - `checkpoint-phase23-reliability` (`c04efdc` — dynamic `com.oplus.battery` tracking, Shizuku dump order & timeout fix, launcher tolerance, snapshot caching, TTS non-interruption)
+  - `checkpoint-phase24-hybrid` (`7f88969` — `NativeDeviceInfoBackend`, strict allowlisted `StructuredShellBackend`, `HybridExecutionRouter`, `LUIMAS_V1` read-only info actions, `TerminalDiagnosticsCard`)
+  - `checkpoint-phase30-freeai` (`freeai-worker/` bundle from actual uploaded `yiaho-cli.js`/`models.json`/`package.json` + loopback-only authenticated `FreeAiClient`/`FreeAiProvider` + `install-termux.sh`)
+  - `checkpoint-phase31-routing` (`AiProviderRouter` 5 execution modes, circuit breakers, privacy-sensitive task guard, `FreeAiSetupCard`, observability metrics)
+- **Automated verification:**
+  - Full JVM suite (`:app:testDebugUnitTest`): **2,066 tests**, 0 failures, 0 errors, 1 skipped (**87/87** `com.phoneuse.bridge.*` tests).
+  - Node.js FreeAi suite (`node --test freeai-worker/test/worker.test.js`): **9/9** passing.
+  - Lint (`:app:lintDebug`): **PASS**.
+  - Debug build (`:app:assembleDebug`): **PASS**, `181 MB` debug-signed APK, SHA-256 `eacf733178cb8d867be4477e1d360f8aa3a39f4bb623a4789ca50a20b929d179`.
+- **Signing:** Debug-signed (no `RELEASE_*` signing secrets configured on CI).
+- **Physical device verification:** Items **A–S** in [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md) and live Termux/`https://www.yiaho.com` FreeAi integration are **NOT TESTED** on physical hardware yet.
+- **New documentation:** [docs/HYBRID_EXECUTION.md](docs/HYBRID_EXECUTION.md), [docs/FREEAI_SETUP.md](docs/FREEAI_SETUP.md), [docs/PROVIDER_ROUTING.md](docs/PROVIDER_ROUTING.md), [freeai-worker/README.md](freeai-worker/README.md).
+
+
+### Phase 3.1 Hotfix — Autonomous Provider Routing Integration
+- **Rollback tag before fix:** `checkpoint-pre-hotfix-8e81bf9`
+- **Confirmed physical evidence (pre-fix `8e81bf9`):** FreeAi worker JSON round trip **PASS** (`network_json`, `12713 ms`, model `deepseek`), Native API ON, Shizuku READY, Termux installed — but `Run Goal` opened ChatGPT (`pt_dd9ebac7`, `req_6_13a9`, `PROVIDER_ROUTING_MISMATCH`).
+- **Root cause:** `BridgeGraph` instantiated `freeAiPrefs`, `freeAiProvider`, and `aiProviderRouter` without passing them into `AutonomousBridgeLoop`; `ChatGPTBridgeScreen` only passed `forceChatGPTLoop`, and `AutonomousBridgeLoop.runGoal()` hardcoded `bridge.ensureDedicatedOrExistingChatGPT()` + `bridge.sendMessageToChatGPT()`.
+- **Fix:** Added `AutonomousTurnCoordinator`, provider-independent `AutonomousAiTransport` hooks in `AutonomousBridgeLoop`, explicit `executionMode` propagation from `BridgeGraph`/`ChatGPTBridgeScreen`, `forceChatGPTLoop` restricted to skip-local-only, active provider/count/fallback diagnostics in UI & logs, and Bearer Token masking (`PasswordVisualTransformation` + `Show`/`Hide`).
+- **Automated verification:** **2,073** JVM tests (0 fail, 0 err, 1 skip; **94/94** bridge), **9/9** Node.js tests, `:app:lintDebug` PASS, debug APK SHA-256 `19fcc44915c29ddf84dbabeed32b4a7a1b398612965ca30a3893d0bdeb3b6092`.
+- **Physical verification:** **PENDING** user re-test of the new APK on OnePlus 12R (`FREEAI_BACKGROUND` `"Open Settings and tell me what you see."` without opening ChatGPT).
+
+
+### Phase 3.2 — Intelligent Execution, Multi-Intent Planning & Reliability
+- **Rollback tag before Phase 3.2:** `checkpoint-pre-phase32-ad12e2e`
+- **Confirmed physical evidence (pre-fix `ad12e2e`):** FreeAi **37/37** requests ok (no ChatGPT hijack); local open app `825 ms`, local Chrome `1,058 ms`, local Calculator `3,866 ms`, single device info `~80–150 ms`.
+- **Root causes fixed:**
+  1. First-match `HybridExecutionRouter` dropped RAM/storage/Android version from multi-intent prompts → replaced with typed `MultiIntentPlanner` running independent read-only native queries concurrently and preserving unresolved clauses.
+  2. `calculateRegex` rejected trailing answer clauses and lacked Bengali/Hindi → added `MultilingualArithmetic` (EN/BN/HI + `০–৯` / `०–९` digits + spoken English numbers + safe recursive-descent eval) distinguishing answer-only math from explicit Calculator UI.
+  3. `SemanticScreenBuilder.findSemanticNode()` let editable search boxes hijack clicks on matching search results (e.g. `"Battery"`) → prefers non-editable clickable result rows + added standard Android Settings intents (`openSettingsDestination`) with OEM delegation (`com.oplus.battery`) + `awaitSearchResultsReady()`.
+  4. `TaskSessionManager` reported `0 steps` for local device info queries & loop lacked `PARTIALLY_COMPLETED` → every local sub-intent calls `admitCommand()`, added `PARTIALLY_COMPLETED` + subgoal counters, clock-invariant `ProgressClassifier`, `AdaptiveBudget.lastExtensionReason`, and redacted `ActionDiagnosticRecord` logging.
+- **Automated verification:** **2,083** JVM tests (0 fail, 0 err, 1 skip; **104/104** bridge), **9/9** Node.js FreeAi tests, `:app:lintDebug` PASS, debug APK SHA-256 `69acbe7d6441a37112fe52e0be0982eefc7b2ec29c0c753b485f05b57a1e84e7` (`181 MB`, debug-signed).
+- **Physical verification:** **PENDING** OnePlus 12R regression checklist in [docs/CHATGPT_BRIDGE_TEST_REPORT.md](docs/CHATGPT_BRIDGE_TEST_REPORT.md).

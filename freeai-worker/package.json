@@ -1,0 +1,16 @@
+{
+  "name": "yiaho-cli",
+  "version": "1.1.0",
+  "description": "Original FreeAi/Yiaho interactive CLI + optional Luimas authenticated loopback background worker",
+  "main": "yiaho-cli.js",
+  "scripts": {
+    "start": "node yiaho-cli.js",
+    "worker": "node freeai-worker.js",
+    "test": "node --test test/worker.test.js"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "dependencies": {
+    "puppeteer-core": "^26.3.0"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "deepseek": {
+    "label": "🐳 DeepSeek V4.1 Flash",
+    "url": "https://www.yiaho.com/deepseek-gratuit-illimite/"
+  },
+  "gpt5": {
+    "label": "🧠 ChatGPT 5",
+    "url": "https://www.yiaho.com/chatgpt-5-agi/"
+  },
+  "luna": {
+    "label": "🔥 Le nouveau modèle : GPT-6 Luna",
+    "url": "https://www.yiaho.com/gpt-6-gratuit/"
+  },
+  "grok": {
+    "label": "𝕏 Grok 4.20",
+    "url": "https://www.yiaho.com/grok-4-gratuit/"
+  },
+  "ia-yiaho-discussion-libr": {
+    "label": "🦾 IA Yiaho, discussion libre",
+    "url": "https://www.yiaho.com/discussion-libre/"
+  },
+  "chatgpt-gratuit": {
+    "label": "🤖 ChatGPT gratuit",
+    "url": "https://www.yiaho.com/chat-gpt-gratuit/"
+  },
+  "dark-gpt": {
+    "label": "😈 Dark GPT",
+    "url": "https://www.yiaho.com/dark-gpt/"
+  }
+}

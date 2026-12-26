@@ -246,3 +246,62 @@ routines, and a "remember this" memory capture.
 - `InMemoryChatRepository` and `InMemoryMemoryStore`.
 
 With these, the agent loop, executor, risk gates, routines and parsers run without a device.
+
+## Experimental ChatGPT Android Bridge (Isolated Subsystem)
+
+On branch `experiment/chatgpt-android-bridge`, `com.phoneuse.bridge.*` and `com.phoneuse.ui.bridge.*`
+implement a separate non-root execution bridge for the unmodified official ChatGPT Android app
+(`com.openai.chatgpt`). It is isolated behind `BridgeGraph` and does not replace or alter the
+original `AppGraph`, Home Screen chat/voice, authentication, AI providers, `AgentLoop`, or
+`AndroidTextEntry`.
+
+- **Single-source protocol:** `BridgeProtocol.kt` (`BridgeActionRegistry`) drives strict schema validation,
+  parser error hints, and compact AI prompts (`LUIMAS_V1`).
+- **Target-aware capture & previews:** `SemanticScreenBuilder` isolates target app windows from System UI,
+  preserves interactive dialogs, never truncates mid-line, and parses Shizuku UIAutomator XML semantically.
+- **App resolution & native input:** `BridgeAppResolver` reuses `PhoneIndex` to provide actual installed
+  package names; `KeypadPlanner` executes bounded native keypad sequences for custom formula UIs.
+- **Adaptive loop & recovery:** `AutonomousBridgeLoop` combines `AdaptiveBudget`, bounded composer
+  recovery (focus + `ACTION_SET_TEXT`, then guarded paste for non-sensitive prompts), `VerificationStage`
+  honesty checks (`ActionVerifier`), `failActive()` session reporting (`TaskSessionManager`), and final
+  target-app restoration.
+- **Security:** Screen text is untrusted and redacted; no unrestricted shell execution; sensitive actions
+  require explicit confirmation; Emergency Stop halts execution immediately.
+
+
+## Phase 2.3–3.1 Extensions (Isolated Experimental Subsystem)
+
+- **Dynamic cross-package tracking (Phase 2.3):** `TargetNavigationTracker` classifies window transitions
+  (`SAME_TARGET`, `AUTHORIZED_DELEGATION`, `IGNORED_OVERLAY_OR_AI`, `UNEXPECTED_PACKAGE`) so OEM Settings
+  subpages like `com.oplus.battery` are captured and restored via Shizuku `am start -n <pkg>/<act>` or parent fallback.
+- **Shizuku performance fix (Phase 2.3):** `ShizukuExecutor.dumpUiXml()` prefers compressed temp dump first
+  (avoiding ~4 s `/dev/tty` timeouts), and `BridgeActionExecutor` caches snapshots for 450 ms and never triggers
+  Shizuku UI dumps during `OPEN_APP`/`SEARCH_WEB` or when `ownAppInFront == true`.
+- **Hybrid execution engine (Phase 2.4):** Adds `NativeDeviceInfoBackend`, `StructuredShellBackend`
+  (allowlisted read-only UID 2000 commands only), `HybridExecutionRouter` (5-backend registry + safe
+  recursive-descent arithmetic evaluator), and `TerminalDiagnosticsCard`. See [HYBRID_EXECUTION.md](HYBRID_EXECUTION.md).
+- **FreeAi background provider (Phase 3.0):** Non-destructive Termux bundle (`freeai-worker/`) built from the
+  user's actual `yiaho-cli.js`/`models.json` source + loopback-only authenticated `FreeAiClient`/`FreeAiProvider`
+  with third-party privacy disclosure. See [FREEAI_SETUP.md](FREEAI_SETUP.md).
+- **AI provider routing (Phase 3.1):** `AiProviderRouter` manages 5 explicit modes (`LOCAL_ONLY`,
+  `ORIGINAL_LUIMAS`, `CHATGPT_BRIDGE`, `FREEAI_BACKGROUND`, `INTELLIGENT_AUTO`) with circuit breakers,
+  privacy-sensitive task guards, no silent mode switching, and observability metrics. See [PROVIDER_ROUTING.md](PROVIDER_ROUTING.md).
+- **Preservation:** Original Luimas chat/voice, ChatGPT Subscription auth, OpenAI/Claude/Gemini/Grok/Other
+  providers, `AgentLoop`, `AndroidTextEntry`, and `AccessibilityTreeReader` remain untouched.
+
+
+## Phase 3.2 — Structured Multi-Intent & Honest Completion Architecture
+
+- **`MultiIntentPlanner.kt` & `MultilingualArithmetic`:** Replaces first-match regex routing with typed `SubIntent` lists supporting English, Bengali, and Hindi math plus standard Android Settings destination intents.
+- **`ActionLevelLog.kt`:** Adds privacy-safe `ActionDiagnosticRecord` (redacted, zero secrets) and clock/percentage-invariant `ProgressClassifier`.
+- **`AutonomousBridgeLoop.kt`:** Adds `PARTIALLY_COMPLETED`, subgoal accounting (`requested`, `recognized`, `completed`, `verified`, `failed`, `unresolved`), concurrent read-only native query execution, synchronized `TaskSessionManager` step accounting, and mixed local+AI escalation without replaying completed actions.
+- **`SemanticScreenBuilder.kt` & `BridgeActionExecutor.kt`:** Prioritizes non-editable clickable result rows over editable search inputs, adds standard Android Settings intent opening with OEM cross-package verification, and waits event-driven for search results after text entry.
+
+## Phase 3.3 — Unified Stabilization, Scroll Controller, GoalLedger & Language Policy
+
+- **`BridgeEventBus.kt` & `MonotonicClock`:** Captures `TYPE_VIEW_SCROLLED`, `TYPE_WINDOW_STATE_CHANGED`, `TYPE_WINDOWS_CHANGED`, and non-SystemUI `TYPE_WINDOW_CONTENT_CHANGED` events (hooked cleanly in `PhoneUseAccessibilityService.onAccessibilityEvent`) for bounded event-driven UI stabilization before verification and before switching back to ChatGPT. All elapsed timings use `System.nanoTime()`.
+- **`ScrollController.kt`:** Axis-matching scrollable container selection (nested scrollables, excluding overlays), ~65% viewport-relative swipe geometry (`340 ms` normal / `720 ms` slow), Accessibility scroll → Accessibility swipe → restricted Shizuku `input swipe` fallback, multi-signal verification (`VERIFIED_MOVEMENT`, `ACCEPTED_UNVERIFIED`, `INSUFFICIENT_MOVEMENT`, `NO_MOVEMENT`, `BOUNDARY_REACHED`, `GESTURE_CANCELLED`, `TARGET_LOST`), bounded local repeated-scroll execution (`amount=1..10, slow=bool`), shared with `scroll_and_click`.
+- **`GoalLedger.kt`:** Provider-independent subgoal verification ledger (`PENDING`, `IN_PROGRESS`, `VERIFIED`, `FAILED`, `UNRESOLVED`, `CANCELLED`). AI `task_complete` is treated as a request, never proof; returns `PARTIALLY_COMPLETED` honestly when e.g. Battery info + speech verify while the Battery settings page fails.
+- **`LanguagePolicy.kt`:** Enforces effective BCP-47 speech language (`en-IN`, `en-US`, `bn-IN`, `hi-IN`, explicit overrides), injects prompt directives, blocks mismatched TTS output (e.g., unintended French from DeepSeek on English tasks), and exposes `TtsDeliveryState`.
+- **Calculator & Settings reliability:** Bypasses 450 ms snapshot cache during Calculator keypad operations, awaits ≥10 keypad buttons after `CLEAR`/restore with Shizuku XML fallback, reuses pre-existing exact expression+result states, adds `open_settings(destination)` to `BridgeActionRegistry`, and fixes `go_home` launcher verification and `TASK_FAILED` verification stage.
+- **Preservation:** Original Luimas Home/voice/providers/`AgentLoop`, `AndroidTextEntry`, `AccessibilityTreeReader`, `ReadAloud`, ChatGPT Bridge auto-send/correlation/reuse, FreeAi worker, and Shizuku allowlist remain intact.

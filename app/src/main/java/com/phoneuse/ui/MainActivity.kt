@@ -118,7 +118,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, DIGEST, ROUTINES, NUDGES }
+private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, DIGEST, ROUTINES, NUDGES, CHATGPT_BRIDGE }
 
 /** Width from which the conversation list stays on screen (unfolded Fold, tablets). */
 private val WIDE = FoldLayoutPolicy.WIDE_DP.dp
@@ -725,6 +725,7 @@ private fun AppRoot(
             connectorsSummary = connectorsSummary,
             onOpenDigest = { openDigest(Screen.SETTINGS) },
             onOpenNudges = { screen = Screen.NUDGES },
+            onOpenChatGptBridge = { screen = Screen.CHATGPT_BRIDGE },
             onExport = { com.phoneuse.chat.ChatExport.saveToDownloads(context, AppGraph.chats) },
             countExpired = { days -> AppGraph.expiredConversations(days) },
         )
@@ -753,6 +754,12 @@ private fun AppRoot(
             }
             Screen.NUDGES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 NudgeSettingsScreen(onBack = { screen = Screen.SETTINGS }, modifier = Modifier.widthIn(max = 640.dp))
+            }
+            Screen.CHATGPT_BRIDGE -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                com.phoneuse.ui.bridge.ChatGPTBridgeScreen(
+                    onBack = { screen = Screen.SETTINGS },
+                    modifier = Modifier.widthIn(max = 640.dp),
+                )
             }
             Screen.CONNECTORS -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 ConnectorsScreen(

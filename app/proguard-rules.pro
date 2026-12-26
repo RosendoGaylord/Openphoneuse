@@ -23,3 +23,7 @@
 
 # Native sherpa-onnx JNI reads these classes and fields by their original names.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# Optional Shizuku API & provider.
+-keep class rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**

@@ -175,6 +175,8 @@ fun SettingsScreen(
     onOpenDigest: () -> Unit = {},
     /** Board NudgeSettings (알아서 챙기기). */
     onOpenNudges: () -> Unit = {},
+    /** Experimental ChatGPT Android communication bridge & Shizuku diagnostics. */
+    onOpenChatGptBridge: (() -> Unit)? = null,
     /** "대화 내보내기": writes the JSON to Downloads and returns the file name; throws when it could not. */
     onExport: suspend () -> String = { error("export unavailable") },
     /** How many conversations a retention of this many days would delete right now (asked before shortening). */
@@ -402,6 +404,14 @@ fun SettingsScreen(
                     tr("Record masked tool details for new steps and preview one run before saving.", "새 단계의 도구 정보를 가려서 기록하고 한 작업씩 미리 보고 저장해요."), diagnosticControls) {
                     com.phoneuse.chat.setDiagnostics(context, it)
                     diagnosticControls = it
+                }
+                if (onOpenChatGptBridge != null) {
+                    SubRow(
+                        PuIcons.Screen,
+                        "ChatGPT Bridge (Experimental)",
+                        "Official com.openai.chatgpt diagnostics, Shizuku backend & LUIMAS_V1 tests.",
+                        onClick = onOpenChatGptBridge,
+                    )
                 }
                 SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
             }
