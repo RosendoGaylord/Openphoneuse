@@ -430,7 +430,8 @@ class Phase22ReliabilityTest {
     fun requiresTargetAppIncludesNewDeviceScopedActions() {
         assertTrue(AutonomousBridgeLoop.requiresTargetApp(BridgeAction.SCROLL_AND_CLICK))
         assertTrue(AutonomousBridgeLoop.requiresTargetApp(BridgeAction.ENTER_KEYPAD_SEQUENCE))
-        assertFalse(AutonomousBridgeLoop.requiresTargetApp(BridgeAction.EXECUTE_BATCH))
+        // Batches must restore an active target before executing nested UI actions.
+        assertTrue(AutonomousBridgeLoop.requiresTargetApp(BridgeAction.EXECUTE_BATCH))
     }
 
     // --- 18. SecurityManager confirmation & emergency stop for new actions ---
