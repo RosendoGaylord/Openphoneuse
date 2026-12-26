@@ -527,4 +527,149 @@ class Phase33ReliabilityTest {
         assertTrue(origRoute.shouldAbort)
         assertEquals(SelectedAiProvider.ORIGINAL_LUIMAS, origRoute.activeProvider)
     }
+
+    // Phase 3.3.1 regressions from the OnePlus 12R device logs.
+    private fun verifiedResult(cmd: BridgeCommand, vararg fields: Pair<String, String>) =
+        BridgeResult.success(cmd.taskId, "device evidence", verified = true,
+            data = buildJsonObject { fields.forEach { (k, v) -> put(k, v) } })
+
+    private val verifiedOutcome = VerificationOutcome(VerificationVerdict.VERIFIED, "device evidence")
+
+    @Test
+    fun phase331SettingsAppLaunchFulfilsRootButNotBatteryDestination() {
+        val cmd = BridgeCommand("LUIMAS_V1", "open", "open_app", buildJsonObject { put("package", "com.android.settings") })
+        val root = GoalLedger.fromPlan(MultiIntentPlanner.plan("Open Settings"), false)
+        root.recordAction(BridgeAction.OPEN_APP, cmd, verifiedResult(cmd), verifiedOutcome)
+        assertTrue(root.canAcceptTaskComplete())
+        val battery = GoalLedger.fromPlan(MultiIntentPlanner.plan("Open Battery settings"), false)
+        battery.recordAction(BridgeAction.OPEN_APP, cmd, verifiedResult(cmd), verifiedOutcome)
+        assertFalse(battery.canAcceptTaskComplete())
+    }
+
+    @Test
+    fun phase331BatchChildEvidenceFulfilsBatteryAndSpeechIndependently() {
+        val ledger = GoalLedger.fromPlan(MultiIntentPlanner.plan("Open Battery settings and tell me my battery percentage."), true)
+        val open = BridgeCommand("LUIMAS_V1", "open", "open_settings", buildJsonObject { put("destination", "battery") })
+        val query = BridgeCommand("LUIMAS_V1", "query", "get_battery_info")
+        val speak = BridgeCommand("LUIMAS_V1", "speak", "speak", buildJsonObject { put("text", "Battery is 47 percent") })
+        ledger.recordAction(BridgeAction.OPEN_SETTINGS, open, verifiedResult(open), verifiedOutcome)
+        ledger.recordAction(BridgeAction.GET_BATTERY_INFO, query, verifiedResult(query, "percentage" to "47"), verifiedOutcome)
+        ledger.recordAction(BridgeAction.SPEAK, speak, verifiedResult(speak, "tts_delivery" to "QUEUED"), verifiedOutcome)
+        assertFalse(ledger.canAcceptTaskComplete())
+        ledger.recordAction(BridgeAction.SPEAK, speak, verifiedResult(speak, "tts_delivery" to "STARTED"), verifiedOutcome)
+        assertTrue(ledger.canAcceptTaskComplete())
+        assertEquals(3, ledger.verifiedCount)
+    }
+
+    @Test
+    fun phase331ScrollPartialCountsAccumulateButDoNotClaimFive() {
+        val ledger = GoalLedger.fromPlan(MultiIntentPlanner.plan("Open Settings and scroll down 5 times slowly."), false)
+        val open = BridgeCommand("LUIMAS_V1", "open", "open_app", buildJsonObject { put("package", "com.android.settings") })
+        ledger.recordAction(BridgeAction.OPEN_APP, open, verifiedResult(open), verifiedOutcome)
+        val scroll = BridgeCommand("LUIMAS_V1", "scroll", "scroll", buildJsonObject { put("direction", "down"); put("amount", 5); put("slow", true) })
+        val uncertain = VerificationOutcome(VerificationVerdict.UNCERTAIN, "some movement")
+        ledger.recordAction(BridgeAction.SCROLL, scroll, verifiedResult(scroll, "requested_count" to "5",
+            "verified_count" to "2", "direction" to "down", "slow" to "true", "scroll_status" to "ACCEPTED_UNVERIFIED"), uncertain)
+        assertEquals(2, ledger.snapshot().last().scrollVerified)
+        assertFalse(ledger.canAcceptTaskComplete())
+        ledger.recordAction(BridgeAction.SCROLL, scroll, verifiedResult(scroll, "requested_count" to "5",
+            "verified_count" to "0", "direction" to "down", "slow" to "true", "scroll_status" to "BOUNDARY_REACHED"), uncertain)
+        assertEquals(AutonomousLoopState.PARTIALLY_COMPLETED, ledger.resolveTerminalState(false))
+        assertEquals(2, ledger.snapshot().last().scrollVerified)
+    }
+
+    @Test
+    fun phase331ViewportAdvertisingMoreIsNotBoundaryAfterNoMovement() {
+        val s = screen("com.android.settings", listOf("Wi-Fi" to Bounds(0, 200, 1000, 350)), scrollMore = true)
+        val ev = ScrollController.verifyScrollEvidence("down", "com.android.settings", s, s, null, false, 2)
+        assertEquals(ScrollVerificationStatus.NO_MOVEMENT, ev.status)
+    }
+
+    @Test
+    fun phase331SparseToolbarCaptureNeverCountsAsMovementOrBoundary() {
+        val before = screen("com.android.settings", (1..12).map { "Item $it" to Bounds(0, it * 100, 1000, it * 100 + 80) })
+        val after = screen("com.android.settings", listOf("Settings" to Bounds(0, 200, 1000, 350)))
+        val ev = ScrollController.verifyScrollEvidence("down", "com.android.settings", before, after, null, false, 2)
+        assertEquals(ScrollVerificationStatus.ACCEPTED_UNVERIFIED, ev.status)
+    }
+
+    @Test
+    fun phase331DirectionalScrollDeltaCanProveMovementWithoutLabelChange() {
+        val s = screen("com.android.settings", listOf("Item" to Bounds(0, 200, 1000, 350)))
+        val ev = ScrollEventInfo("com.android.settings", 1, 0, 400, 0, 2000, -1, -1, -1, 123, scrollDeltaY = 120)
+        assertEquals(ScrollVerificationStatus.VERIFIED_MOVEMENT,
+            ScrollController.verifyScrollEvidence("down", "com.android.settings", s, s, ev, true).status)
+        assertEquals(ScrollVerificationStatus.NO_MOVEMENT,
+            ScrollController.verifyScrollEvidence("up", "com.android.settings", s, s, ev, true).status)
+    }
+
+    @Test
+    fun phase331PartialMovementStatusNeverVerifiesFullRequest() {
+        val cmd = BridgeCommand("LUIMAS_V1", "scroll", "scroll", buildJsonObject { put("direction", "down"); put("amount", 5) })
+        val outcome = BridgeActionOutcome(true, ExecutionBackend.ACCESSIBILITY, "partial", data = mapOf(
+            "scroll_status" to "VERIFIED_MOVEMENT", "verified_count" to "2", "requested_count" to "5"))
+        assertEquals(VerificationVerdict.UNCERTAIN, ActionVerifier.verify(cmd, BridgeAction.SCROLL, outcome, null, null).verdict)
+    }
+
+    @Test
+    fun phase331AmbiguousOrMissingEditorNeverFallsBackToTitle() {
+        val title = uiNode(path = listOf(1), hint = "Title", viewId = "com.oneplus.note:id/title", editable = true).copy(focused = true)
+        val body = uiNode(path = listOf(2), hint = "Body", viewId = "com.oneplus.note:id/body", editable = true)
+        assertNull(EditableTargetResolver.select(listOf(title, body)))
+        assertNull(EditableTargetResolver.select(listOf(title), hint = "Body"))
+        assertNull(EditableTargetResolver.select(listOf(title, body), resourceId = "missing"))
+        assertEquals(body, EditableTargetResolver.select(listOf(title, body), hint = "Body"))
+        assertEquals(body, EditableTargetResolver.select(listOf(title, body), anchor = body))
+        assertEquals(body, EditableTargetResolver.select(listOf(title, body), resourceId = "body"))
+        assertFalse(EditableTargetResolver.readback(listOf(title.copy(text = "message"), body), body, "message"))
+        assertTrue(EditableTargetResolver.readback(listOf(title, body.copy(text = "message")), body, "message"))
+    }
+
+    @Test
+    fun phase331CapturedScreenAndSpeechDoNotNeedRedundantScreenRead() {
+        val ledger = GoalLedger.fromPlan(MultiIntentPlanner.plan("Open Settings and tell me what you see."), true)
+        val open = BridgeCommand("LUIMAS_V1", "open", "open_app", buildJsonObject { put("package", "com.android.settings") })
+        ledger.recordAction(BridgeAction.OPEN_APP, open, verifiedResult(open, "screen_preview" to "Settings Wi-Fi", "semantic_nodes" to "10",
+            "window_match" to "EXACT_TARGET"), verifiedOutcome)
+        assertEquals(2, ledger.verifiedCount)
+        val say = BridgeCommand("LUIMAS_V1", "say", "speak")
+        ledger.recordAction(BridgeAction.SPEAK, say, verifiedResult(say, "tts_delivery" to "STARTED"), verifiedOutcome)
+        assertTrue(ledger.canAcceptTaskComplete())
+    }
+
+    @Test
+    fun phase331SessionPartialIsTerminalButNotCompleted() {
+        val manager = TaskSessionManager()
+        manager.startSession("scroll", true)
+        val session = manager.partialActive("2/5")!!
+        assertFalse(session.isActive)
+        assertFalse(session.completed)
+        assertTrue(session.partiallyCompleted)
+        assertFalse(manager.completeActive()!!.completed)
+    }
+
+    @Test
+    fun phase331GenericOpenAppUsesRealCatalogAndPreservesUnresolvedWork() {
+        val plan = MultiIntentPlanner.plan("Open Gmail and create a draft email.",
+            resolveApp = { if (it.equals("Gmail", true)) "com.google.android.gm" else null })
+        assertEquals("com.google.android.gm", (plan.intents.first() as SubIntent.OpenApp).resolvedPackage)
+        assertEquals(1, plan.unresolvedIntents.size)
+    }
+
+    @Test
+    fun phase331YoutubeHintsPreferInstalledVideoAppNotManager() {
+        val catalog = listOf(InstalledAppEntry("ReVanced Manager", "app.revanced.manager"),
+            InstalledAppEntry("YouTube Music", "com.google.android.apps.youtube.music"),
+            InstalledAppEntry("ReVanced", "app.revanced.android.youtube"))
+        val resolved = BridgeAppResolver.resolveFromCatalog("youtube", catalog) as AppResolveResult.Exact
+        assertEquals("app.revanced.android.youtube", resolved.app.packageName)
+    }
+
+    @Test
+    fun phase331FormTextIsNotSearchResults() {
+        val progress = ProgressClassifier.assess(BridgeAction.ENTER_TEXT, BridgeResult.STATUS_SUCCESS, true,
+            "com.google.android.gm", "com.google.android.gm", 1, 2, "Subject\nBody\nSend")
+        assertEquals(ProgressKind.INPUT_VERIFIED, progress.kind)
+    }
+
 }

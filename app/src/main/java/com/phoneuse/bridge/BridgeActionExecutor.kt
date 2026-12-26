@@ -207,12 +207,13 @@ class BridgeActionExecutor(
         userConfirmedSensitive: Boolean = false,
         safeFieldCallback: ((String) -> Boolean)? = safeFieldWriter,
         expectedTargetPackage: String? = null,
+        onBatchChildResult: ((BridgeAction, BridgeCommand, BridgeResult, VerificationOutcome) -> Unit)? = null,
     ): Pair<BridgeResult, VerificationOutcome> {
         val startMonotonic = MonotonicClock.nowMs()
         // Phase 2.3 perf fix: OPEN_APP and SEARCH_WEB only need a lightweight foreground package check,
         // NEVER an expensive pre-launch Accessibility/Shizuku UI dump (fixes 1.17s -> 12.85s regression!).
         val before = if (action in needsBeforeSnapshot) {
-            captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 90, maxChars = 2_200, allowShizukuFallback = false)
+            captureTargetScreen(expectedPackage = expectedTargetPackage, maxElements = 90, maxChars = 2_200, allowShizukuFallback = false, allowCache = false)
         } else null
         val currentPkg = before?.packageName ?: bridge.accessibilityExecutor.foregroundPackage()
 
@@ -234,9 +235,17 @@ class BridgeActionExecutor(
                 resourceId = str("resource_id"),
                 index = intVal("index"),
             )
+        } else if (action == BridgeAction.ENTER_TEXT || action == BridgeAction.TYPE_TEXT) {
+            val index = intVal("index")
+            val anchor = index?.let { i -> before?.semanticSummary?.elements?.firstOrNull { it.index == i }?.node }
+            if (index != null && anchor == null) null else EditableTargetResolver.select(
+                semanticRoots, str("target_hint") ?: str("content_desc"), str("resource_id"), anchor,
+            )
         } else null
         val targetLabel = listOfNotNull(
             semanticNode?.text,
+            semanticNode?.hint,
+            semanticNode?.viewId,
             semanticNode?.contentDescription,
             str("target_text"),
             str("content_desc"),
@@ -371,7 +380,8 @@ class BridgeActionExecutor(
                 readStateForAfter = seq.lastAfterState
                 BridgeActionOutcome(
                     ok = seq.result.finalStatus == ScrollVerificationStatus.VERIFIED_MOVEMENT ||
-                        seq.result.finalStatus == ScrollVerificationStatus.BOUNDARY_REACHED,
+                        seq.result.finalStatus == ScrollVerificationStatus.BOUNDARY_REACHED ||
+                        seq.result.finalStatus == ScrollVerificationStatus.ACCEPTED_UNVERIFIED,
                     backend = seq.result.backendUsed,
                     message = seq.result.detail,
                     errorCode = when (seq.result.finalStatus) {
@@ -467,7 +477,12 @@ class BridgeActionExecutor(
                         ownAttempt
                     }
                 } else {
-                    val typed = bridge.accessibilityExecutor.typeTextWithWait(text, targetHint = hint, resourceId = resId, index = intVal("index"))
+                    val index = intVal("index")
+                    val anchor = index?.let { i -> before?.semanticSummary?.elements?.firstOrNull { it.index == i }?.node }
+                    val typed = bridge.accessibilityExecutor.typeTextWithWait(
+                        text, targetHint = hint, resourceId = resId, index = index,
+                        expectedPackage = expectedTargetPackage ?: currentPkg, anchor = semanticNode ?: anchor,
+                    )
                     val looksLikeSearch = hint?.contains("search", ignoreCase = true) == true ||
                         resId?.contains("search", ignoreCase = true) == true
                     if (typed.ok && looksLikeSearch) {
@@ -502,6 +517,7 @@ class BridgeActionExecutor(
                     session = session,
                     expectedTargetPackage = expectedTargetPackage,
                     safeFieldCallback = safeFieldCallback,
+                    onChildResult = onBatchChildResult,
                 )
             }
 
@@ -699,6 +715,28 @@ class BridgeActionExecutor(
      * -> event-driven stabilization -> post-snapshot -> multi-signal evidence check -> Shizuku swipe fallback
      * only when Accessibility reports NO_MOVEMENT/SCROLL_FAILED.
      */
+    private suspend fun captureSettledScrollViewport(expectedPkg: String?, baseline: BridgeScreenState?): BridgeScreenState? {
+        var captured: BridgeScreenState? = null
+        // Bounded fresh captures; OEM windows may briefly expose just the toolbar after task restoration.
+        repeat(3) { attempt ->
+            captured = captureTargetScreen(
+                expectedPackage = expectedPkg, maxElements = 100, maxChars = 3_000,
+                allowShizukuFallback = false, allowCache = false,
+            )
+            val state = captured
+            if (state != null && (expectedPkg == null || state.packageName == expectedPkg) &&
+                !ScrollController.isSparseTransition(baseline, state) &&
+                (state.semanticSummary?.semanticNodes ?: 0) > 0 &&
+                !(state.semanticSummary?.hasScrollMore == true &&
+                    (state.semanticSummary?.semanticNodes ?: 0) <= 4)) return state
+            if (attempt < 2) delay(220L)
+        }
+        // A toolbar-only capture still advertising further content is not a trustworthy baseline.
+        return captured?.takeUnless {
+            it.semanticSummary?.hasScrollMore == true && (it.semanticSummary?.semanticNodes ?: 0) <= 4
+        }
+    }
+
     private suspend fun executeScrollSequence(
         expectedPkg: String?,
         direction: String,
@@ -718,16 +756,21 @@ class BridgeActionExecutor(
         var backendUsed = ExecutionBackend.ACCESSIBILITY
         var totalGestureMs = 0L
         var totalStabilizeMs = 0L
-        var currentBefore = captureTargetScreen(
-            expectedPackage = expectedPkg, maxElements = 90, maxChars = 2_200,
-            allowShizukuFallback = false, allowCache = false,
+        totalStabilizeMs += BridgeEventBus.awaitStabilized(
+            MonotonicClock.nowMs(), quietWindowMs = 280L, maxWaitMs = 850L,
+            isCancelled = { bridge.securityManager.isEmergencyStopped },
         )
+        var currentBefore = captureSettledScrollViewport(expectedPkg, null)
         var lastAfter = currentBefore
 
         for (idx in 1..count) {
             if (bridge.securityManager.isEmergencyStopped) {
                 cancelled = true
                 perStep.add(ScrollVerificationStatus.GESTURE_CANCELLED)
+                break
+            }
+            if (currentBefore?.packageName == null || (expectedPkg != null && currentBefore?.packageName != expectedPkg)) {
+                targetLost = true
                 break
             }
             attemptedCount++
@@ -776,10 +819,8 @@ class BridgeActionExecutor(
                 break
             }
 
-            var afterSnap = captureTargetScreen(
-                expectedPackage = expectedPkg, maxElements = 90, maxChars = 2_200,
-                allowShizukuFallback = false, allowCache = false,
-            )
+            var afterSnap = captureSettledScrollViewport(expectedPkg, currentBefore)
+            canScrollMore = if (dispatchedOk) ScrollController.canScrollMore(afterSnap, dir) else null
             var evidence = ScrollController.verifyScrollEvidence(
                 direction = dir,
                 expectedPackage = expectedPkg,
@@ -792,6 +833,10 @@ class BridgeActionExecutor(
 
             // Restricted Shizuku swipe fallback when Accessibility scroll yielded zero movement and boundary isn't certain.
             if ((evidence.status == ScrollVerificationStatus.NO_MOVEMENT || !dispatchedOk) &&
+                evidence.status != ScrollVerificationStatus.TARGET_LOST &&
+                evidence.status != ScrollVerificationStatus.BOUNDARY_REACHED &&
+                afterSnap?.packageName == currentBefore?.packageName &&
+                !ScrollController.isSparseTransition(currentBefore, afterSnap) &&
                 canScrollMore != false &&
                 stepBackend == ExecutionBackend.ACCESSIBILITY &&
                 bridge.shizukuExecutor.isAvailable() &&
@@ -802,7 +847,7 @@ class BridgeActionExecutor(
                 val roots = afterSnap?.snapshot?.let { SemanticScreenBuilder.selectTargetRoots(it, expectedPkg).roots }.orEmpty()
                 val container = ScrollController.selectScrollableContainer(roots, dir, width, height)
                 val spec = ScrollController.computeSwipeGesture(
-                    container?.bounds ?: com.phoneuse.screen.Bounds(0, 0, width, height),
+                    container?.uncovered ?: container?.bounds ?: com.phoneuse.screen.Bounds(0, 0, width, height),
                     dir, width, height, slow = slow,
                 )
                 if (spec != null) {
@@ -816,10 +861,8 @@ class BridgeActionExecutor(
                             maxWaitMs = if (slow) 1_100L else 750L,
                             isCancelled = { bridge.securityManager.isEmergencyStopped },
                         )
-                        afterSnap = captureTargetScreen(
-                            expectedPackage = expectedPkg, maxElements = 90, maxChars = 2_200,
-                            allowShizukuFallback = false, allowCache = false,
-                        ) ?: afterSnap
+                        afterSnap = captureSettledScrollViewport(expectedPkg, currentBefore)
+                        canScrollMore = ScrollController.canScrollMore(afterSnap, dir)
                         evidence = ScrollController.verifyScrollEvidence(
                             direction = dir,
                             expectedPackage = expectedPkg,
@@ -833,6 +876,10 @@ class BridgeActionExecutor(
                 }
             }
 
+            if (!dispatchedOk && stepBackend != ExecutionBackend.SHIZUKU &&
+                evidence.status == ScrollVerificationStatus.VERIFIED_MOVEMENT) {
+                evidence = ScrollEvidenceResult(ScrollVerificationStatus.ACCEPTED_UNVERIFIED, "Scroll dispatch not confirmed")
+            }
             backendUsed = stepBackend
             totalGestureMs += gestureMs
             totalStabilizeMs += stabilizeMs
@@ -859,12 +906,11 @@ class BridgeActionExecutor(
                 }
                 else -> {
                     consecutiveNoMove++
-                    if (consecutiveNoMove >= 2) {
-                        boundaryReached = true
-                        break
+                    if (consecutiveNoMove >= 2) break
+                    // Do not replace a valid baseline with a transient sparse capture.
+                    if (!ScrollController.isSparseTransition(currentBefore, afterSnap)) {
+                        currentBefore = afterSnap ?: currentBefore
                     }
-                    // Allow one gentle retry before stopping early on a transient animation.
-                    currentBefore = afterSnap ?: currentBefore
                 }
             }
         }
@@ -873,7 +919,8 @@ class BridgeActionExecutor(
             cancelled -> ScrollVerificationStatus.GESTURE_CANCELLED
             targetLost -> ScrollVerificationStatus.TARGET_LOST
             boundaryReached -> ScrollVerificationStatus.BOUNDARY_REACHED
-            verifiedCount > 0 -> ScrollVerificationStatus.VERIFIED_MOVEMENT
+            verifiedCount == count -> ScrollVerificationStatus.VERIFIED_MOVEMENT
+            verifiedCount > 0 -> ScrollVerificationStatus.ACCEPTED_UNVERIFIED
             else -> perStep.lastOrNull() ?: ScrollVerificationStatus.NO_MOVEMENT
         }
         val detail = buildString {
@@ -921,6 +968,7 @@ class BridgeActionExecutor(
     ): BridgeActionOutcome {
         var prevSnap: BridgeScreenState? = null
         var consecutiveNoMove = 0
+        var attempted = 0
         var totalGestureMs = 0L
         var totalStabilizeMs = 0L
 
@@ -951,6 +999,7 @@ class BridgeActionExecutor(
                 )
             }
             if (scrollIdx == maxScrolls) break
+            attempted++
             prevSnap = snap
             val attempt = if (bridge.accessibilityExecutor.isAvailable()) {
                 bridge.accessibilityExecutor.scrollOnceWithStabilization(
@@ -985,7 +1034,7 @@ class BridgeActionExecutor(
                 before = prevSnap,
                 after = afterSnap,
                 scrollEvent = attempt.scrollEvent,
-                containerCanScrollMore = attempt.containerCanScrollMore,
+                containerCanScrollMore = ScrollController.canScrollMore(afterSnap, direction),
                 consecutiveNoMovement = consecutiveNoMove,
             )
             when (ev.status) {
@@ -1001,28 +1050,22 @@ class BridgeActionExecutor(
                         "scroll_status" to ev.status.name,
                     ),
                 )
+                ScrollVerificationStatus.TARGET_LOST, ScrollVerificationStatus.GESTURE_CANCELLED ->
+                    return BridgeActionOutcome(false, attempt.outcome.backend, ev.reason, ev.status.name)
                 else -> {
                     consecutiveNoMove++
-                    if (consecutiveNoMove >= 2 && attempt.containerCanScrollMore == false) {
-                        return BridgeActionOutcome(
-                            ok = false,
-                            backend = afterSnap?.backend ?: ExecutionBackend.ACCESSIBILITY,
-                            message = "Reached scroll boundary after ${scrollIdx + 1} scroll(s); '${targetText ?: contentDesc ?: resourceId}' not found",
-                            errorCode = "SCROLL_BOUNDARY_REACHED",
-                            data = mapOf("clicked" to "false", "scrolls_performed" to (scrollIdx + 1).toString()),
-                        )
-                    }
+                    if (consecutiveNoMove >= 2) break
                 }
             }
         }
         return BridgeActionOutcome(
             ok = false,
             backend = ExecutionBackend.ACCESSIBILITY,
-            message = "Element '${targetText ?: contentDesc ?: resourceId}' not found after $maxScrolls scroll(s)",
+            message = "Element '${targetText ?: contentDesc ?: resourceId}' not found after $attempted scroll(s)",
             errorCode = "ELEMENT_NOT_FOUND",
             data = mapOf(
                 "clicked" to "false",
-                "scrolls_performed" to maxScrolls.toString(),
+                "scrolls_performed" to attempted.toString(),
                 "gesture_ms" to totalGestureMs.toString(),
                 "stabilize_ms" to totalStabilizeMs.toString(),
             ),
@@ -1218,11 +1261,18 @@ class BridgeActionExecutor(
         session: TaskSession,
         expectedTargetPackage: String?,
         safeFieldCallback: ((String) -> Boolean)?,
+        onChildResult: ((BridgeAction, BridgeCommand, BridgeResult, VerificationOutcome) -> Unit)?,
     ): BridgeActionOutcome {
         var currentTarget = expectedTargetPackage
         var verifiedSteps = 0
         var executedSteps = 0
         val summaries = ArrayList<String>()
+        fun batchData() = mapOf(
+            "executed_steps" to executedSteps.toString(),
+            "verified_steps" to verifiedSteps.toString(),
+            "total_steps" to steps.size.toString(),
+            "target_package" to currentTarget.orEmpty(),
+        )
 
         for ((idx, item) in steps.withIndex()) {
             if (bridge.securityManager.isEmergencyStopped || !session.isActive) {
@@ -1231,10 +1281,10 @@ class BridgeActionExecutor(
                     backend = ExecutionBackend.ACCESSIBILITY,
                     message = "Batch halted at step $idx due to cancellation/emergency stop",
                     errorCode = "BATCH_INTERRUPTED",
-                    data = mapOf("verified_steps" to verifiedSteps.toString(), "total_steps" to steps.size.toString()),
+                    data = batchData(),
                 )
             }
-            val obj = item as? JsonObject ?: return BridgeActionOutcome(false, ExecutionBackend.NONE, "Invalid step[$idx] object", "INVALID_STEP")
+            val obj = item as? JsonObject ?: return BridgeActionOutcome(false, ExecutionBackend.NONE, "Invalid step[$idx] object", "INVALID_STEP", data = batchData())
             val subCmd = BridgeJson.strict.decodeFromString(BridgeCommand.serializer(), obj.toString())
                 .copy(
                     parentTaskId = parentCommand.parentTaskId ?: parentCommand.taskId,
@@ -1243,11 +1293,11 @@ class BridgeActionExecutor(
                 )
             val valid = BridgeSchemaValidator.validate(subCmd, obj)
             if (valid !is CommandValidationResult.Valid) {
-                return BridgeActionOutcome(false, ExecutionBackend.NONE, "Batch step[$idx] rejected", "BATCH_VALIDATION_FAILED")
+                return BridgeActionOutcome(false, ExecutionBackend.NONE, "Batch step[$idx] rejected", "BATCH_VALIDATION_FAILED", data = batchData())
             }
             when (val adm = bridge.sessionManager.admitCommand(valid.command)) {
                 is AdmissionResult.Rejected -> {
-                    return BridgeActionOutcome(false, ExecutionBackend.NONE, "Batch step[$idx] denied: ${adm.reason}", adm.errorCode)
+                    return BridgeActionOutcome(false, ExecutionBackend.NONE, "Batch step[$idx] denied: ${adm.reason}", adm.errorCode, data = batchData())
                 }
                 is AdmissionResult.Accepted -> Unit
             }
@@ -1258,24 +1308,26 @@ class BridgeActionExecutor(
                 safeFieldCallback = safeFieldCallback,
                 expectedTargetPackage = currentTarget,
             )
+            onChildResult?.invoke(valid.action, valid.command, subRes, subVer)
             executedSteps++
             if (subRes.verified == true) verifiedSteps++
-            if (valid.action == BridgeAction.OPEN_APP && subRes.status == BridgeResult.STATUS_SUCCESS) {
-                currentTarget = (valid.command.parameters["package"] as? JsonPrimitive)?.contentOrNull ?: currentTarget
+            if (subRes.verified == true && valid.action in setOf(BridgeAction.OPEN_APP, BridgeAction.OPEN_SETTINGS, BridgeAction.SEARCH_WEB)) {
+                currentTarget = (subRes.data?.get("foreground_package") as? JsonPrimitive)?.contentOrNull
+                    ?: (subRes.data?.get("captured_package") as? JsonPrimitive)?.contentOrNull
+                    ?: currentTarget
             }
-            summaries.add("${idx + 1}:${valid.action.wireName}=${subRes.status}(${subVer.stage.name})")
-            if (subRes.status != BridgeResult.STATUS_SUCCESS) {
+            val info = if (valid.action in setOf(
+                    BridgeAction.GET_BATTERY_INFO, BridgeAction.GET_MEMORY_INFO, BridgeAction.GET_STORAGE_INFO,
+                    BridgeAction.GET_DEVICE_INFO, BridgeAction.GET_NETWORK_INFO,
+                ) && subRes.verified == true) " " + bridge.securityManager.redactSensitiveScreenText(subRes.result).take(120) else ""
+            summaries.add("${idx + 1}:${valid.action.wireName}=${subRes.status}(${subVer.stage.name})$info")
+            if (subRes.status != BridgeResult.STATUS_SUCCESS || subRes.verified != true) {
                 return BridgeActionOutcome(
                     ok = false,
                     backend = ExecutionBackend.ACCESSIBILITY,
                     message = "Batch stopped at step ${idx + 1} (${valid.action.wireName}): ${subRes.result} | ${summaries.joinToString(", ")}",
                     errorCode = subRes.errorCode ?: "BATCH_STEP_FAILED",
-                    data = mapOf(
-                        "executed_steps" to executedSteps.toString(),
-                        "verified_steps" to verifiedSteps.toString(),
-                        "total_steps" to steps.size.toString(),
-                        "target_package" to (currentTarget ?: ""),
-                    ),
+                    data = batchData(),
                 )
             }
         }
@@ -1283,12 +1335,7 @@ class BridgeActionExecutor(
             ok = true,
             backend = ExecutionBackend.ACCESSIBILITY,
             message = "Batch completed ($executedSteps/${steps.size}, verified=$verifiedSteps): ${summaries.joinToString(", ")}",
-            data = mapOf(
-                "executed_steps" to executedSteps.toString(),
-                "verified_steps" to verifiedSteps.toString(),
-                "total_steps" to steps.size.toString(),
-                "target_package" to (currentTarget ?: ""),
-            ),
+            data = batchData(),
         )
     }
 

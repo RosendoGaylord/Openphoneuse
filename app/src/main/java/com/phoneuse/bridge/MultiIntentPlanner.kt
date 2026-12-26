@@ -183,11 +183,14 @@ object MultiIntentPlanner {
         RegexOption.IGNORE_CASE,
     )
 
+    fun forbidsClicks(rawGoal: String): Boolean = harmlessNoClickConstraintRegex.containsMatchIn(rawGoal.trim())
+
     fun plan(
         rawGoal: String,
         resolveCalculator: () -> String? = { null },
         resolveChrome: () -> String? = { "com.android.chrome" },
         nextId: () -> String = { "local_${System.nanoTime()}" },
+        resolveApp: (String) -> String? = { null },
     ): MultiIntentPlan {
         val withoutNoClick = harmlessNoClickConstraintRegex.replace(rawGoal.trim(), "").trim()
         val cleanedGoal = withoutNoClick.trimEnd('.', '?', '!', '।')
@@ -255,7 +258,7 @@ object MultiIntentPlanner {
             val clause = rawClause.trim().trimEnd('.', '?', '!', '।')
             if (clause.isEmpty()) continue
             val low = clause.lowercase(Locale.ROOT)
-            val parsed = parseSingleClause(clause, low, resolveCalculator, resolveChrome, nextId)
+            val parsed = parseSingleClause(clause, low, resolveCalculator, resolveChrome, nextId, resolveApp)
             if (parsed != null) {
                 if (parsed is SubIntent.DeviceInfoQuery) {
                     if (seenCapabilities.add(parsed.capability)) intents.add(parsed)
@@ -279,6 +282,7 @@ object MultiIntentPlanner {
         resolveCalculator: () -> String?,
         resolveChrome: () -> String?,
         nextId: () -> String,
+        resolveApp: (String) -> String?,
     ): SubIntent? {
         // Explicit calculator / math clauses
         if (openCalcOnlyRegex.matches(low)) {
@@ -295,6 +299,11 @@ object MultiIntentPlanner {
         if (low.startsWith("open ") && !low.contains("search")) {
             val dest = matchSettingsDestination(low)
             if (dest != null) return SubIntent.OpenSettings(dest)
+            val label = clause.substringAfter(' ').trim().replace(Regex("(?i)^my\\s+"), "")
+                .replace(Regex("(?i)\\s+app$"), "").trim()
+            if (label.isNotEmpty() && label.length <= 50) {
+                resolveApp(label)?.let { return SubIntent.OpenApp(label, it) }
+            }
         }
 
         // Check DeviceInfo native read-only queries (order-independent, handles short noun phrases after split!)

@@ -17,8 +17,9 @@ data class TaskSession(
     val failureReason: String? = null,
     val lastActionSignature: String? = null,
     val consecutiveIdenticalActions: Int = 0,
+    val partiallyCompleted: Boolean = false,
 ) {
-    val isActive: Boolean get() = userAuthorized && !cancelled && !completed && !failed
+    val isActive: Boolean get() = userAuthorized && !cancelled && !completed && !failed && !partiallyCompleted
 }
 
 sealed interface AdmissionResult {
@@ -82,13 +83,13 @@ class TaskSessionManager(
         if (session.failed) {
             return AdmissionResult.Rejected("SESSION_FAILED", "Session has already failed: ${session.failureReason ?: "unknown"}", BridgeResult.STATUS_ERROR)
         }
-        if (session.completed) {
+        if (session.completed || session.partiallyCompleted) {
             return AdmissionResult.Rejected("SESSION_COMPLETED", "Session is already completed")
         }
         if (command.sessionId != null && command.sessionId != session.sessionId) {
             return AdmissionResult.Rejected("SESSION_MISMATCH", "session_id mismatch")
         }
-        if (session.stepsExecuted >= session.maxSteps) {
+        if (session.stepsExecuted >= session.maxSteps && command.parsedAction?.isTerminal != true) {
             return AdmissionResult.Rejected("STEP_LIMIT_REACHED", "Max steps (${session.maxSteps}) reached")
         }
         if (command.taskId in seenTaskIds) {
@@ -142,9 +143,17 @@ class TaskSessionManager(
         failed
     }
 
+    fun partialActive(reason: String): TaskSession? = synchronized(lock) {
+        val current = active ?: return null
+        val partial = current.copy(partiallyCompleted = true, failureReason = reason)
+        active = partial
+        BridgeEventLog.info("TaskSessionManager", "Session '${current.sessionId}' PARTIALLY_COMPLETED (${current.stepsExecuted} steps): $reason")
+        partial
+    }
+
     fun completeActive(): TaskSession? = synchronized(lock) {
         val current = active ?: return null
-        if (current.failed || current.cancelled) return current
+        if (current.failed || current.cancelled || current.partiallyCompleted) return current
         val done = current.copy(completed = true)
         active = done
         BridgeEventLog.info("TaskSessionManager", "Session '${current.sessionId}' completed (${current.stepsExecuted} steps)")

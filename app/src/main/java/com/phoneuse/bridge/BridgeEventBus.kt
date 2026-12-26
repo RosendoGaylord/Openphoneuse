@@ -24,6 +24,8 @@ data class ScrollEventInfo(
     val toIndex: Int,
     val itemCount: Int,
     val timestampMs: Long,
+    val scrollDeltaX: Int? = null,
+    val scrollDeltaY: Int? = null,
 )
 
 /**
@@ -79,6 +81,8 @@ object BridgeEventBus {
                     toIndex = runCatching { event.toIndex }.getOrDefault(-1),
                     itemCount = runCatching { event.itemCount }.getOrDefault(-1),
                     timestampMs = now,
+                    scrollDeltaX = if (android.os.Build.VERSION.SDK_INT >= 28) event.scrollDeltaX else null,
+                    scrollDeltaY = if (android.os.Build.VERSION.SDK_INT >= 28) event.scrollDeltaY else null,
                 )
                 lastScrollInfo = info
                 lastTargetPackage = pkg

@@ -1,6 +1,5 @@
 package com.phoneuse.bridge
 
-import com.phoneuse.screen.UiNode
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
@@ -106,7 +105,8 @@ object ActionVerifier {
                 val verifiedCount = outcome.data["verified_count"]?.toIntOrNull()
                 val requestedCount = outcome.data["requested_count"]?.toIntOrNull()
                 when {
-                    statusStr == ScrollVerificationStatus.VERIFIED_MOVEMENT.name -> VerificationOutcome(
+                    statusStr == ScrollVerificationStatus.VERIFIED_MOVEMENT.name &&
+                        (requestedCount == null || verifiedCount == requestedCount) -> VerificationOutcome(
                         VerificationVerdict.VERIFIED,
                         outcome.message.ifBlank { "Scroll movement verified (${verifiedCount ?: 1}/${requestedCount ?: 1})" },
                         before?.structuralHash,
@@ -114,7 +114,8 @@ object ActionVerifier {
                         stage = VerificationStage.UI_CHANGED,
                         observedPackage = observedPkg,
                     )
-                    statusStr == ScrollVerificationStatus.BOUNDARY_REACHED.name -> VerificationOutcome(
+                    statusStr in setOf(ScrollVerificationStatus.BOUNDARY_REACHED.name, ScrollVerificationStatus.ACCEPTED_UNVERIFIED.name,
+                        ScrollVerificationStatus.VERIFIED_MOVEMENT.name) -> VerificationOutcome(
                         VerificationVerdict.UNCERTAIN,
                         outcome.message.ifBlank { "Scroll boundary reached" },
                         before?.structuralHash,
@@ -294,7 +295,12 @@ object ActionVerifier {
                         observedPackage = observedPkg,
                     )
                 }
-                val found = findMatchingText(after.snapshot.appRoots, expected)
+                val indexSpecified = params["index"] != null
+                val hinted = str("target_hint") ?: str("content_desc")
+                val selected = if (indexSpecified) null else EditableTargetResolver.select(
+                    after.snapshot.appRoots, hinted, str("resource_id"),
+                )
+                val found = selected?.text == expected
                 if (found) {
                     VerificationOutcome(
                         VerificationVerdict.VERIFIED,
@@ -518,19 +524,4 @@ object ActionVerifier {
         }
     }
 
-    private fun findMatchingText(roots: List<UiNode>, expected: String): Boolean {
-        if (expected.isEmpty()) return true
-        val normExp = ChatGPTNodeInspector.normalizeForCompare(expected)
-        val stack = ArrayDeque<UiNode>()
-        roots.forEach(stack::addLast)
-        while (stack.isNotEmpty()) {
-            val n = stack.removeLast()
-            val t = n.text
-            if (t != null && (t == expected || ChatGPTNodeInspector.normalizeForCompare(t) == normExp || (n.editable && t.contains(expected)))) {
-                return true
-            }
-            n.children.forEach(stack::addLast)
-        }
-        return false
-    }
 }

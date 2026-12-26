@@ -320,9 +320,13 @@ class AccessibilityExecutor : BridgeExecutor {
         return try {
             val snapState = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)
             val snap = snapState?.snapshot
-            val roots = if (snap != null) {
-                SemanticScreenBuilder.selectTargetRoots(snap, expectedPackage).roots.ifEmpty { snap.appRoots }
-            } else emptyList()
+            if (snap == null || (expectedPackage != null && snap.packageName != expectedPackage)) {
+                return StabilizedScrollAttempt(
+                    BridgeActionOutcome(false, backend, "Target viewport not ready", "TARGET_LOST"),
+                    null, null, 0L, 0L, false,
+                )
+            }
+            val roots = SemanticScreenBuilder.selectTargetRoots(snap, expectedPackage).roots
             val container = if (snap != null) {
                 ScrollController.selectScrollableContainer(roots, direction, snap.displayWidth, snap.displayHeight)
             } else null
@@ -342,7 +346,7 @@ class AccessibilityExecutor : BridgeExecutor {
             if (!ok && !isCancelled()) {
                 val width = snap?.displayWidth ?: s.resources.displayMetrics.widthPixels
                 val height = snap?.displayHeight ?: s.resources.displayMetrics.heightPixels
-                val bounds = container?.bounds ?: com.phoneuse.screen.Bounds(0, 0, width, height)
+                val bounds = container?.uncovered ?: container?.bounds ?: com.phoneuse.screen.Bounds(0, 0, width, height)
                 val spec = ScrollController.computeSwipeGesture(bounds, direction, width, height, slow = slow)
                 if (spec != null) {
                     usedSwipe = true
@@ -456,7 +460,7 @@ class AccessibilityExecutor : BridgeExecutor {
         val s = service() ?: return BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF")
         return try {
             val snap = s.controller.snapshot()
-            val target = findEditableTarget(snap.appRoots, targetHint, resourceId)
+            val target = EditableTargetResolver.select(snap.appRoots, targetHint, resourceId)
                 ?: return BridgeActionOutcome(
                     false, backend, "No matching editable field found", "FIELD_NOT_FOUND", System.currentTimeMillis() - start,
                 )
@@ -488,18 +492,27 @@ class AccessibilityExecutor : BridgeExecutor {
         resourceId: String? = null,
         index: Int? = null,
         waitMs: Long = 2_200L,
+        expectedPackage: String? = null,
+        anchor: UiNode? = null,
     ): BridgeActionOutcome {
         val start = System.currentTimeMillis()
         val s = service() ?: return BridgeActionOutcome(false, backend, "Accessibility Service not connected", "ACCESSIBILITY_OFF")
+        if (index != null && anchor == null) {
+            return BridgeActionOutcome(false, backend, "Indexed editor cannot be resolved; inspect the current screen", "FIELD_NOT_FOUND")
+        }
         var target: UiNode? = null
+        var targetPackage: String? = expectedPackage
         ChatGPTResponseObserver.beginSession()
         try {
             while (System.currentTimeMillis() - start < waitMs) {
                 val snap = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)?.snapshot
-                if (snap != null) {
-                    target = findEditableTarget(snap.appRoots, targetHint, resourceId)
-                        ?: findFocusedEditableInApp(snap.appRoots)
-                    if (target != null) break
+                if (snap != null && snap.packageName != null &&
+                    (expectedPackage == null || snap.packageName == expectedPackage)) {
+                    target = EditableTargetResolver.select(snap.appRoots, targetHint, resourceId, anchor)
+                    if (target != null) {
+                        targetPackage = snap.packageName
+                        break
+                    }
                 }
                 val woke = ChatGPTResponseObserver.awaitEventOrTimeout(280L)
                 if (woke) kotlinx.coroutines.delay(90L)
@@ -508,43 +521,35 @@ class AccessibilityExecutor : BridgeExecutor {
             ChatGPTResponseObserver.endSession()
         }
         val chosen = target ?: return BridgeActionOutcome(
-            false, backend, "No matching editable field appeared within ${waitMs}ms", "FIELD_NOT_FOUND",
-            durationMs = System.currentTimeMillis() - start,
+            false, backend, "No unambiguous matching editable field; inspect and specify its resource ID, hint or index",
+            "FIELD_NOT_FOUND", durationMs = System.currentTimeMillis() - start,
         )
-        if (chosen.password) {
-            return BridgeActionOutcome(false, backend, "Refused to type into password field", "PROTECTED_FIELD")
+        // One write only. AndroidTextEntry may report false after a transient animation;
+        // read the same field again rather than replacing another focused editor.
+        try {
+            s.controller.setText(chosen, text)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A dispatched edit may still have succeeded; read back without another write.
         }
-        val ok = runCatching { s.controller.setText(chosen, text) }.getOrDefault(false)
-        if (ok) {
-            return BridgeActionOutcome(
-                ok = true,
-                backend = backend,
-                message = "Entered ${text.length} chars into editable field",
-                durationMs = System.currentTimeMillis() - start,
-            )
-        }
-        // Fresh-node readback check (AndroidTextEntry may return false on transient bounds shift).
-        kotlinx.coroutines.delay(180L)
-        val after = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)?.snapshot
-        val matched = after != null && findEditableTarget(after.appRoots, targetHint, resourceId)?.text?.contains(text) == true
+        val readbackStart = System.currentTimeMillis()
+        do {
+            kotlinx.coroutines.delay(120L)
+            val after = readFreshSnapshot(com.phoneuse.service.AccessibilityTreeReader.MAX_NODES)?.snapshot
+            if (after?.packageName == targetPackage && after != null &&
+                EditableTargetResolver.readback(after.appRoots, chosen, text)) {
+                return BridgeActionOutcome(
+                    true, backend, "Verified ${text.length} chars in the selected editable field",
+                    durationMs = System.currentTimeMillis() - start,
+                    data = mapOf("verification_mode" to "accessibility_readback", "field_verified" to "true"),
+                )
+            }
+        } while (System.currentTimeMillis() - readbackStart < 1_100L)
         return BridgeActionOutcome(
-            ok = matched,
-            backend = backend,
-            message = if (matched) "Entered & verified ${text.length} chars via fresh node" else "setText/paste/IME verification failed",
-            errorCode = if (matched) null else "TYPE_FAILED",
-            durationMs = System.currentTimeMillis() - start,
+            false, backend, "Text write could not be verified in the selected field; inspect before retrying",
+            "TEXT_READBACK_UNVERIFIED", durationMs = System.currentTimeMillis() - start,
         )
-    }
-
-    private fun findFocusedEditableInApp(roots: List<UiNode>): UiNode? {
-        val stack = ArrayDeque<UiNode>()
-        roots.forEach(stack::addLast)
-        while (stack.isNotEmpty()) {
-            val n = stack.removeLast()
-            if (n.editable && n.focused && n.visibleToUser && !n.covered && n.enabled && !n.password) return n
-            n.children.forEach(stack::addLast)
-        }
-        return null
     }
 
     /** Clicks [node], walking up to 4 parent levels if the resolved live node isn't directly clickable. */
@@ -1093,27 +1098,6 @@ class AccessibilityExecutor : BridgeExecutor {
             n.children.forEach(stack::addLast)
         }
         return best
-    }
-
-    private fun findEditableTarget(roots: List<UiNode>, hint: String?, resourceId: String?): UiNode? {
-        val all = ArrayList<UiNode>()
-        val stack = ArrayDeque<UiNode>()
-        roots.forEach(stack::addLast)
-        while (stack.isNotEmpty()) {
-            val n = stack.removeLast()
-            if (n.editable && n.visibleToUser && !n.covered && n.enabled) all.add(n)
-            n.children.forEach(stack::addLast)
-        }
-        if (resourceId != null) {
-            all.firstOrNull { it.viewId == resourceId || it.viewId?.endsWith(resourceId) == true }?.let { return it }
-        }
-        if (!hint.isNullOrBlank()) {
-            val needle = hint.lowercase(java.util.Locale.ROOT)
-            all.firstOrNull {
-                listOfNotNull(it.hint, it.contentDescription, it.text).any { s -> s.lowercase(java.util.Locale.ROOT).contains(needle) }
-            }?.let { return it }
-        }
-        return all.firstOrNull { it.focused } ?: all.firstOrNull()
     }
 
     /**

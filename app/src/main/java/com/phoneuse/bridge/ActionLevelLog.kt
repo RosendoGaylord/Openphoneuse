@@ -162,6 +162,7 @@ object ProgressClassifier {
         beforeSemanticHash: Int,
         afterSemanticHash: Int,
         afterScreenPreview: String?,
+        searchResultsReady: Boolean = false,
     ): ProgressAssessment {
         if (execStatus != BridgeResult.STATUS_SUCCESS) {
             return ProgressAssessment(false, ProgressKind.NO_PROGRESS_FAILED, "Action status=$execStatus", afterSemanticHash)
@@ -170,7 +171,7 @@ object ProgressClassifier {
             return ProgressAssessment(true, ProgressKind.FOREGROUND_CHANGED, "$beforePackage -> $afterPackage", afterSemanticHash)
         }
         if ((action == BridgeAction.ENTER_TEXT || action == BridgeAction.TYPE_TEXT) && verified) {
-            val hasResults = !afterScreenPreview.isNullOrBlank() && afterScreenPreview.lines().size >= 3
+            val hasResults = searchResultsReady && !afterScreenPreview.isNullOrBlank()
             return if (hasResults && afterSemanticHash != beforeSemanticHash) {
                 ProgressAssessment(true, ProgressKind.SEARCH_RESULTS_APPEARED, "Verified text entry updated screen results", afterSemanticHash)
             } else {

@@ -43,7 +43,7 @@ class BridgeAppResolver(private val context: Context) {
             "browser" to listOf("chrome", "browser", "internet", "firefox", "brave", "edge"),
             "gmail" to listOf("gmail", "mail", "email"),
             "maps" to listOf("maps", "google maps"),
-            "youtube" to listOf("youtube"),
+            "youtube" to listOf("youtube", "youtube revanced", "youtube vanced", "revanced", "vanced"),
             "camera" to listOf("camera"),
             "clock" to listOf("clock", "alarm", "timer"),
             "calendar" to listOf("calendar"),
@@ -88,9 +88,12 @@ class BridgeAppResolver(private val context: Context) {
             val partial = catalog.filter { entry ->
                 val lbl = entry.label.lowercase(Locale.ROOT)
                 val pkg = entry.packageName.lowercase(Locale.ROOT)
-                expandedTerms.any { t ->
-                    lbl.contains(t) || pkg.substringAfterLast('.').contains(t)
-                }
+                val youtubeVideo = clean == "youtube"
+                (!youtubeVideo || (!lbl.contains("manager") && !lbl.contains("music") &&
+                    !pkg.contains(".manager") && !pkg.endsWith(".music"))) &&
+                    expandedTerms.any { t ->
+                        lbl.contains(t) || pkg.substringAfterLast('.').contains(t)
+                    }
             }.distinctBy { it.packageName }
 
             return when {

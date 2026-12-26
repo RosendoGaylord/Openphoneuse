@@ -546,7 +546,7 @@ object BridgeActionRegistry {
         append(promptActions.joinToString(" | ") { schemaFor(it).compactSpec() })
         append(". ")
         append("Rules: open_app uses {\"package\":\"exact.pkg\"} (never package_name/app_name); ")
-        append("open_settings uses {\"destination\":\"battery|wifi|...\"} directly; ")
+        append("open_settings uses {\"destination\":\"root|battery|wifi|bluetooth|display|sound|storage|apps|location|accessibility|notifications|about\"} directly (root for main Settings); ")
         append("scroll direction=up|down|left|right (amount 1..10, slow=bool; executes bounded sequence locally); ")
         append("scroll_and_click scrolls locally (max_scrolls 1..6) to click target_text/content_desc/resource_id; ")
         append("enter_keypad_sequence presses native calculator keys (avoid enter_text on calculators); ")

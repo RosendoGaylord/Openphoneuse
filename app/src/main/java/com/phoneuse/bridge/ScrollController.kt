@@ -94,10 +94,11 @@ object ScrollController {
         while (stack.isNotEmpty()) {
             val n = stack.removeLast()
             if (n.scrollable && n.visibleToUser && !n.covered) {
-                val l = n.bounds.left.coerceAtLeast(0)
-                val t = n.bounds.top.coerceAtLeast(statusBarMargin)
-                val r = n.bounds.right.coerceAtMost(displayWidth)
-                val b = n.bounds.bottom.coerceAtMost(navBarMargin)
+                val available = n.uncovered ?: n.bounds
+                val l = available.left.coerceAtLeast(0)
+                val t = available.top.coerceAtLeast(statusBarMargin)
+                val r = available.right.coerceAtMost(displayWidth)
+                val b = available.bottom.coerceAtMost(navBarMargin)
                 val w = (r - l).coerceAtLeast(0)
                 val h = (b - t).coerceAtLeast(0)
                 if (w >= 80 && h >= 80) {
@@ -122,7 +123,29 @@ object ScrollController {
             }
             n.children.forEach(stack::addLast)
         }
-        return best
+        return best?.takeIf { bestAxisMatch }
+    }
+
+    /** A sparse, clipped capture after returning from ChatGPT is not scroll evidence. */
+    fun isSparseTransition(before: BridgeScreenState?, after: BridgeScreenState?): Boolean {
+        val b = before?.semanticSummary ?: return false
+        val a = after?.semanticSummary ?: return true
+        return b.semanticNodes >= 8 && a.semanticNodes <= 4 && a.semanticNodes * 2 < b.semanticNodes
+    }
+
+    /** Check direction-specific scrollability from the *post*-action tree, not pre-dispatch. */
+    fun canScrollMore(state: BridgeScreenState?, direction: String): Boolean? {
+        if (state == null || state.semanticSummary?.windowMatchStatus in setOf(WindowMatchStatus.EMPTY, WindowMatchStatus.MISMATCH, WindowMatchStatus.SYSTEM_DIALOG)) return null
+        if (direction.equals("down", ignoreCase = true) && state.semanticSummary?.hasScrollMore == true) return true
+        val snapshot = state.snapshot ?: return null
+        if (snapshot.truncated) return null
+        val roots = SemanticScreenBuilder.selectTargetRoots(snapshot, state.packageName).roots
+        val node = selectScrollableContainer(roots, direction, state.displayWidth, state.displayHeight) ?: return null
+        return when (direction.lowercase(Locale.ROOT)) {
+            "down", "right" -> node.moreAfter
+            "up", "left" -> node.moreBefore
+            else -> null
+        }
     }
 
     /**
@@ -179,18 +202,26 @@ object ScrollController {
         if (after == null) {
             return ScrollEvidenceResult(ScrollVerificationStatus.TARGET_LOST, "No post-scroll screen snapshot available")
         }
-        if (!expectedPackage.isNullOrBlank() && after.packageName != null && after.packageName != expectedPackage) {
+        if (!expectedPackage.isNullOrBlank() && after.packageName != expectedPackage) {
             return ScrollEvidenceResult(
                 ScrollVerificationStatus.TARGET_LOST,
                 "Target window changed unexpectedly from '$expectedPackage' to '${after.packageName}'",
             )
         }
-        if (before == null) {
-            return if (scrollEvent != null) {
-                ScrollEvidenceResult(ScrollVerificationStatus.VERIFIED_MOVEMENT, "Scroll event confirmed", scrollEventSeen = true)
-            } else {
-                ScrollEvidenceResult(ScrollVerificationStatus.ACCEPTED_UNVERIFIED, "No baseline snapshot to compare")
-            }
+        if (after.semanticSummary?.windowMatchStatus in setOf(WindowMatchStatus.MISMATCH, WindowMatchStatus.EMPTY, WindowMatchStatus.SYSTEM_DIALOG)) {
+            return ScrollEvidenceResult(ScrollVerificationStatus.TARGET_LOST, "Post-scroll capture is not the target viewport")
+        }
+        val dir = direction.lowercase(Locale.ROOT)
+        val horizontal = dir in setOf("left", "right")
+        val eventDelta = if (horizontal) scrollEvent?.scrollDeltaX else scrollEvent?.scrollDeltaY
+        val forward = dir in setOf("down", "right")
+        val directionalDelta = eventDelta?.takeIf { it != Int.MIN_VALUE }?.let { if (forward) it else -it } ?: 0
+        if (before == null || isSparseTransition(before, after)) {
+            return ScrollEvidenceResult(
+                ScrollVerificationStatus.ACCEPTED_UNVERIFIED,
+                "Baseline or settled viewport unavailable; cannot infer movement or a boundary",
+                scrollEventSeen = scrollEvent != null,
+            )
         }
 
         val beforeFp = ProgressClassifier.semanticFingerprint(before.compressedText)
@@ -201,17 +232,11 @@ object ScrollController {
         val afterLabels = meaningfulLabels(after)
         val firstChanged = beforeLabels.firstOrNull() != afterLabels.firstOrNull() && afterLabels.isNotEmpty()
         val lastChanged = beforeLabels.lastOrNull() != afterLabels.lastOrNull() && afterLabels.isNotEmpty()
-        val positionShift = measureVerticalShift(before, after)
+        val positionShift = measureDirectionalShift(before, after, horizontal, forward)
 
-        val offsetDelta = if (scrollEvent != null) {
-            when {
-                scrollEvent.scrollY >= 0 -> 1
-                scrollEvent.fromIndex >= 0 && scrollEvent.toIndex >= scrollEvent.fromIndex -> (scrollEvent.toIndex - scrollEvent.fromIndex).coerceAtLeast(1)
-                else -> 1
-            }
-        } else 0
-
-        if (fpChanged || firstChanged || lastChanged || positionShift >= 24) {
+        val offsetDelta = directionalDelta.coerceAtLeast(0)
+        val semanticMovement = (fpChanged || firstChanged || lastChanged) && scrollEvent != null
+        if (semanticMovement || positionShift >= 24 || offsetDelta >= 24) {
             val parts = buildList {
                 if (firstChanged) add("top item changed")
                 if (lastChanged) add("bottom item changed")
@@ -230,7 +255,7 @@ object ScrollController {
             )
         }
 
-        if (scrollEvent != null && positionShift in 1..23) {
+        if (scrollEvent != null && maxOf(positionShift, offsetDelta) in 1..23) {
             return ScrollEvidenceResult(
                 status = ScrollVerificationStatus.INSUFFICIENT_MOVEMENT,
                 reason = "Minor shift (${positionShift}px) despite scroll event",
@@ -241,11 +266,19 @@ object ScrollController {
 
         // Only declare BOUNDARY_REACHED when container explicitly reports no remaining scroll
         // OR two consecutive scroll attempts produced zero movement.
-        val atEnd = (containerCanScrollMore == false) || (consecutiveNoMovement >= 1 && scrollEvent == null)
+        val moreBelow = dir == "down" && after.semanticSummary?.hasScrollMore == true
+        val eventOffset = if (horizontal) scrollEvent?.scrollX else scrollEvent?.scrollY
+        val eventMax = if (horizontal) scrollEvent?.maxScrollX else scrollEvent?.maxScrollY
+        val offsetAtEdge = eventOffset != null && eventMax != null && eventMax > 0 &&
+            (if (forward) eventOffset >= eventMax else eventOffset == 0)
+        val atEnd = offsetAtEdge || (!moreBelow && containerCanScrollMore != true &&
+            (containerCanScrollMore == false ||
+                (consecutiveNoMovement >= 1 && scrollEvent == null && dir == "down" &&
+                    after.semanticSummary?.hasScrollMore == false)))
         return if (atEnd) {
             ScrollEvidenceResult(
                 status = ScrollVerificationStatus.BOUNDARY_REACHED,
-                reason = if (containerCanScrollMore == false) "Scrollable container reports end of list" else "Consecutive attempts produced no movement",
+                reason = if (offsetAtEdge) "Scroll offset reached end of range" else if (containerCanScrollMore == false) "Settled scrollable container reports end of list" else "Stable viewport reports no content below after repeated attempts",
                 scrollEventSeen = scrollEvent != null,
             )
         } else {
@@ -266,17 +299,22 @@ object ScrollController {
             ?.filter { it.isNotEmpty() && !volatileClockRegex.matches(it) && !volatilePctRegex.matches(it) }
             .orEmpty()
 
-    private fun measureVerticalShift(before: BridgeScreenState, after: BridgeScreenState): Int {
-        val bMap = before.semanticSummary?.elements
-            ?.filter { it.label.isNotBlank() }
-            ?.associateBy({ it.label.lowercase(Locale.ROOT) }, { it.bounds.top })
-            .orEmpty()
-        var maxShift = 0
-        for (el in after.semanticSummary?.elements.orEmpty()) {
-            val prevTop = bMap[el.label.lowercase(Locale.ROOT)] ?: continue
-            val delta = kotlin.math.abs(el.bounds.top - prevTop)
-            if (delta > maxShift) maxShift = delta
+    private fun measureDirectionalShift(
+        before: BridgeScreenState,
+        after: BridgeScreenState,
+        horizontal: Boolean,
+        forward: Boolean,
+    ): Int {
+        val previous = before.semanticSummary?.elements.orEmpty()
+            .filter { it.label.isNotBlank() && !volatileClockRegex.matches(it.label) && !volatilePctRegex.matches(it.label) }
+            .groupBy { it.label.lowercase(Locale.ROOT) }
+        val current = after.semanticSummary?.elements.orEmpty().groupBy { it.label.lowercase(Locale.ROOT) }
+        val movements = current.mapNotNull { (label, elements) ->
+            val old = previous[label]?.singleOrNull() ?: return@mapNotNull null
+            val new = elements.singleOrNull() ?: return@mapNotNull null
+            val delta = if (horizontal) old.bounds.left - new.bounds.left else old.bounds.top - new.bounds.top
+            if (forward) delta else -delta
         }
-        return maxShift
+        return movements.maxOrNull()?.coerceAtLeast(0) ?: 0
     }
 }
