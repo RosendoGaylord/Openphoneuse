@@ -175,8 +175,10 @@ fun SettingsScreen(
     onOpenDigest: () -> Unit = {},
     /** Board NudgeSettings (알아서 챙기기). */
     onOpenNudges: () -> Unit = {},
-    /** Experimental ChatGPT Android communication bridge & Shizuku diagnostics. */
+    /** Experimental ChatGPT Android communication bridge & Shizuku backend. */
     onOpenChatGptBridge: (() -> Unit)? = null,
+    /** Full-duplex Gemini Live Audio + Cartesia + 3D companion screen (separate from turn-based voice). */
+    onOpenGeminiLive: (() -> Unit)? = null,
     /** "대화 내보내기": writes the JSON to Downloads and returns the file name; throws when it could not. */
     onExport: suspend () -> String = { error("export unavailable") },
     /** How many conversations a retention of this many days would delete right now (asked before shortening). */
@@ -405,6 +407,14 @@ fun SettingsScreen(
                         "ChatGPT Bridge (Experimental)",
                         "Official com.openai.chatgpt bridge, Shizuku backend & routing.",
                         onClick = onOpenChatGptBridge,
+                    )
+                }
+                if (onOpenGeminiLive != null) {
+                    SubRow(
+                        PuIcons.Mic,
+                        "Gemini Live Duplex Voice (Beta)",
+                        "Real-time 16k/24k duplex voice, Cartesia TTS & 6 companions.",
+                        onClick = onOpenGeminiLive,
                     )
                 }
                 SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }

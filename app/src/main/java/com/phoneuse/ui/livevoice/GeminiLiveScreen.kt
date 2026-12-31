@@ -1,0 +1,368 @@
+package com.phoneuse.ui.livevoice
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import com.phoneuse.livevoice.GeminiLiveDuplexEngine
+import com.phoneuse.livevoice.LIVE_COMPANIONS
+import com.phoneuse.livevoice.LiveAgentMode
+import com.phoneuse.livevoice.LiveCompanionView
+import com.phoneuse.livevoice.LiveConnectionState
+import com.phoneuse.livevoice.LiveVoiceMode
+import com.phoneuse.livevoice.LiveVoicePrefs
+import com.phoneuse.ui.theme.pu
+
+/**
+ * Full-duplex Gemini Live Audio + Cartesia Sonic 3.6 + 6 Blender 2D WebP companion screen.
+ * Coexists separately alongside Luimas's existing turn-based voice system and ChatGPT Bridge.
+ */
+@Composable
+fun GeminiLiveScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = pu
+    val context = LocalContext.current
+    val prefs = remember(context) { LiveVoicePrefs(context) }
+    val engine = remember(context) { GeminiLiveDuplexEngine(context, prefs) }
+    val ui by engine.state.collectAsState()
+
+    var companionId by remember { mutableStateOf(prefs.companionId) }
+    var voiceMode by remember { mutableStateOf(prefs.voiceMode) }
+    var geminiKey by remember { mutableStateOf(prefs.geminiApiKey) }
+    var cartesiaKey by remember { mutableStateOf(prefs.cartesiaApiKey) }
+    var cartesiaVoiceId by remember { mutableStateOf(prefs.cartesiaVoiceId) }
+    var preferredModel by remember { mutableStateOf(prefs.preferredModel) }
+    var directAutopilot by remember { mutableStateOf(prefs.directAutopilot) }
+    var textPrompt by remember { mutableStateOf("") }
+    var configExpanded by remember { mutableStateOf(geminiKey.isBlank()) }
+
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) engine.start()
+        else Toast.makeText(context, "Microphone permission is required for live voice", Toast.LENGTH_SHORT).show()
+    }
+
+    DisposableEffect(engine) {
+        onDispose { engine.release() }
+    }
+
+    val isLive = ui.connectionState in setOf(
+        LiveConnectionState.CONNECTING,
+        LiveConnectionState.CONNECTED,
+        LiveConnectionState.RECONNECTING,
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(c.bg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) {
+                Text("‹ Back", color = c.accentText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.weight(1f))
+            Text("Gemini Live", color = c.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { configExpanded = !configExpanded }) {
+                Text(if (configExpanded) "Hide" else "Setup", color = c.accentText, fontSize = 14.sp)
+            }
+        }
+
+        // Companion Avatar Stage
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(c.surface)
+                .border(1.dp, c.line, RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    LiveCompanionView(ctx).apply {
+                        setCharacter(companionId)
+                        setShowStatusJewel(true)
+                        setOnClickListener { triggerTapBounce() }
+                    }
+                },
+                update = { view ->
+                    view.setCharacter(companionId)
+                    view.isLiveConnected = ui.connectionState == LiveConnectionState.CONNECTED
+                    view.updateState(
+                        newMode = if (isLive) LiveAgentMode.ACT else LiveAgentMode.PAUSE,
+                        newOrbState = ui.orbState,
+                        newMicRms = ui.micRms,
+                        newSpeakAmplitude = ui.speakerRms,
+                    )
+                },
+                modifier = Modifier.size(196.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        when (ui.connectionState) {
+                            LiveConnectionState.CONNECTED -> Color(0x261E8E3E)
+                            LiveConnectionState.ERROR -> c.danger.copy(alpha = 0.16f)
+                            LiveConnectionState.CONNECTING, LiveConnectionState.RECONNECTING -> Color(0x261A73E8)
+                            LiveConnectionState.IDLE -> c.line.copy(alpha = 0.4f)
+                        },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "${ui.connectionState.label} · ${ui.orbState.name}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when (ui.connectionState) {
+                        LiveConnectionState.CONNECTED -> Color(0xFF1E8E3E)
+                        LiveConnectionState.ERROR -> c.danger
+                        LiveConnectionState.CONNECTING, LiveConnectionState.RECONNECTING -> Color(0xFF1A73E8)
+                        LiveConnectionState.IDLE -> c.textSub
+                    },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Companion Selector Strip
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LIVE_COMPANIONS.forEach { comp ->
+                val selected = comp.id == companionId
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) c.accentText.copy(alpha = 0.14f) else c.surface)
+                        .border(1.dp, if (selected) c.accentText else c.line, RoundedCornerShape(12.dp))
+                        .clickable {
+                            companionId = comp.id
+                            prefs.companionId = comp.id
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(comp.label, color = c.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(comp.subtitle, color = c.textSub, fontSize = 10.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Call Controls
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!isLive) {
+                Button(
+                    onClick = {
+                        prefs.geminiApiKey = geminiKey
+                        prefs.cartesiaApiKey = cartesiaKey
+                        prefs.cartesiaVoiceId = cartesiaVoiceId
+                        prefs.preferredModel = preferredModel
+                        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (hasMic) engine.start() else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Start Live Call")
+                }
+            } else {
+                Button(onClick = { engine.stop() }, modifier = Modifier.weight(1f)) {
+                    Text("End Call")
+                }
+                OutlinedButton(onClick = { engine.setMuted(!ui.muted) }) {
+                    Text(if (ui.muted) "Unmute" else "Mute", color = c.text)
+                }
+                OutlinedButton(onClick = { engine.interruptPlayback() }) {
+                    Text("Stop AI", color = c.text)
+                }
+            }
+        }
+
+        if (ui.lastError.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(ui.lastError, color = c.danger, fontSize = 12.sp)
+        }
+        if (ui.activeModel.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Model: ${ui.activeModel} · Turns: ${ui.turnsCompleted} · Reconnects: ${ui.reconnectCount}",
+                color = c.textSub,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Live Transcripts
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.surface)
+                .border(1.dp, c.line, RoundedCornerShape(14.dp))
+                .padding(12.dp),
+        ) {
+            Text("You", color = c.textSub, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(ui.userTranscript.ifBlank { "Speak or send a text message below…" }, color = c.text, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("Luimas Live", color = c.accentText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(ui.assistantTranscript.ifBlank { "Waiting for live reply…" }, color = c.text, fontSize = 13.sp)
+        }
+
+        if (isLive) {
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = textPrompt,
+                    onValueChange = { textPrompt = it },
+                    placeholder = { Text("Type into live session…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        engine.sendTextMessage(textPrompt)
+                        textPrompt = ""
+                    },
+                    enabled = textPrompt.isNotBlank(),
+                ) {
+                    Text("Send")
+                }
+            }
+        }
+
+        if (configExpanded) {
+            Spacer(Modifier.height(14.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.line, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+            ) {
+                Text("Voice Engine Mode", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LiveVoiceMode.entries.forEach { mode ->
+                        if (mode == voiceMode) {
+                            Button(onClick = { voiceMode = mode; prefs.voiceMode = mode }, modifier = Modifier.weight(1f)) {
+                                Text(mode.label, fontSize = 11.sp)
+                            }
+                        } else {
+                            OutlinedButton(onClick = { voiceMode = mode; prefs.voiceMode = mode }, modifier = Modifier.weight(1f)) {
+                                Text(mode.label, fontSize = 11.sp, color = c.text)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = geminiKey,
+                    onValueChange = { geminiKey = it; prefs.geminiApiKey = it },
+                    label = { Text("Gemini API Key (Keystore encrypted)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = preferredModel,
+                    onValueChange = { preferredModel = it; prefs.preferredModel = it },
+                    label = { Text("Preferred Live Model (optional)") },
+                    placeholder = { Text("Auto-discover via API") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (voiceMode == LiveVoiceMode.GEMINI_TEXT_WITH_CARTESIA) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cartesiaKey,
+                        onValueChange = { cartesiaKey = it; prefs.cartesiaApiKey = it },
+                        label = { Text("Cartesia API Key (Keystore encrypted)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cartesiaVoiceId,
+                        onValueChange = { cartesiaVoiceId = it; prefs.cartesiaVoiceId = it },
+                        label = { Text("Cartesia Voice ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Hands-free quick execution (dev)", color = c.text, fontSize = 13.sp)
+                        Text("Kept enabled during development per owner plan.", color = c.textSub, fontSize = 11.sp)
+                    }
+                    Switch(checked = directAutopilot, onCheckedChange = {
+                        directAutopilot = it
+                        prefs.directAutopilot = it
+                    })
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
