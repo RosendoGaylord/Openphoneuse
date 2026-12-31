@@ -107,6 +107,7 @@ class GeminiLiveDuplexEngine(
     private val cartesiaCancelFlag = AtomicBoolean(false)
     private val deepgramCancelFlag = AtomicBoolean(false)
     private val deepgramTurnText = StringBuilder()
+    @Volatile private var sawModelTextThisTurn = false
     private val userTranscriptBuf = StringBuilder()
     private val assistantTranscriptBuf = StringBuilder()
     private val lastPingAtMs = AtomicLong(0L)
@@ -126,6 +127,8 @@ class GeminiLiveDuplexEngine(
         modelIndex = 0
         userTranscriptBuf.clear()
         assistantTranscriptBuf.clear()
+        deepgramTurnText.clear()
+        sawModelTextThisTurn = false
         cloudVoices.claim(voiceOwner)
         LaunchAudioProtection.arm()
         replyGate.reset()
@@ -193,6 +196,8 @@ class GeminiLiveDuplexEngine(
         awaitingReplySinceMs = SystemClock.elapsedRealtime()
         userTranscriptBuf.clear()
         assistantTranscriptBuf.clear()
+        deepgramTurnText.clear()
+        sawModelTextThisTurn = false
         _state.value = _state.value.copy(
             userTranscript = clean,
             assistantTranscript = "",
@@ -289,11 +294,10 @@ class GeminiLiveDuplexEngine(
 
     private fun sendSetupMessage(socket: LightweightTlsWebSocket, model: String, useExternalTts: Boolean) {
         val fullModel = if (model.startsWith("models/")) model else "models/$model"
-        val modalities = if (useExternalTts) {
-            buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("TEXT")) }
-        } else {
-            buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("AUDIO")) }
-        }
+        // Native-audio Gemini Live models (e.g. gemini-3.8-live) reject responseModalities=["TEXT"]
+        // with ws_1007. Always request AUDIO + outputAudioTranscription, then discard Gemini's
+        // inline PCM and feed the transcript to Deepgram/Cartesia when external TTS is active.
+        val modalities = buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("AUDIO")) }
         val genConfig = buildJsonObject {
             put("responseModalities", modalities)
             if (!useExternalTts) {
@@ -314,7 +318,7 @@ class GeminiLiveDuplexEngine(
             put("model", fullModel)
             put("generationConfig", genConfig)
             put("inputAudioTranscription", buildJsonObject {})
-            if (!useExternalTts) put("outputAudioTranscription", buildJsonObject {})
+            put("outputAudioTranscription", buildJsonObject {})
             val sysText = prefs.systemInstruction.trim()
             if (sysText.isNotEmpty()) {
                 put(
@@ -429,14 +433,19 @@ class GeminiLiveDuplexEngine(
             }
         }
 
+        val useExternalTts = useCartesia || useDeepgram
         serverContent["outputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let { txt ->
             if (txt.isNotEmpty() && !replyGate.discard(now)) {
+                awaitingReplySinceMs = 0L
                 assistantTranscriptBuf.append(txt)
                 _state.value = _state.value.copy(assistantTranscript = assistantTranscriptBuf.toString().trim())
+                if (useExternalTts && !sawModelTextThisTurn) {
+                    if (useCartesia) feedCartesiaChunk(txt)
+                    if (useDeepgram) deepgramTurnText.append(txt)
+                }
             }
         }
 
-        val useExternalTts = useCartesia || useDeepgram
         val parts = serverContent["modelTurn"]?.jsonObject?.get("parts")?.jsonArray
         if (parts != null && replyGate.acceptOutput(now)) {
             awaitingReplySinceMs = 0L
@@ -444,6 +453,7 @@ class GeminiLiveDuplexEngine(
                 val obj = el as? JsonObject ?: continue
                 obj["text"]?.jsonPrimitive?.contentOrNull?.let { txt ->
                     if (txt.isNotEmpty()) {
+                        sawModelTextThisTurn = true
                         assistantTranscriptBuf.append(txt)
                         _state.value = _state.value.copy(
                             assistantTranscript = assistantTranscriptBuf.toString().trim(),
@@ -472,14 +482,14 @@ class GeminiLiveDuplexEngine(
 
         if (serverContent["turnComplete"]?.jsonPrimitive?.booleanOrNull == true) {
             awaitingReplySinceMs = 0L
+            sawModelTextThisTurn = false
             finishCartesiaTurn()
-            if (useDeepgram) flushDeepgramTurn()
-            loudAudio.markTurnPlaybackIdle()
+            if (useDeepgram) flushDeepgramTurn() else loudAudio.markTurnPlaybackIdle()
             userTranscriptBuf.clear()
             assistantTranscriptBuf.clear()
             _state.value = _state.value.copy(
                 turnsCompleted = _state.value.turnsCompleted + 1,
-                orbState = LiveOrbState.LISTENING,
+                orbState = if (useDeepgram) _state.value.orbState else LiveOrbState.LISTENING,
                 speakerRms = 0f,
             )
         }
@@ -592,6 +602,9 @@ class GeminiLiveDuplexEngine(
                 onError = { err -> Log.w(TAG, err) },
             )
             loudAudio.markTurnPlaybackIdle()
+            if (!flag.get()) {
+                _state.value = _state.value.copy(orbState = LiveOrbState.LISTENING, speakerRms = 0f)
+            }
         }
     }
 
@@ -603,6 +616,7 @@ class GeminiLiveDuplexEngine(
 
     private fun handleLocalBargeIn() {
         replyGate.interrupt(SystemClock.elapsedRealtime())
+        sawModelTextThisTurn = false
         cancelCartesiaTurn()
         cancelDeepgramTurn()
         loudAudio.flushSpeakerImmediately()
