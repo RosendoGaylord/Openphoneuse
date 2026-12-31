@@ -13,7 +13,7 @@ class TwoStepUserGateTest {
         val prompts = mutableListOf<String>()
         override suspend fun confirm(category: RiskCategory, summary: String): Boolean {
             prompts.add(summary)
-            return answers.removeFirst()
+            return answers.removeAt(0)
         }
         override suspend fun ask(question: String, options: List<String>): String = ""
         override suspend fun handToUser(reason: String) = Unit
