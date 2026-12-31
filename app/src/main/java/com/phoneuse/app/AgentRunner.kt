@@ -551,18 +551,27 @@ class AgentRunner(
                     true
                 },
             )
+            val twoStepPay = settings.twoStepPayments.first()
+            val twoStepDel = settings.twoStepDelete.first()
+            val twoStepPwd = settings.twoStepPasswords.first()
             val loop = AgentLoop(
                 model,
                 ToolExecutor(
                     LiveDeviceController,
-                    RoutingUserGate(overlay.gate, chatGate) { overlay.active }.let { gate ->
+                    RoutingUserGate(overlay.gate, chatGate) { overlay.active }.let { baseGate ->
                         // Nobody may be watching a routine: say a question is waiting, and give up after a while.
-                        if (source != Source.ROUTINE) {
-                            gate
+                        val timed = if (source != Source.ROUTINE) {
+                            baseGate
                         } else {
                             // The waiting card is announced by announceCards (with Approve / Deny where allowed).
-                            TimedUserGate(gate, TimedUserGate.ROUTINE_TIMEOUT_MS)
+                            TimedUserGate(baseGate, TimedUserGate.ROUTINE_TIMEOUT_MS)
                         }
+                        com.phoneuse.agent.TwoStepUserGate(
+                            inner = timed,
+                            twoStepPayments = { twoStepPay },
+                            twoStepDelete = { twoStepDel },
+                            twoStepPasswords = { twoStepPwd },
+                        )
                     },
                     if (Environment.isExternalStorageManager()) {
                         FileTools(Environment.getExternalStorageDirectory(), AndroidExifReader())
@@ -585,6 +594,7 @@ class AgentRunner(
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     inlineRisk = settings.riskJudge.first(),
+                    allowTwoStepPasswords = twoStepPwd,
                     registry = com.phoneuse.agent.ToolRegistry.forRequest(
                         !suggested && routine == null && (source == Source.APP || source == Source.ASSIST),
                         memoryOn, autoLearn,

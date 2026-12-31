@@ -453,6 +453,18 @@ class AccessibilityDeviceController(
         }
     }
 
+    override suspend fun setTextAllowingPassword(node: UiNode, text: String): Boolean {
+        val s = service()
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return false
+        if (!node.editable || live.windowId != node.windowId ||
+            node.viewId != live.viewIdResourceName || live.className?.toString() != node.className
+        ) return false
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return live.performAction(AccessibilityAction.ACTION_SET_TEXT.id, args)
+    }
+
     override suspend fun imeEnter(node: UiNode): Boolean {
         val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
         return live.performAction(AccessibilityAction.ACTION_IME_ENTER.id)

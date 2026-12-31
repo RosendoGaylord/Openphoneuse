@@ -224,6 +224,9 @@ fun SettingsScreen(
     val modelAuto by settings.modelAuto.collectAsState(true)
     val retention by settings.retentionDays.collectAsState(0)
     val confirmSend by settings.confirmSend.collectAsState(true)
+    val twoStepPayments by settings.twoStepPayments.collectAsState(false)
+    val twoStepPasswords by settings.twoStepPasswords.collectAsState(false)
+    val twoStepDelete by settings.twoStepDelete.collectAsState(false)
     val riskJudge by settings.riskJudge.collectAsState(true)
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(SettingsStore.DEFAULT_ASSIST_ACTION)
@@ -311,51 +314,24 @@ fun SettingsScreen(
                 }
             }
 
-            Section(tr("Memory and history", "기억과 기록"), PuIcons.Folder)
-            Group {
-                SubRow(PuIcons.Folder,
-                    tr("Manage memory", "메모리 관리"),
-                    if (memory.enabled) tr("${memory.count} things remembered", "기억하고 있는 것 ${memory.count}개") else tr("Off · ${memory.count} things remembered", "꺼짐 · 기억하고 있는 것 ${memory.count}개"),
-                    onClick = onOpenMemory,
-                    first = true,
-                )
-                SubRow(PuIcons.Copy,
-                    tr("Local task memory", "기기 작업 기억"),
-                    tr("${taskRows.size} saved commands", "저장된 명령 ${taskRows.size}개"),
-                    onClick = { showTasks = true },
-                )
-                SwitchRow(PuIcons.Folder, tr("Use memory", "기억 사용"), tr("Uses what it remembered when answering", "답할 때 기억해 둔 것을 참고해요"), memory.enabled) { v -> scope.launch { settings.setMemoryEnabled(v) } }
-                SwitchRow(PuIcons.Check,
-                    tr("Remember from chats automatically", "대화에서 자동으로 기억"),
-                    tr("Saves new things you share, like family, places and tastes", "가족, 장소, 취향처럼 새로 알려준 것을 저장해요"),
-                    memory.autoRemember,
-                    enabled = memory.enabled,
-                ) { v -> scope.launch { settings.setAutoRemember(v) } }
-                ValueRow(PuIcons.Calendar, tr("Keep chat history", "대화 기록 보관"), label(RETENTION_LABELS, retention), onClick = { choice = Choice.RETENTION })
-            }
-
-            Section(tr("Connections", "연결"), PuIcons.Route)
-            Group {
-                SubRow(PuIcons.Route, tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
-                SubRow(PuIcons.Phone, "Phone & apps",
-                    if (scanFailed) "Tap to retry scan" else phoneCatalog?.let { "${it.packages.size} apps · Voice names and device features" } ?: "Scanning…",
-                    onClick = { phoneIndexOpen = true })
-                val missing = permissions.count { !it.granted }
-                ValueRow(PuIcons.Shield,
-                    tr("Phone permissions", "폰 권한"),
-                    if (missing == 0) tr("All allowed", "모두 허용") else tr("$missing needed", "${missing}개 필요"),
-                    onClick = { permissionsOpen = true },
-                    sub = tr("Accessibility, files, notifications, location", "접근성, 파일, 알림, 위치"),
-                    dot = if (missing == 0) c.success else c.accentText,
-                )
-            }
-
             Section(tr("Phone control", "폰 조작"), PuIcons.Phone)
             Group {
-                // Money, security and deletion are the user's always-confirm scope.
-                LockRow(tr("Confirm before payments and transfers", "결제 · 송금 전 확인"), first = true)
-                LockRow(tr("You enter passwords yourself", "비밀번호 입력은 직접"))
-                LockRow(tr("Confirm before deleting", "삭제 전 확인"))
+                SwitchRow(PuIcons.Card,
+                    "Payments & transfers (AI 2-step)",
+                    if (twoStepPayments) "On: AI asks Yes/No, then Final Confirm before paying." else "Off: Always asks before payments and transfers.",
+                    twoStepPayments,
+                    first = true,
+                ) { v -> scope.launch { settings.setTwoStepPayments(v) } }
+                SwitchRow(PuIcons.Lock,
+                    "Passwords & PINs (AI 2-step)",
+                    if (twoStepPasswords) "On: AI asks Yes/No, then Final Confirm before entering passwords." else "Off: You enter passwords yourself.",
+                    twoStepPasswords,
+                ) { v -> scope.launch { settings.setTwoStepPasswords(v) } }
+                SwitchRow(PuIcons.Trash,
+                    "Deleting items (AI 2-step)",
+                    if (twoStepDelete) "On: AI asks Yes/No, then Final Confirm before deleting." else "Off: Always asks before deleting.",
+                    twoStepDelete,
+                ) { v -> scope.launch { settings.setTwoStepDelete(v) } }
                 SwitchRow(PuIcons.Send,
                     tr("Confirm before sending messages", "메시지 보내기 전 확인"),
                     tr("Asks before sending messages or mail, calling, posting, or changing alarms and wallpaper. A call, alarm or timer you asked for yourself, or a text you dictated word for word, goes ahead without asking. Off: still confirms in tasks that read SMS or outside content", "메시지·메일·전화·게시, 알람·배경화면을 바꾸기 전에 물어봐요. 직접 요청한 전화·알람·타이머와 내용까지 그대로 불러 준 문자는 묻지 않고 진행해요. 꺼도 문자(SMS)나 외부 내용을 읽은 작업에서는 확인해요"),
@@ -370,20 +346,9 @@ fun SettingsScreen(
                 ValueRow(PuIcons.Bolt, tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
             }
 
-            Section(tr("Notifications and routines", "알림과 루틴"), PuIcons.Calendar)
+            Section("Voice and speech", PuIcons.Mic)
             Group {
-                SubRow(PuIcons.Lines, tr("Notification summary", "알림 요약"), tr("Sorts incoming notifications into replies, money and parcels", "받은 알림을 답장 필요 · 돈 · 택배로 묶어 봐요"), onClick = onOpenDigest, first = true)
-                SubRow(PuIcons.Question, tr("Proactive help", "알아서 챙기기"), tr("Tells you before you ask · briefing, leaving, replies, anniversaries", "물어보기 전에 먼저 알려줘요 · 브리핑, 출발, 답장, 기념일"), onClick = onOpenNudges)
-                ValueRow(PuIcons.Calendar, tr("Daily summary", "오늘 요약 받기"), summaryLabel(summaryMinute), onClick = { choice = Choice.SUMMARY }, mono = summaryMinute >= 0)
-                ValueRow(PuIcons.Alert, tr("Quiet hours", "방해하지 않는 시간"), quietLabel(quiet), onClick = { choice = Choice.QUIET }, mono = quiet.on)
-            }
-
-            Section(tr("Display and voice", "화면과 음성"), PuIcons.Mic)
-            Group {
-                ValueRow(PuIcons.Screen, tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
-                ValueRow(PuIcons.Lines, tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
-                ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
-                ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
+                ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE }, first = true)
                 SubRow(PuIcons.Mic, "Speech recognition",
                     speechLocale(selectedVoiceTag) +
                         if (deviceOnly) " · On-device only" else " · Automatic",
@@ -413,11 +378,65 @@ fun SettingsScreen(
                         "Live voice reads short Gmail messages or public help questions aloud. Anyone nearby can hear and approve. Use only in private with offline speech. Say confirm email, approve help or cancel after the beep.",
                         enabled, onChange = change)
                 }
+                SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
+            }
+
+            Section("Display", PuIcons.Screen)
+            Group {
+                ValueRow(PuIcons.Screen, tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
+                ValueRow(PuIcons.Lines, tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
+                ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
+            }
+
+            Section(tr("Memory and history", "기억과 기록"), PuIcons.Folder)
+            Group {
+                SubRow(PuIcons.Folder,
+                    tr("Manage memory", "메모리 관리"),
+                    if (memory.enabled) tr("${memory.count} things remembered", "기억하고 있는 것 ${memory.count}개") else tr("Off · ${memory.count} things remembered", "꺼짐 · 기억하고 있는 것 ${memory.count}개"),
+                    onClick = onOpenMemory,
+                    first = true,
+                )
+                SubRow(PuIcons.Copy,
+                    tr("Local task memory", "기기 작업 기억"),
+                    tr("${taskRows.size} saved commands", "저장된 명령 ${taskRows.size}개"),
+                    onClick = { showTasks = true },
+                )
                 SubRow(PuIcons.Lines, "Forget app suggestions", "Clear learned app choices for multi-step tasks.", onClick = {
                     context.getSharedPreferences("workflow_apps", android.content.Context.MODE_PRIVATE).edit().clear().apply()
                     Toast.makeText(context, "App suggestions cleared", Toast.LENGTH_SHORT).show()
                 })
-                SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
+                SwitchRow(PuIcons.Folder, tr("Use memory", "기억 사용"), tr("Uses what it remembered when answering", "답할 때 기억해 둔 것을 참고해요"), memory.enabled) { v -> scope.launch { settings.setMemoryEnabled(v) } }
+                SwitchRow(PuIcons.Check,
+                    tr("Remember from chats automatically", "대화에서 자동으로 기억"),
+                    tr("Saves new things you share, like family, places and tastes", "가족, 장소, 취향처럼 새로 알려준 것을 저장해요"),
+                    memory.autoRemember,
+                    enabled = memory.enabled,
+                ) { v -> scope.launch { settings.setAutoRemember(v) } }
+                ValueRow(PuIcons.Calendar, tr("Keep chat history", "대화 기록 보관"), label(RETENTION_LABELS, retention), onClick = { choice = Choice.RETENTION })
+            }
+
+            Section(tr("Connections", "연결"), PuIcons.Route)
+            Group {
+                SubRow(PuIcons.Route, tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
+                SubRow(PuIcons.Phone, "Phone & apps",
+                    if (scanFailed) "Tap to retry scan" else phoneCatalog?.let { "${it.packages.size} apps · Voice names and device features" } ?: "Scanning…",
+                    onClick = { phoneIndexOpen = true })
+                val missing = permissions.count { !it.granted }
+                ValueRow(PuIcons.Shield,
+                    tr("Phone permissions", "폰 권한"),
+                    if (missing == 0) tr("All allowed", "모두 허용") else tr("$missing needed", "${missing}개 필요"),
+                    onClick = { permissionsOpen = true },
+                    sub = tr("Accessibility, files, notifications, location", "접근성, 파일, 알림, 위치"),
+                    dot = if (missing == 0) c.success else c.accentText,
+                )
+            }
+
+            Section(tr("Notifications and routines", "알림과 루틴"), PuIcons.Calendar)
+            Group {
+                SubRow(PuIcons.Lines, tr("Notification summary", "알림 요약"), tr("Sorts incoming notifications into replies, money and parcels", "받은 알림을 답장 필요 · 돈 · 택배로 묶어 봐요"), onClick = onOpenDigest, first = true)
+                SubRow(PuIcons.Question, tr("Proactive help", "알아서 챙기기"), tr("Tells you before you ask · briefing, leaving, replies, anniversaries", "물어보기 전에 먼저 알려줘요 · 브리핑, 출발, 답장, 기념일"), onClick = onOpenNudges)
+                ValueRow(PuIcons.Calendar, tr("Daily summary", "오늘 요약 받기"), summaryLabel(summaryMinute), onClick = { choice = Choice.SUMMARY }, mono = summaryMinute >= 0)
+                ValueRow(PuIcons.Alert, tr("Quiet hours", "방해하지 않는 시간"), quietLabel(quiet), onClick = { choice = Choice.QUIET }, mono = quiet.on)
             }
 
             Section(tr("Privacy", "개인정보"), PuIcons.Shield)
@@ -1382,25 +1401,6 @@ private fun SwitchRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
         }
         Spacer(Modifier.width(12.dp))
         PuSwitch(checked, onChange, title, enabled = enabled)
-    }
-}
-
-@Composable
-private fun LockRow(title: String, first: Boolean = false) {
-    val c = pu
-    RowDivider(first)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, Modifier.weight(1f), fontSize = 15.sp, color = c.text)
-        Text(
-            tr("Always", "항상"),
-            Modifier.clip(RoundedCornerShape(6.dp)).background(c.sunken).padding(horizontal = 7.dp, vertical = 2.dp),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = c.textSub,
-        )
     }
 }
 
