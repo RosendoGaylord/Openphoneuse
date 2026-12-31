@@ -105,6 +105,8 @@ class GeminiLiveDuplexEngine(
     @Volatile private var modelIndex = 0
     @Volatile private var activeCartesiaSession: CartesiaWebSocketPool.TurnSession? = null
     private val cartesiaCancelFlag = AtomicBoolean(false)
+    private val deepgramCancelFlag = AtomicBoolean(false)
+    private val deepgramTurnText = StringBuilder()
     private val userTranscriptBuf = StringBuilder()
     private val assistantTranscriptBuf = StringBuilder()
     private val lastPingAtMs = AtomicLong(0L)
@@ -206,6 +208,7 @@ class GeminiLiveDuplexEngine(
         pingJob?.cancel()
         pingJob = null
         cancelCartesiaTurn()
+        cancelDeepgramTurn()
         runCatching { ws?.abortNow() }
         ws = null
         loudAudio.stopAll()
@@ -245,6 +248,9 @@ class GeminiLiveDuplexEngine(
         val model = models[modelIndex.coerceIn(0, models.lastIndex)]
         val useCartesia = prefs.voiceMode == LiveVoiceMode.GEMINI_TEXT_WITH_CARTESIA &&
             prefs.cartesiaApiKey.isNotBlank() && prefs.cartesiaVoiceId.isNotBlank()
+        val useDeepgram = prefs.voiceMode == LiveVoiceMode.GEMINI_TEXT_WITH_DEEPGRAM &&
+            prefs.deepgramApiKey.isNotBlank()
+        val useExternalTts = useCartesia || useDeepgram
 
         _state.value = _state.value.copy(
             connectionState = if (attempt == 0) LiveConnectionState.CONNECTING else LiveConnectionState.RECONNECTING,
@@ -258,8 +264,8 @@ class GeminiLiveDuplexEngine(
             uri = URI("$WS_BASE?key=$encodedKey"),
             connectTimeoutMs = 6_000,
             readTimeoutMs = 30_000,
-            onTextFrame = { frame -> handleServerFrame(frame, useCartesia) },
-            onBinaryFrame = { bytes -> handleServerFrame(bytes.toString(Charsets.UTF_8), useCartesia) },
+            onTextFrame = { frame -> handleServerFrame(frame, useCartesia, useDeepgram) },
+            onBinaryFrame = { bytes -> handleServerFrame(bytes.toString(Charsets.UTF_8), useCartesia, useDeepgram) },
             onClosed = { reason -> onSocketClosed(apiKey, attempt, reason) },
         )
         ws = socket
@@ -277,20 +283,20 @@ class GeminiLiveDuplexEngine(
         }
 
         lastServerFrameAtMs = SystemClock.elapsedRealtime()
-        sendSetupMessage(socket, model, useCartesia)
+        sendSetupMessage(socket, model, useExternalTts)
         startPingLoop(socket, apiKey, attempt)
     }
 
-    private fun sendSetupMessage(socket: LightweightTlsWebSocket, model: String, useCartesia: Boolean) {
+    private fun sendSetupMessage(socket: LightweightTlsWebSocket, model: String, useExternalTts: Boolean) {
         val fullModel = if (model.startsWith("models/")) model else "models/$model"
-        val modalities = if (useCartesia) {
+        val modalities = if (useExternalTts) {
             buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("TEXT")) }
         } else {
             buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("AUDIO")) }
         }
         val genConfig = buildJsonObject {
             put("responseModalities", modalities)
-            if (!useCartesia) {
+            if (!useExternalTts) {
                 put(
                     "speechConfig",
                     buildJsonObject {
@@ -308,13 +314,21 @@ class GeminiLiveDuplexEngine(
             put("model", fullModel)
             put("generationConfig", genConfig)
             put("inputAudioTranscription", buildJsonObject {})
-            if (!useCartesia) put("outputAudioTranscription", buildJsonObject {})
+            if (!useExternalTts) put("outputAudioTranscription", buildJsonObject {})
             val sysText = prefs.systemInstruction.trim()
             if (sysText.isNotEmpty()) {
                 put(
                     "systemInstruction",
                     buildJsonObject {
                         put("parts", buildJsonArray { add(buildJsonObject { put("text", sysText) }) })
+                    },
+                )
+            }
+            if (prefs.phoneToolsEnabled) {
+                put(
+                    "tools",
+                    buildJsonArray {
+                        add(buildJsonObject { put("functionDeclarations", LivePhoneTools.declarationsJson()) })
                     },
                 )
             }
@@ -360,7 +374,7 @@ class GeminiLiveDuplexEngine(
         }
     }
 
-    private fun handleServerFrame(raw: String, useCartesia: Boolean) {
+    private fun handleServerFrame(raw: String, useCartesia: Boolean, useDeepgram: Boolean) {
         lastServerFrameAtMs = SystemClock.elapsedRealtime()
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
 
@@ -422,6 +436,7 @@ class GeminiLiveDuplexEngine(
             }
         }
 
+        val useExternalTts = useCartesia || useDeepgram
         val parts = serverContent["modelTurn"]?.jsonObject?.get("parts")?.jsonArray
         if (parts != null && replyGate.acceptOutput(now)) {
             awaitingReplySinceMs = 0L
@@ -432,15 +447,16 @@ class GeminiLiveDuplexEngine(
                         assistantTranscriptBuf.append(txt)
                         _state.value = _state.value.copy(
                             assistantTranscript = assistantTranscriptBuf.toString().trim(),
-                            orbState = if (useCartesia) LiveOrbState.SPEAKING else _state.value.orbState,
+                            orbState = if (useExternalTts) LiveOrbState.SPEAKING else _state.value.orbState,
                         )
                         if (useCartesia) feedCartesiaChunk(txt)
+                        if (useDeepgram) deepgramTurnText.append(txt)
                     }
                 }
                 val inline = obj["inlineData"]?.jsonObject
                 val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull.orEmpty()
                 val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull
-                if (!useCartesia && b64 != null && mime.startsWith("audio/pcm")) {
+                if (!useExternalTts && b64 != null && mime.startsWith("audio/pcm")) {
                     val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
                     if (pcm != null && pcm.isNotEmpty()) {
                         if (_state.value.orbState != LiveOrbState.SPEAKING) {
@@ -457,6 +473,7 @@ class GeminiLiveDuplexEngine(
         if (serverContent["turnComplete"]?.jsonPrimitive?.booleanOrNull == true) {
             awaitingReplySinceMs = 0L
             finishCartesiaTurn()
+            if (useDeepgram) flushDeepgramTurn()
             loudAudio.markTurnPlaybackIdle()
             userTranscriptBuf.clear()
             assistantTranscriptBuf.clear()
@@ -469,8 +486,12 @@ class GeminiLiveDuplexEngine(
     }
 
     private fun handleToolCalls(calls: JsonArray) {
-        val cb = onToolCall ?: return
         val socket = ws ?: return
+        val cb = onToolCall ?: if (prefs.phoneToolsEnabled) {
+            { name, args -> LivePhoneTools.dispatch(appCtx, name, args) }
+        } else {
+            return
+        }
         scope?.launch {
             val responses = buildJsonArray {
                 for (el in calls) {
@@ -545,9 +566,45 @@ class GeminiLiveDuplexEngine(
         }
     }
 
+    private fun flushDeepgramTurn() {
+        val text = deepgramTurnText.toString().trim()
+        deepgramTurnText.clear()
+        if (text.isEmpty() || prefs.deepgramApiKey.isBlank()) return
+        deepgramCancelFlag.set(false)
+        val flag = deepgramCancelFlag
+        val key = prefs.deepgramApiKey
+        val model = prefs.deepgramModel
+        scope?.launch {
+            _state.value = _state.value.copy(orbState = LiveOrbState.SPEAKING)
+            DeepgramTtsClient.streamPcmChunks(
+                apiKey = key,
+                text = text,
+                model = model,
+                sampleRate = SPEAKER_SAMPLE_RATE,
+                cancelled = flag,
+                onPcmChunk = { pcm ->
+                    if (!flag.get()) {
+                        loudAudio.writePcm24k(pcm) { rms ->
+                            _state.value = _state.value.copy(speakerRms = rms)
+                        }
+                    }
+                },
+                onError = { err -> Log.w(TAG, err) },
+            )
+            loudAudio.markTurnPlaybackIdle()
+        }
+    }
+
+    private fun cancelDeepgramTurn() {
+        deepgramCancelFlag.set(true)
+        deepgramTurnText.clear()
+        DeepgramTtsClient.abortActiveStream()
+    }
+
     private fun handleLocalBargeIn() {
         replyGate.interrupt(SystemClock.elapsedRealtime())
         cancelCartesiaTurn()
+        cancelDeepgramTurn()
         loudAudio.flushSpeakerImmediately()
         awaitingReplySinceMs = 0L
         _state.value = _state.value.copy(orbState = LiveOrbState.LISTENING, speakerRms = 0f)

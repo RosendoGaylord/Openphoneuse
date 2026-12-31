@@ -52,6 +52,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.AuthMode
+import com.phoneuse.livevoice.DEEPGRAM_VOICES
 import com.phoneuse.livevoice.GeminiLiveDuplexEngine
 import com.phoneuse.livevoice.LIVE_COMPANIONS
 import com.phoneuse.livevoice.LiveAgentMode
@@ -84,6 +85,9 @@ fun GeminiLiveScreen(
     var showCustomKeyField by remember { mutableStateOf(false) }
     var cartesiaKey by remember { mutableStateOf(prefs.cartesiaApiKey) }
     var cartesiaVoiceId by remember { mutableStateOf(prefs.cartesiaVoiceId) }
+    var deepgramKey by remember { mutableStateOf(prefs.deepgramApiKey) }
+    var deepgramModel by remember { mutableStateOf(prefs.deepgramModel) }
+    var phoneToolsEnabled by remember { mutableStateOf(prefs.phoneToolsEnabled) }
     var preferredModel by remember { mutableStateOf(prefs.preferredModel) }
     var directAutopilot by remember { mutableStateOf(prefs.directAutopilot) }
     var textPrompt by remember { mutableStateOf("") }
@@ -218,6 +222,9 @@ fun GeminiLiveScreen(
                     onClick = {
                         prefs.cartesiaApiKey = cartesiaKey
                         prefs.cartesiaVoiceId = cartesiaVoiceId
+                        prefs.deepgramApiKey = deepgramKey
+                        prefs.deepgramModel = deepgramModel
+                        prefs.phoneToolsEnabled = phoneToolsEnabled
                         prefs.preferredModel = preferredModel
                         if (effectiveGeminiKey.isEmpty()) {
                             configExpanded = true
@@ -252,11 +259,29 @@ fun GeminiLiveScreen(
         if (ui.activeModel.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
-                "Model: ${ui.activeModel} · Turns: ${ui.turnsCompleted} · Reconnects: ${ui.reconnectCount}",
+                "Model: ${ui.activeModel} · TTS: ${voiceMode.label} · Tools: ${if (phoneToolsEnabled) "ON" else "OFF"} · Turns: ${ui.turnsCompleted}",
                 color = c.textSub,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
             )
+        } else {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.line, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Voice: ${voiceMode.label} · Phone tools: ${if (phoneToolsEnabled) "ON" else "OFF"} · ML Kit OCR: Ready",
+                    color = c.textSub,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -368,6 +393,43 @@ fun GeminiLiveScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (voiceMode == LiveVoiceMode.GEMINI_TEXT_WITH_DEEPGRAM) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = deepgramKey,
+                        onValueChange = { deepgramKey = it; prefs.deepgramApiKey = it },
+                        label = { Text("Deepgram API Key (Keystore encrypted)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        DEEPGRAM_VOICES.forEach { v ->
+                            val selected = v.id == deepgramModel
+                            if (selected) {
+                                Button(onClick = { deepgramModel = v.id; prefs.deepgramModel = v.id }) {
+                                    Text(v.label, fontSize = 11.sp)
+                                }
+                            } else {
+                                OutlinedButton(onClick = { deepgramModel = v.id; prefs.deepgramModel = v.id }) {
+                                    Text(v.label, fontSize = 11.sp, color = c.text)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = deepgramModel,
+                        onValueChange = { deepgramModel = it; prefs.deepgramModel = it },
+                        label = { Text("Deepgram Aura Voice Model") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 if (voiceMode == LiveVoiceMode.GEMINI_TEXT_WITH_CARTESIA) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
@@ -386,6 +448,17 @@ fun GeminiLiveScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Phone control & OCR tools", color = c.text, fontSize = 13.sp)
+                        Text("Lets Live Voice open apps, tap, scroll, read & OCR screen.", color = c.textSub, fontSize = 11.sp)
+                    }
+                    Switch(checked = phoneToolsEnabled, onCheckedChange = {
+                        phoneToolsEnabled = it
+                        prefs.phoneToolsEnabled = it
+                    })
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -4,8 +4,9 @@ import android.content.Context
 import com.phoneuse.security.KeystoreSecretBox
 
 enum class LiveVoiceMode(val wire: String, val label: String) {
-    GEMINI_NATIVE_AUDIO("gemini_native", "Gemini Native Audio"),
-    GEMINI_TEXT_WITH_CARTESIA("cartesia_tts", "Gemini + Cartesia Sonic"),
+    GEMINI_NATIVE_AUDIO("gemini_native", "Native"),
+    GEMINI_TEXT_WITH_DEEPGRAM("deepgram_tts", "Deepgram"),
+    GEMINI_TEXT_WITH_CARTESIA("cartesia_tts", "Cartesia"),
 }
 
 enum class LiveOrbState { IDLE, LISTENING, THINKING, SPEAKING }
@@ -62,6 +63,19 @@ class LiveVoicePrefs(context: Context) {
         get() = prefs.getString(KEY_CARTESIA_VOICE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_CARTESIA_VOICE, value.trim()).apply()
 
+    var deepgramApiKey: String
+        get() = readSecret(KEY_DEEPGRAM)
+        set(value) = writeSecret(KEY_DEEPGRAM, value)
+
+    var deepgramModel: String
+        get() = prefs.getString(KEY_DEEPGRAM_MODEL, DeepgramTtsClient.DEFAULT_MODEL).orEmpty()
+            .ifBlank { DeepgramTtsClient.DEFAULT_MODEL }
+        set(value) = prefs.edit().putString(KEY_DEEPGRAM_MODEL, value.trim().ifBlank { DeepgramTtsClient.DEFAULT_MODEL }).apply()
+
+    var phoneToolsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PHONE_TOOLS, true)
+        set(value) = prefs.edit().putBoolean(KEY_PHONE_TOOLS, value).apply()
+
     var companionId: String
         get() = prefs.getString(KEY_COMPANION, "aura").orEmpty().ifBlank { "aura" }
         set(value) = prefs.edit().putString(KEY_COMPANION, value.trim().ifBlank { "aura" }).apply()
@@ -102,6 +116,9 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_GEMINI = "gemini_api_key_sealed"
         private const val KEY_CARTESIA = "cartesia_api_key_sealed"
         private const val KEY_CARTESIA_VOICE = "cartesia_voice_id"
+        private const val KEY_DEEPGRAM = "deepgram_api_key_sealed"
+        private const val KEY_DEEPGRAM_MODEL = "deepgram_model"
+        private const val KEY_PHONE_TOOLS = "phone_tools_enabled"
         private const val KEY_COMPANION = "companion_id"
         private const val KEY_VOICE_MODE = "voice_mode"
         private const val KEY_MODEL = "preferred_model"

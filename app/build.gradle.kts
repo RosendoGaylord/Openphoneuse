@@ -147,6 +147,10 @@ dependencies {
     // Optional Shizuku IPC backend (non-root ADB shell; app continues working without Shizuku).
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // On-device offline ML Kit OCR (Latin + Devanagari) & Subject Segmentation.
+    implementation(libs.mlkit.ocr.latin)
+    implementation(libs.mlkit.ocr.devanagari)
+    implementation(libs.mlkit.subject.segment)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

@@ -303,6 +303,11 @@
                 android:resource="@xml/attachment_paths" />
         </provider>
 
+        <!-- Auto-download offline ML Kit OCR (Latin + Devanagari) & Subject Segmentation models -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr,ocr_devanagari,subject_segment" />
+
         <!-- Optional Shizuku IPC provider (inactive unless Shizuku is installed and running). -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

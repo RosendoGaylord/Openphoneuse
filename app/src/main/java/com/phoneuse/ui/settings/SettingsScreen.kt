@@ -300,7 +300,7 @@ fun SettingsScreen(
                     SubRow(
                         PuIcons.Mic,
                         "Gemini Live Duplex Voice (Beta)",
-                        "Real-time 16k/24k duplex voice, uses your saved Gemini key & 6 companions.",
+                        "Real-time duplex voice, Deepgram TTS & 6 companions.",
                         onClick = onOpenGeminiLive,
                     )
                 }
@@ -308,7 +308,7 @@ fun SettingsScreen(
                     SubRow(
                         PuIcons.Screen,
                         "ChatGPT Bridge (Experimental)",
-                        "Official com.openai.chatgpt bridge, Shizuku backend & routing.",
+                        "Official ChatGPT app bridge & Shizuku backend.",
                         onClick = onOpenChatGptBridge,
                     )
                 }
@@ -370,12 +370,12 @@ fun SettingsScreen(
                 }
                 com.phoneuse.voice.AlarmVoiceSetting { enabled, change ->
                     SwitchRow(PuIcons.Check, tr("Voice approval for alarms", "알람 음성 승인"),
-                        tr("Reads alarms aloud, then listens for “approve alarm” or “cancel” for 5 seconds. Anyone nearby could answer. Requires offline speech and the phone speaker.",
-                            "알람을 읽고 5초간 ‘알람 승인’ 또는 ‘취소’를 들어요. 주변 사람도 답할 수 있어요. 기기 내 음성 인식과 휴대전화 스피커가 필요해요."), enabled, onChange = change)
+                        tr("Say “approve alarm” or “cancel” offline on speaker.",
+                            "알람을 읽고 5초간 ‘알람 승인’ 또는 ‘취소’를 들어요."), enabled, onChange = change)
                 }
                 com.phoneuse.voice.AlarmVoiceSetting(key = "workflow") { enabled, change ->
                     SwitchRow(PuIcons.Mic, "Voice approval for email and AI help",
-                        "Live voice reads short Gmail messages or public help questions aloud. Anyone nearby can hear and approve. Use only in private with offline speech. Say confirm email, approve help or cancel after the beep.",
+                        "Say confirm email, approve help, or cancel offline.",
                         enabled, onChange = change)
                 }
                 SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
