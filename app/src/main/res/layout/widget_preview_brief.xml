@@ -2,11 +2,13 @@
 <!-- The widget picker's preview of the brief (static; the widget itself is drawn by Glance): the mono date line,
      the brief, and the source with More and refresh. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
     android:orientation="vertical"
-    android:padding="20dp">
+    android:padding="20dp"
+    tools:ignore="UseAppTint">
 
     <TextView
         android:layout_width="wrap_content"

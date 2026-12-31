@@ -2,12 +2,14 @@
 <!-- The widget picker's preview of the routines (static; the widget itself is drawn by Glance): the section label
      and rows of a name over a mono "when" line with a round run button. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
     android:contentDescription="@string/widget_routines_preview"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="12dp"
+    tools:ignore="UseAppTint">
 
     <LinearLayout
         android:layout_width="match_parent"
