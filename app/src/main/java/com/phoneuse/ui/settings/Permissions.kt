@@ -74,7 +74,10 @@ object Permissions {
     fun open(context: Context, key: PermissionKey) {
         val pkg = Uri.parse("package:${context.packageName}")
         val candidates = when (key) {
-            PermissionKey.ACCESSIBILITY -> listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            PermissionKey.ACCESSIBILITY -> {
+                com.phoneuse.service.AccessibilityUnlockHelper.openAccessibilitySettings(context)
+                return
+            }
             PermissionKey.ALL_FILES -> listOf(
                 Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg),
                 Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),

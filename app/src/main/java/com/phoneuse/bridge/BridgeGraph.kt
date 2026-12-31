@@ -42,8 +42,6 @@ object BridgeGraph {
         private set
     lateinit var feedbackManager: ResultFeedbackManager
         private set
-    lateinit var prototypeRunner: PrototypeTaskRunner
-        private set
     lateinit var freeAiPrefs: com.phoneuse.bridge.freeai.FreeAiPrefs
         private set
     lateinit var freeAiProvider: com.phoneuse.bridge.freeai.FreeAiProvider
@@ -99,7 +97,6 @@ object BridgeGraph {
                         providerRouter = aiProviderRouter,
                     )
                     feedbackManager = ResultFeedbackManager(app)
-                    prototypeRunner = PrototypeTaskRunner(bridge, feedbackManager, actionExecutor, autonomousLoop, prefs)
                     initialized = true
                 }
             }

@@ -217,7 +217,6 @@ fun SettingsScreen(
     var permissionsOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    var diagnosticControls by remember { mutableStateOf(com.phoneuse.chat.diagnosticsEnabled(context)) }
     // A shorter retention that would delete conversations at once: (days, how many) until confirmed.
     var shorten by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val modelAuto by settings.modelAuto.collectAsState(true)
@@ -400,16 +399,11 @@ fun SettingsScreen(
                     context.getSharedPreferences("workflow_apps", android.content.Context.MODE_PRIVATE).edit().clear().apply()
                     Toast.makeText(context, "App suggestions cleared", Toast.LENGTH_SHORT).show()
                 })
-                SwitchRow(PuIcons.Gear, tr("Show diagnostic controls", "진단 도구 표시"),
-                    tr("Record masked tool details for new steps and preview one run before saving.", "새 단계의 도구 정보를 가려서 기록하고 한 작업씩 미리 보고 저장해요."), diagnosticControls) {
-                    com.phoneuse.chat.setDiagnostics(context, it)
-                    diagnosticControls = it
-                }
                 if (onOpenChatGptBridge != null) {
                     SubRow(
                         PuIcons.Screen,
                         "ChatGPT Bridge (Experimental)",
-                        "Official com.openai.chatgpt diagnostics, Shizuku backend & LUIMAS_V1 tests.",
+                        "Official com.openai.chatgpt bridge, Shizuku backend & routing.",
                         onClick = onOpenChatGptBridge,
                     )
                 }
@@ -469,6 +463,19 @@ fun SettingsScreen(
                     Text(tr("Version", "버전"), Modifier.weight(1f), fontSize = 15.sp, color = c.text)
                     Text(BuildConfig.VERSION_NAME, style = MonoStyle, fontSize = 13.5.sp, color = c.textSub)
                 }
+                SubRow(PuIcons.Bolt, "Check for updates", "Check GitHub Releases for a newer Luimas APK", onClick = {
+                    scope.launch {
+                        val update = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.phoneuse.updater.AppUpdateChecker.checkForUpdate(context, force = true)
+                        }
+                        if (update != null) {
+                            Toast.makeText(context, "Update available: ${update.versionTag}", Toast.LENGTH_LONG).show()
+                            com.phoneuse.updater.AppUpdateChecker.openDownload(context, update)
+                        } else {
+                            Toast.makeText(context, "You're on the latest version (${BuildConfig.VERSION_NAME})", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                })
                 SubRow(PuIcons.File, tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }
