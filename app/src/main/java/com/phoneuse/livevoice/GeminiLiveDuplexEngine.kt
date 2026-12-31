@@ -43,6 +43,7 @@ data class GeminiLiveUiState(
     val connectionState: LiveConnectionState = LiveConnectionState.IDLE,
     val orbState: LiveOrbState = LiveOrbState.IDLE,
     val activeModel: String = "",
+    val activeVoiceLabel: String = "",
     val muted: Boolean = false,
     val userTranscript: String = "",
     val assistantTranscript: String = "",
@@ -76,6 +77,7 @@ class GeminiLiveDuplexEngine(
         private const val PING_INTERVAL_MS = 7_500L
         private const val TURN_STALL_TIMEOUT_MS = 16_000L
         private const val HEARTBEAT_TIMEOUT_MS = 15_000L
+        private const val MAX_NATIVE_BUFFER_BYTES = 2 * 1024 * 1024 // ~43s @ 24kHz PCM16 mono
         private const val MAX_RECONNECT_ATTEMPTS = 24
         private val FALLBACK_MODELS = listOf(
             "gemini-2.5-flash-native-audio-preview-12-2025",
@@ -107,6 +109,10 @@ class GeminiLiveDuplexEngine(
     private val cartesiaCancelFlag = AtomicBoolean(false)
     private val deepgramCancelFlag = AtomicBoolean(false)
     private val deepgramTurnText = StringBuilder()
+    private val nativePcmLock = Any()
+    private val pendingNativePcm = ArrayList<ByteArray>()
+    private var pendingNativePcmBytes = 0
+    @Volatile private var turnRoutedToNative = false
     @Volatile private var sawModelTextThisTurn = false
     private val userTranscriptBuf = StringBuilder()
     private val assistantTranscriptBuf = StringBuilder()
@@ -128,6 +134,7 @@ class GeminiLiveDuplexEngine(
         userTranscriptBuf.clear()
         assistantTranscriptBuf.clear()
         deepgramTurnText.clear()
+        resetPendingNativePcm()
         sawModelTextThisTurn = false
         cloudVoices.claim(voiceOwner)
         LaunchAudioProtection.arm()
@@ -197,13 +204,20 @@ class GeminiLiveDuplexEngine(
         userTranscriptBuf.clear()
         assistantTranscriptBuf.clear()
         deepgramTurnText.clear()
+        resetPendingNativePcm()
         sawModelTextThisTurn = false
         _state.value = _state.value.copy(
             userTranscript = clean,
             assistantTranscript = "",
             orbState = LiveOrbState.THINKING,
         )
-        socket.sendText(payload.toString())
+        // Dispatch socket write off the Main thread (prevents silent NetworkOnMainThreadException).
+        val s = scope
+        if (s != null) {
+            s.launch { socket.sendText(payload.toString()) }
+        } else {
+            Log.w(TAG, "sendTextMessage ignored: engine scope inactive")
+        }
     }
 
     fun stop() {
@@ -440,8 +454,8 @@ class GeminiLiveDuplexEngine(
                 assistantTranscriptBuf.append(txt)
                 _state.value = _state.value.copy(assistantTranscript = assistantTranscriptBuf.toString().trim())
                 if (useExternalTts && !sawModelTextThisTurn) {
-                    if (useCartesia) feedCartesiaChunk(txt)
-                    if (useDeepgram) deepgramTurnText.append(txt)
+                    if (useDeepgram) handleDeepgramTextChunk(txt)
+                    else if (useCartesia) feedCartesiaChunk(txt)
                 }
             }
         }
@@ -459,21 +473,20 @@ class GeminiLiveDuplexEngine(
                             assistantTranscript = assistantTranscriptBuf.toString().trim(),
                             orbState = if (useExternalTts) LiveOrbState.SPEAKING else _state.value.orbState,
                         )
-                        if (useCartesia) feedCartesiaChunk(txt)
-                        if (useDeepgram) deepgramTurnText.append(txt)
+                        if (useDeepgram) handleDeepgramTextChunk(txt)
+                        else if (useCartesia) feedCartesiaChunk(txt)
                     }
                 }
                 val inline = obj["inlineData"]?.jsonObject
                 val mime = inline?.get("mimeType")?.jsonPrimitive?.contentOrNull.orEmpty()
                 val b64 = inline?.get("data")?.jsonPrimitive?.contentOrNull
-                if (!useExternalTts && b64 != null && mime.startsWith("audio/pcm")) {
+                if (b64 != null && mime.startsWith("audio/pcm")) {
                     val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
                     if (pcm != null && pcm.isNotEmpty()) {
-                        if (_state.value.orbState != LiveOrbState.SPEAKING) {
-                            _state.value = _state.value.copy(orbState = LiveOrbState.SPEAKING)
-                        }
-                        loudAudio.writePcm24k(pcm) { rms ->
-                            _state.value = _state.value.copy(speakerRms = rms)
+                        if (!useExternalTts || (useDeepgram && turnRoutedToNative)) {
+                            playNativePcmChunk(pcm, if (useDeepgram) "Native (BN/HI)" else "Native")
+                        } else if (useDeepgram) {
+                            bufferNativePcmForTurn(pcm)
                         }
                     }
                 }
@@ -481,15 +494,23 @@ class GeminiLiveDuplexEngine(
         }
 
         if (serverContent["turnComplete"]?.jsonPrimitive?.booleanOrNull == true) {
+            val routedNative = turnRoutedToNative
             awaitingReplySinceMs = 0L
             sawModelTextThisTurn = false
             finishCartesiaTurn()
-            if (useDeepgram) flushDeepgramTurn() else loudAudio.markTurnPlaybackIdle()
+            if (useDeepgram && !routedNative) {
+                resetPendingNativePcm()
+                flushDeepgramTurn()
+            } else {
+                resetPendingNativePcm()
+                deepgramTurnText.clear()
+                loudAudio.markTurnPlaybackIdle()
+            }
             userTranscriptBuf.clear()
             assistantTranscriptBuf.clear()
             _state.value = _state.value.copy(
                 turnsCompleted = _state.value.turnsCompleted + 1,
-                orbState = if (useDeepgram) _state.value.orbState else LiveOrbState.LISTENING,
+                orbState = if (useDeepgram && !routedNative) _state.value.orbState else LiveOrbState.LISTENING,
                 speakerRms = 0f,
             )
         }
@@ -576,16 +597,67 @@ class GeminiLiveDuplexEngine(
         }
     }
 
+    private fun handleDeepgramTextChunk(txt: String) {
+        if (turnRoutedToNative) return
+        deepgramTurnText.append(txt)
+        if (DeepgramTtsClient.requiresNativeVoiceFallback(txt, prefs.deepgramModel)) {
+            turnRoutedToNative = true
+            deepgramTurnText.clear()
+            flushPendingNativePcm()
+        }
+    }
+
+    private fun bufferNativePcmForTurn(pcm: ByteArray) {
+        synchronized(nativePcmLock) {
+            if (pendingNativePcmBytes + pcm.size <= MAX_NATIVE_BUFFER_BYTES) {
+                pendingNativePcm.add(pcm)
+                pendingNativePcmBytes += pcm.size
+            }
+        }
+    }
+
+    private fun flushPendingNativePcm() {
+        val chunks = synchronized(nativePcmLock) {
+            if (pendingNativePcm.isEmpty()) emptyList()
+            else pendingNativePcm.toList().also {
+                pendingNativePcm.clear()
+                pendingNativePcmBytes = 0
+            }
+        }
+        chunks.forEach { playNativePcmChunk(it, "Native (BN/HI)") }
+    }
+
+    private fun resetPendingNativePcm() {
+        synchronized(nativePcmLock) {
+            pendingNativePcm.clear()
+            pendingNativePcmBytes = 0
+        }
+        turnRoutedToNative = false
+    }
+
+    private fun playNativePcmChunk(pcm: ByteArray, label: String) {
+        if (_state.value.orbState != LiveOrbState.SPEAKING || _state.value.activeVoiceLabel != label) {
+            _state.value = _state.value.copy(orbState = LiveOrbState.SPEAKING, activeVoiceLabel = label)
+        }
+        loudAudio.writePcm24k(pcm) { rms ->
+            _state.value = _state.value.copy(speakerRms = rms)
+        }
+    }
+
     private fun flushDeepgramTurn() {
         val text = deepgramTurnText.toString().trim()
         deepgramTurnText.clear()
         if (text.isEmpty() || prefs.deepgramApiKey.isBlank()) return
+        if (DeepgramTtsClient.requiresNativeVoiceFallback(text, prefs.deepgramModel)) {
+            _state.value = _state.value.copy(orbState = LiveOrbState.LISTENING, speakerRms = 0f, activeVoiceLabel = "Native (BN/HI)")
+            return
+        }
         deepgramCancelFlag.set(false)
         val flag = deepgramCancelFlag
         val key = prefs.deepgramApiKey
         val model = prefs.deepgramModel
         scope?.launch {
-            _state.value = _state.value.copy(orbState = LiveOrbState.SPEAKING)
+            _state.value = _state.value.copy(orbState = LiveOrbState.SPEAKING, activeVoiceLabel = "Deepgram")
             DeepgramTtsClient.streamPcmChunks(
                 apiKey = key,
                 text = text,
@@ -611,6 +683,7 @@ class GeminiLiveDuplexEngine(
     private fun cancelDeepgramTurn() {
         deepgramCancelFlag.set(true)
         deepgramTurnText.clear()
+        resetPendingNativePcm()
         DeepgramTtsClient.abortActiveStream()
     }
 

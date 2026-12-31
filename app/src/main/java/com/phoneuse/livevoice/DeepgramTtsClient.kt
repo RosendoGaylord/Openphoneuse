@@ -45,6 +45,29 @@ object DeepgramTtsClient {
         return "$BASE_SPEAK_URL?model=$encoded&encoding=linear16&sample_rate=$sampleRate&container=none"
     }
 
+    /**
+     * Deepgram Aura/Aura-2 TTS does not yet support Bengali, Hindi, or other Indic scripts.
+     * In hybrid Deepgram mode, route those replies back to Gemini Native Audio automatically
+     * so English plays via Deepgram Aura while Bengali/Hindi sound natural.
+     */
+    fun requiresNativeVoiceFallback(text: String, model: String = DEFAULT_MODEL): Boolean {
+        val isEnglishModel = model.trim().lowercase().endsWith("-en")
+        for (ch in text) {
+            val code = ch.code
+            // Indic blocks: Devanagari (Hindi), Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam
+            if (code in 0x0900..0x0DFF) return true
+            if (isEnglishModel) {
+                // Non-Latin scripts that an English Aura voice cannot pronounce naturally
+                if (code in 0x0400..0x06FF || // Cyrillic, Hebrew, Arabic
+                    code in 0x0E00..0x0E7F || // Thai
+                    code in 0x3040..0x9FFF || // Japanese / Chinese
+                    code in 0xAC00..0xD7AF    // Korean Hangul
+                ) return true
+            }
+        }
+        return false
+    }
+
     fun abortActiveStream() {
         val conn = activeConnection
         activeConnection = null

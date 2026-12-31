@@ -26,6 +26,17 @@ class PhaseCCoreTest {
     }
 
     @Test
+    fun deepgramHybridRouterFallsBackForBengaliAndHindi() {
+        assertFalse(DeepgramTtsClient.requiresNativeVoiceFallback("Hello, how are you?", "aura-2-thalia-en"))
+        assertFalse(DeepgramTtsClient.requiresNativeVoiceFallback("Kemon acho bondhu?", "aura-2-thalia-en"))
+        assertTrue(DeepgramTtsClient.requiresNativeVoiceFallback("আমি ভালো আছি!", "aura-2-thalia-en"))
+        assertTrue(DeepgramTtsClient.requiresNativeVoiceFallback("मैं आपकी मदद कर सकता हूँ।", "aura-2-thalia-en"))
+        assertTrue(DeepgramTtsClient.requiresNativeVoiceFallback("Hello আমি ready", "aura-2-thalia-en"))
+        assertTrue(DeepgramTtsClient.requiresNativeVoiceFallback("こんにちは", "aura-2-thalia-en"))
+        assertFalse(DeepgramTtsClient.requiresNativeVoiceFallback("こんにちは", "aura-2-ama-ja"))
+    }
+
+    @Test
     fun livePhoneToolsDeclarationsContainCoreTools() {
         val names = LivePhoneTools.declarationsJson()
             .map { it.jsonObject["name"]!!.jsonPrimitive.content }

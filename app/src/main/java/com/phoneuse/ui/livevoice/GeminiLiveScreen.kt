@@ -31,13 +31,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +57,7 @@ import com.phoneuse.app.AppGraph
 import com.phoneuse.app.AuthMode
 import com.phoneuse.livevoice.DEEPGRAM_VOICES
 import com.phoneuse.livevoice.GeminiLiveDuplexEngine
+import com.phoneuse.livevoice.GeminiModelDiscovery
 import com.phoneuse.livevoice.LIVE_COMPANIONS
 import com.phoneuse.livevoice.LiveAgentMode
 import com.phoneuse.livevoice.LiveCompanionView
@@ -89,10 +93,35 @@ fun GeminiLiveScreen(
     var deepgramModel by remember { mutableStateOf(prefs.deepgramModel) }
     var phoneToolsEnabled by remember { mutableStateOf(prefs.phoneToolsEnabled) }
     var preferredModel by remember { mutableStateOf(prefs.preferredModel) }
+    var availableLiveModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loadingModels by remember { mutableStateOf(false) }
+    var modelsError by remember { mutableStateOf("") }
+    var modelsRefreshTick by remember { mutableStateOf(0) }
     var directAutopilot by remember { mutableStateOf(prefs.directAutopilot) }
     var textPrompt by remember { mutableStateOf("") }
     val effectiveGeminiKey = savedSettingsGeminiKey.trim().ifEmpty { customGeminiKey.trim() }
     var configExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(effectiveGeminiKey, modelsRefreshTick) {
+        if (effectiveGeminiKey.isBlank()) {
+            availableLiveModels = emptyList()
+            modelsError = ""
+            loadingModels = false
+            return@LaunchedEffect
+        }
+        loadingModels = true
+        modelsError = ""
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching { GeminiModelDiscovery.liveModels(effectiveGeminiKey) }
+        }
+        fetched.onSuccess { list ->
+            availableLiveModels = list
+            modelsError = if (list.isEmpty()) "No live models returned for this key." else ""
+        }.onFailure { err ->
+            modelsError = err.message ?: "Could not fetch live models."
+        }
+        loadingModels = false
+    }
 
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) engine.start(effectiveGeminiKey)
@@ -258,8 +287,9 @@ fun GeminiLiveScreen(
         }
         if (ui.activeModel.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
+            val ttsShown = ui.activeVoiceLabel.ifBlank { voiceMode.label }
             Text(
-                "Model: ${ui.activeModel} · TTS: ${voiceMode.label} · Tools: ${if (phoneToolsEnabled) "ON" else "OFF"} · Turns: ${ui.turnsCompleted}",
+                "Model: ${ui.activeModel} · TTS: $ttsShown · Tools: ${if (phoneToolsEnabled) "ON" else "OFF"} · Turns: ${ui.turnsCompleted}",
                 color = c.textSub,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -384,15 +414,57 @@ fun GeminiLiveScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = preferredModel,
-                    onValueChange = { preferredModel = it; prefs.preferredModel = it },
-                    label = { Text("Preferred Live Model (optional)") },
-                    placeholder = { Text("Auto-discover via API") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Live Model",
+                        color = c.text,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { modelsRefreshTick++ },
+                        enabled = !loadingModels && effectiveGeminiKey.isNotBlank(),
+                    ) {
+                        Text(if (loadingModels) "Fetching…" else "Refresh", fontSize = 11.sp, color = c.accentText)
+                    }
+                }
+                val modelOptions = remember(availableLiveModels, preferredModel) {
+                    buildList {
+                        add("") // Auto
+                        if (preferredModel.isNotBlank() && preferredModel !in availableLiveModels) {
+                            add(preferredModel)
+                        }
+                        addAll(availableLiveModels)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    modelOptions.forEach { modelId ->
+                        val selected = modelId == preferredModel
+                        val label = modelId.ifBlank { "Auto" }
+                        if (selected) {
+                            Button(onClick = { preferredModel = modelId; prefs.preferredModel = modelId }) {
+                                Text(label, fontSize = 11.sp)
+                            }
+                        } else {
+                            OutlinedButton(onClick = { preferredModel = modelId; prefs.preferredModel = modelId }) {
+                                Text(label, fontSize = 11.sp, color = c.text)
+                            }
+                        }
+                    }
+                }
+                val modelCaption = when {
+                    loadingModels -> "Loading available live models from Gemini API…"
+                    modelsError.isNotBlank() -> modelsError
+                    availableLiveModels.isNotEmpty() -> "${availableLiveModels.size} live models fetched · Selected: ${preferredModel.ifBlank { "Auto" }}"
+                    else -> "Save a Gemini API key to load available live models."
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(modelCaption, color = if (modelsError.isNotBlank()) c.danger else c.textSub, fontSize = 10.sp)
                 if (voiceMode == LiveVoiceMode.GEMINI_TEXT_WITH_DEEPGRAM) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
@@ -428,6 +500,12 @@ fun GeminiLiveScreen(
                         label = { Text("Deepgram Aura Voice Model") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "Auto voice: Deepgram Aura for English · Gemini Native for Bengali/Hindi",
+                        color = c.textSub,
+                        fontSize = 10.sp,
                     )
                 }
                 if (voiceMode == LiveVoiceMode.GEMINI_TEXT_WITH_CARTESIA) {
