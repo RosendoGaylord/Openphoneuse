@@ -293,6 +293,22 @@ fun SettingsScreen(
                     memory.personalization.about.trim().ifEmpty { tr("Job, where you live, interests", "직업, 사는 곳, 관심사") },
                     onClick = { aboutDialog = true },
                 )
+                if (onOpenGeminiLive != null) {
+                    SubRow(
+                        PuIcons.Mic,
+                        "Gemini Live Duplex Voice (Beta)",
+                        "Real-time 16k/24k duplex voice, uses your saved Gemini key & 6 companions.",
+                        onClick = onOpenGeminiLive,
+                    )
+                }
+                if (onOpenChatGptBridge != null) {
+                    SubRow(
+                        PuIcons.Screen,
+                        "ChatGPT Bridge (Experimental)",
+                        "Official com.openai.chatgpt bridge, Shizuku backend & routing.",
+                        onClick = onOpenChatGptBridge,
+                    )
+                }
             }
 
             Section(tr("Memory and history", "기억과 기록"), PuIcons.Folder)
@@ -401,22 +417,6 @@ fun SettingsScreen(
                     context.getSharedPreferences("workflow_apps", android.content.Context.MODE_PRIVATE).edit().clear().apply()
                     Toast.makeText(context, "App suggestions cleared", Toast.LENGTH_SHORT).show()
                 })
-                if (onOpenChatGptBridge != null) {
-                    SubRow(
-                        PuIcons.Screen,
-                        "ChatGPT Bridge (Experimental)",
-                        "Official com.openai.chatgpt bridge, Shizuku backend & routing.",
-                        onClick = onOpenChatGptBridge,
-                    )
-                }
-                if (onOpenGeminiLive != null) {
-                    SubRow(
-                        PuIcons.Mic,
-                        "Gemini Live Duplex Voice (Beta)",
-                        "Real-time 16k/24k duplex voice, Cartesia TTS & 6 companions.",
-                        onClick = onOpenGeminiLive,
-                    )
-                }
                 SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
             }
 

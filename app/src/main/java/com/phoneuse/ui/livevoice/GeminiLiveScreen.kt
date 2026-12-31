@@ -35,7 +35,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.AuthMode
 import com.phoneuse.livevoice.GeminiLiveDuplexEngine
 import com.phoneuse.livevoice.LIVE_COMPANIONS
 import com.phoneuse.livevoice.LiveAgentMode
@@ -68,22 +72,26 @@ fun GeminiLiveScreen(
 ) {
     val c = pu
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember(context) { LiveVoicePrefs(context) }
     val engine = remember(context) { GeminiLiveDuplexEngine(context, prefs) }
     val ui by engine.state.collectAsState()
+    val savedSettingsGeminiKey by AppGraph.settings.providerKey(AuthMode.GEMINI).collectAsState(initial = "")
 
     var companionId by remember { mutableStateOf(prefs.companionId) }
     var voiceMode by remember { mutableStateOf(prefs.voiceMode) }
-    var geminiKey by remember { mutableStateOf(prefs.geminiApiKey) }
+    var customGeminiKey by remember { mutableStateOf(prefs.geminiApiKey) }
+    var showCustomKeyField by remember { mutableStateOf(false) }
     var cartesiaKey by remember { mutableStateOf(prefs.cartesiaApiKey) }
     var cartesiaVoiceId by remember { mutableStateOf(prefs.cartesiaVoiceId) }
     var preferredModel by remember { mutableStateOf(prefs.preferredModel) }
     var directAutopilot by remember { mutableStateOf(prefs.directAutopilot) }
     var textPrompt by remember { mutableStateOf("") }
-    var configExpanded by remember { mutableStateOf(geminiKey.isBlank()) }
+    val effectiveGeminiKey = savedSettingsGeminiKey.trim().ifEmpty { customGeminiKey.trim() }
+    var configExpanded by remember { mutableStateOf(false) }
 
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) engine.start()
+        if (granted) engine.start(effectiveGeminiKey)
         else Toast.makeText(context, "Microphone permission is required for live voice", Toast.LENGTH_SHORT).show()
     }
 
@@ -208,13 +216,17 @@ fun GeminiLiveScreen(
             if (!isLive) {
                 Button(
                     onClick = {
-                        prefs.geminiApiKey = geminiKey
                         prefs.cartesiaApiKey = cartesiaKey
                         prefs.cartesiaVoiceId = cartesiaVoiceId
                         prefs.preferredModel = preferredModel
+                        if (effectiveGeminiKey.isEmpty()) {
+                            configExpanded = true
+                            Toast.makeText(context, "Save your Gemini API key in Settings → Gemini first", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                             PackageManager.PERMISSION_GRANTED
-                        if (hasMic) engine.start() else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        if (hasMic) engine.start(effectiveGeminiKey) else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
                     modifier = Modifier.weight(1f),
                 ) {
@@ -313,14 +325,40 @@ fun GeminiLiveScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = geminiKey,
-                    onValueChange = { geminiKey = it; prefs.geminiApiKey = it },
-                    label = { Text("Gemini API Key (Keystore encrypted)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (savedSettingsGeminiKey.isNotBlank() && !showCustomKeyField) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x1A1E8E3E))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Using saved Gemini API key from Settings",
+                            color = Color(0xFF1E8E3E),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { showCustomKeyField = true }) {
+                            Text("Change", fontSize = 12.sp, color = c.accentText)
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = customGeminiKey,
+                        onValueChange = {
+                            customGeminiKey = it
+                            prefs.geminiApiKey = it
+                            scope.launch { AppGraph.settings.setProviderKey(AuthMode.GEMINI, it) }
+                        },
+                        label = { Text("Gemini API Key (syncs with Settings)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = preferredModel,

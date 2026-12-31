@@ -109,12 +109,12 @@ class GeminiLiveDuplexEngine(
     private val assistantTranscriptBuf = StringBuilder()
     private val lastPingAtMs = AtomicLong(0L)
 
-    fun start() {
-        val apiKey = prefs.geminiApiKey.trim()
+    fun start(geminiKeyOverride: String? = null) {
+        val apiKey = geminiKeyOverride?.trim()?.takeIf { it.isNotEmpty() } ?: prefs.geminiApiKey.trim()
         if (apiKey.isEmpty()) {
             _state.value = _state.value.copy(
                 connectionState = LiveConnectionState.ERROR,
-                lastError = "Add a Gemini API key first.",
+                lastError = "Add a Gemini API key in Settings → Gemini first.",
             )
             return
         }
