@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import com.phoneuse.holo.VisualLessonState
 import com.phoneuse.knowledge.ParallelKnowledgeMatrix
 import com.phoneuse.knowledge.VisualBrief
 import com.phoneuse.localbrain.LocalModelManager
+import com.phoneuse.localbrain.OfflineRagPrompt
 import com.phoneuse.localbrain.OnDeviceLiteRtBrain
 import com.phoneuse.localbrain.OnDeviceReadiness
 import com.phoneuse.localbrain.RuntimeIntegrity
@@ -73,6 +75,8 @@ fun LocalToolsScreen(
     var statusTick by remember { mutableIntStateOf(0) }
     var offlinePrompt by remember { mutableStateOf("") }
     var offlineReply by remember { mutableStateOf("") }
+    var offlineSources by remember { mutableStateOf("") }
+    var useWebRag by remember { mutableStateOf(true) }
     var generating by remember { mutableStateOf(false) }
 
     var knowledgeQuery by remember { mutableStateOf("") }
@@ -222,15 +226,39 @@ fun LocalToolsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Live Web Search (\$0 RAG)", color = c.text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text("Grounds Qwen/Gemma with live Wiki/News/DDG (falls back offline)", color = c.textSub, fontSize = 10.sp)
+                    }
+                    Switch(checked = useWebRag, onCheckedChange = { useWebRag = it })
+                }
+                Spacer(Modifier.height(6.dp))
                 Button(
                     onClick = {
                         val p = offlinePrompt.trim()
                         if (p.isEmpty()) return@Button
                         generating = true
                         offlineReply = ""
+                        offlineSources = ""
                         scope.launch {
+                            val liveBrief = if (useWebRag) {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { ParallelKnowledgeMatrix.lookup(p) }.getOrNull()
+                                }
+                            } else {
+                                null
+                            }
+                            if (liveBrief != null && liveBrief.bullets.isNotEmpty()) {
+                                offlineSources = liveBrief.platforms.joinToString(" · ")
+                            }
+                            val finalPrompt = OfflineRagPrompt.build(p, liveBrief)
                             val res = withContext(Dispatchers.IO) {
-                                OnDeviceLiteRtBrain.generate(p) { chunk ->
+                                OnDeviceLiteRtBrain.generate(finalPrompt) { chunk ->
                                     scope.launch(Dispatchers.Main) { offlineReply += chunk }
                                 }
                             }
@@ -240,7 +268,11 @@ fun LocalToolsScreen(
                     },
                     enabled = !generating && offlinePrompt.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (generating) "Generating…" else "Ask Offline") }
+                ) { Text(if (generating) "Thinking…" else if (useWebRag) "Ask with Live Web (\$0)" else "Ask Offline") }
+                if (offlineSources.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Web context: $offlineSources", color = c.accentText, fontSize = 11.sp)
+                }
                 if (offlineReply.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(offlineReply, color = c.text, fontSize = 13.sp)
