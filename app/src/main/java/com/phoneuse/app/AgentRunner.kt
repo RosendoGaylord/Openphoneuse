@@ -455,6 +455,32 @@ class AgentRunner(
                     st.outcome = if (fastMsg.ok) RunOutcome.FINISHED else RunOutcome.FAILED
                     return
                 }
+                // Instant 0ms local voice numbers ("show numbers" / "নাম্বার দেখাও" / "tap number 3" / "hide numbers").
+                val numCmd = com.phoneuse.screenintel.VisibleVoiceTap.parseCommand(text)
+                if (numCmd != null) {
+                    val (ok, reply) = when {
+                        numCmd.clear -> com.phoneuse.screenintel.VisibleVoiceTap.hideNumbers()
+                        numCmd.number == null -> com.phoneuse.screenintel.VisibleVoiceTap.showNumbers()
+                        else -> com.phoneuse.screenintel.VisibleVoiceTap.tapNumber(numCmd.number)
+                    }
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = reply
+                    st.stayInApp = true
+                    finishing = true
+                    st.outcome = if (ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
+                // Instant 0ms local macros ("focus mode", "cinema mode", "night mode", "ফোকাস মোড", etc.).
+                val macroHit = com.phoneuse.capabilities.MacroHub.matchByQuery(text, com.phoneuse.capabilities.MacroHub.listAll(context))
+                if (macroHit != null && text.trim().split(Regex("""\s+""")).size <= 5) {
+                    val (ok, reply) = com.phoneuse.capabilities.MacroHub.run(context, macroHit.id)
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = reply
+                    st.stayInApp = true
+                    finishing = true
+                    st.outcome = if (ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
             }
             // One image budget per request: this message's photos first, then the newest earlier ones
             // (re-read from app storage).

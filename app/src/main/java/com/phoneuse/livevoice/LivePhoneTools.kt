@@ -6,12 +6,19 @@ import android.os.Build
 import com.phoneuse.agent.GlobalAction
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.Source
+import com.phoneuse.capabilities.ContactsAndCommsHub
+import com.phoneuse.capabilities.MacroHub
+import com.phoneuse.capabilities.SystemSettingsHub
+import com.phoneuse.capabilities.WindowControlHub
 import com.phoneuse.holo.JarvisHoloOverlayManager
 import com.phoneuse.holo.VisualLessonEngine
 import com.phoneuse.knowledge.ParallelKnowledgeMatrix
+import com.phoneuse.overlay.FloatingCompanionManager
+import com.phoneuse.overlay.LuimasCursorManager
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screenintel.CrossScriptMatcher
 import com.phoneuse.screenintel.MistakeRuleEngine
+import com.phoneuse.screenintel.VisibleVoiceTap
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.vision.OnDeviceVisionTools
 import kotlinx.serialization.json.JsonArray
@@ -87,6 +94,31 @@ object LivePhoneTools {
                 optionalProps = mapOf("number" to "Multiplication table number (2-20) when kind=table"),
             ),
         )
+        add(fnDecl("show_numbers", "Overlay numbered badges [1], [2]... on all clickable buttons on screen.", emptyMap(), optionalProps = mapOf("max_badges" to "Max badges (default 48)")))
+        add(fnDecl("tap_number", "Tap a numbered badge shown by show_numbers.", mapOf("number" to "Badge number (1-48)")))
+        add(fnDecl("hide_numbers", "Hide numbered badges from the screen.", emptyMap()))
+        add(
+            fnDecl(
+                "system_setting",
+                "Control hardware/system settings directly: flashlight (on/off), volume (0-100, extra=media/ring/alarm/notification), brightness (5-100), dnd (on/off), rotate (on/off), timer (seconds), alarm (HH:MM), media (play/pause/toggle/next/prev/stop), panel (wifi/bluetooth/internet/volume/display/battery/location/apps), or status.",
+                mapOf("action" to "Setting action name"),
+                optionalProps = mapOf("value" to "Value such as on/off, 50, 120, 07:30", "extra" to "Optional stream or label"),
+            ),
+        )
+        add(
+            fnDecl(
+                "window_control",
+                "Control Android windows and system navigation: home, back, recents, switch_app, split_screen, notifications, quick_settings, power_dialog, lock_screen, screenshot.",
+                mapOf("action" to "Window action"),
+            ),
+        )
+        add(fnDecl("save_contact_alias", "Save a VIP contact alias locally for fast voice calling/messaging.", mapOf("alias" to "Short name like Mom", "number" to "Phone number")))
+        add(fnDecl("find_contact", "Look up a saved VIP contact alias or phone number (supports EN/HI/BN).", mapOf("query" to "Contact name or alias")))
+        add(fnDecl("dial_contact", "Open the phone dialer for a saved contact alias or phone number.", mapOf("query" to "Contact name, alias, or number")))
+        add(fnDecl("list_macros", "List available on-device voice macros/routines.", emptyMap()))
+        add(fnDecl("run_macro", "Run a built-in or saved multi-step voice macro (Focus Mode, Cinema Mode, Night Wind-Down, Morning Commute, Clean Desk).", mapOf("name" to "Macro name or trigger phrase")))
+        add(fnDecl("toggle_ai_cursor", "Show or hide the animated AI mouse pointer overlay.", mapOf("enabled" to "true or false")))
+        add(fnDecl("toggle_floating_companion", "Show or hide the draggable 3D companion bubble over other apps.", mapOf("enabled" to "true or false")))
     }
 
     private fun fnDecl(
@@ -138,17 +170,21 @@ object LivePhoneTools {
             )
             "open_uri" -> handleOpenUri(args["uri"]?.jsonPrimitive?.contentOrNull.orEmpty())
             "fast_whatsapp_message" -> {
+                val rawTo = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val resolvedTo = ContactsAndCommsHub.findContact(context, rawTo)?.phoneNumber ?: rawTo
                 val (ok, msg) = FastMessagingPilot.sendWhatsAppDirect(
                     context = context,
-                    recipient = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    recipient = resolvedTo,
                     message = args["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     autoSend = !args["auto_send"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
                 )
                 buildJsonObject { put("ok", ok); put("result", msg) }
             }
             "fast_sms" -> {
+                val rawTo = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val resolvedTo = ContactsAndCommsHub.findContact(context, rawTo)?.phoneNumber ?: rawTo
                 val (ok, msg) = FastMessagingPilot.sendSmsDirect(
-                    recipient = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    recipient = resolvedTo,
                     message = args["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     autoSend = !args["auto_send"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
                 )
@@ -176,6 +212,76 @@ object LivePhoneTools {
                 kind = args["kind"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 number = args["number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 2,
             )
+            "show_numbers" -> {
+                val max = args["max_badges"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 48
+                val (ok, msg) = VisibleVoiceTap.showNumbers(max)
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
+            "tap_number" -> {
+                val num = args["number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                    ?: return err("Missing badge number.")
+                val (ok, msg) = VisibleVoiceTap.tapNumber(num)
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
+            "hide_numbers" -> {
+                val (ok, msg) = VisibleVoiceTap.hideNumbers()
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
+            "system_setting" -> {
+                val res = SystemSettingsHub.dispatchUnified(
+                    context = context,
+                    action = args["action"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    value = args["value"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    extra = args["extra"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                )
+                buildJsonObject { put("ok", res.ok); put("result", res.detail) }
+            }
+            "window_control" -> {
+                val res = WindowControlHub.perform(args["action"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                buildJsonObject { put("ok", res.ok); put("result", res.detail) }
+            }
+            "save_contact_alias" -> {
+                val alias = args["alias"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val num = args["number"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val saved = ContactsAndCommsHub.saveAlias(context, alias, alias, num)
+                    ?: return err("Invalid alias or phone number.")
+                buildJsonObject { put("ok", true); put("alias", saved.contactName); put("phone", saved.phoneNumber) }
+            }
+            "find_contact" -> {
+                val q = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val match = ContactsAndCommsHub.findContact(context, q)
+                    ?: return err("No saved contact found for '$q'.")
+                buildJsonObject { put("ok", true); put("name", match.contactName); put("phone", match.phoneNumber) }
+            }
+            "dial_contact" -> {
+                val (ok, msg) = ContactsAndCommsHub.openDialer(context, args["query"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
+            "list_macros" -> {
+                val all = MacroHub.listAll(context)
+                buildJsonObject {
+                    put("ok", true)
+                    put("macros", all.joinToString(" | ") { "${it.name}: ${it.description}" })
+                }
+            }
+            "run_macro" -> {
+                val (ok, msg) = MacroHub.run(context, args["name"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
+            "toggle_ai_cursor" -> {
+                val enabled = !args["enabled"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true)
+                LuimasCursorManager.setEnabled(context, enabled)
+                buildJsonObject { put("ok", true); put("enabled", enabled) }
+            }
+            "toggle_floating_companion" -> {
+                val enabled = !args["enabled"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true)
+                val ok = FloatingCompanionManager.setEnabled(context, enabled)
+                buildJsonObject {
+                    put("ok", ok)
+                    put("enabled", enabled)
+                    put("note", if (ok) "Updated floating 3D companion." else "Accessibility service is off.")
+                }
+            }
             else -> err("Unknown tool: $name")
         }
     }

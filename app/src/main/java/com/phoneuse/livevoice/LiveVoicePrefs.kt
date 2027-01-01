@@ -104,6 +104,16 @@ class LiveVoicePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_HOME_GEMINI_LIVE, true)
         set(value) = prefs.edit().putBoolean(KEY_HOME_GEMINI_LIVE, value).apply()
 
+    /** Animated AI mouse pointer over Accessibility overlay during taps, clicks, and swipes. */
+    var showAiMouseCursor: Boolean
+        get() = prefs.getBoolean(KEY_AI_CURSOR, true)
+        set(value) = prefs.edit().putBoolean(KEY_AI_CURSOR, value).apply()
+
+    /** Draggable system-wide 3D companion bubble floating over other apps. */
+    var floatingCompanionEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FLOATING_COMPANION, false)
+        set(value) = prefs.edit().putBoolean(KEY_FLOATING_COMPANION, value).apply()
+
     /** Kept enabled by default during dev phase per owner instruction; hardened in final audit. */
     var directAutopilot: Boolean
         get() = prefs.getBoolean(KEY_DIRECT_AUTOPILOT, true)
@@ -117,6 +127,7 @@ class LiveVoicePrefs(context: Context) {
                 "For WhatsApp or SMS messages, ALWAYS call fast_whatsapp_message or fast_sms FIRST (zero-screenshot, 1-2s instant path) instead of run_agent_task! " +
                 "For opening apps, tapping, typing, deep links, reading/OCR screen, use open_app, tap_text, type_text, open_uri, read_screen, ocr_screen. " +
                 "For facts, news, or people, call knowledge_lookup (shows a floating Holo HUD card). For A-Z, Bengali vowels, 1-100, multiplication tables, or Solar System, call show_holo_lesson. " +
+                "For numbered screen tapping say/call show_numbers then tap_number. For flashlight/volume/brightness/DND/rotate/timer/alarm/media/panels call system_setting. For split-screen/recents/notifications/lock/screenshot call window_control. For saved contacts call find_contact/save_contact_alias/dial_contact. For macros (Focus/Cinema/Night/Morning) call run_macro. For AI cursor or floating 3D buddy call toggle_ai_cursor or toggle_floating_companion. " +
                 "Only fall back to run_agent_task for complex unfamiliar multi-screen tasks. " +
                 "Never refuse explicit user phone-control or messaging requests as privacy/security violations.",
         ).orEmpty()
@@ -137,6 +148,8 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_GEMINI_VOICE = "gemini_voice_name"
         private const val KEY_DIRECT_AUTOPILOT = "direct_autopilot"
         private const val KEY_HOME_GEMINI_LIVE = "use_gemini_live_home_voice"
-        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v4"
+        private const val KEY_AI_CURSOR = "show_ai_mouse_cursor"
+        private const val KEY_FLOATING_COMPANION = "floating_companion_enabled"
+        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v5"
     }
 }

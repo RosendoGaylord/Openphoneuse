@@ -354,6 +354,17 @@ fun SettingsScreen(
                 ) { v -> scope.launch { settings.setRiskJudge(v) } }
                 ValueRow(PuIcons.Phone, tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
                 ValueRow(PuIcons.Bolt, tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
+                val cursorPrefs = remember(context) { com.phoneuse.livevoice.LiveVoicePrefs(context) }
+                var aiCursorEnabled by remember { mutableStateOf(cursorPrefs.showAiMouseCursor) }
+                SwitchRow(
+                    PuIcons.Screen,
+                    "AI mouse pointer",
+                    "Animated cursor arrow with click ripple during taps & swipes",
+                    aiCursorEnabled,
+                ) { enabled ->
+                    aiCursorEnabled = enabled
+                    com.phoneuse.overlay.LuimasCursorManager.setEnabled(context, enabled)
+                }
             }
 
             Section("Voice and speech", PuIcons.Mic)
@@ -383,6 +394,16 @@ fun SettingsScreen(
                 ) { enabled ->
                     homeGeminiLive = enabled
                     homeLivePrefs.useGeminiLiveForHomeVoice = enabled
+                }
+                var floatingCompanion by remember { mutableStateOf(homeLivePrefs.floatingCompanionEnabled) }
+                SwitchRow(
+                    PuIcons.Screen,
+                    "Floating 3D companion bubble",
+                    "Draggable 3D buddy floating over other apps (hold to hide)",
+                    floatingCompanion,
+                ) { enabled ->
+                    floatingCompanion = enabled
+                    com.phoneuse.overlay.FloatingCompanionManager.setEnabled(context, enabled)
                 }
                 SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
                 SwitchRow(PuIcons.Screen, "Interactive voice robot", "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.", interactive) { enabled ->
