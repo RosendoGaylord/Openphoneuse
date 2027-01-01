@@ -88,7 +88,7 @@ object HoloHudTemplate {
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%;
+    margin: 0; padding: 0; width: 100%;
     background: transparent !important;
     font-family: system-ui, -apple-system, sans-serif;
     color: var(--text);

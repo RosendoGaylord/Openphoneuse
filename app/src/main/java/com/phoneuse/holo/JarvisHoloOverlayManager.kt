@@ -43,21 +43,24 @@ object JarvisHoloOverlayManager {
             runCatching {
                 val wv = webView ?: createWebView(svc).also { view ->
                     val wm = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                    val density = svc.resources.displayMetrics.density
                     val params = WindowManager.LayoutParams(
                         WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        (280f * density).toInt(),
                         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                         PixelFormat.TRANSLUCENT,
                     ).apply {
                         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                        y = 96
+                        y = (48f * density).toInt()
                     }
                     wm.addView(view, params)
                     webView = view
                     windowManager = wm
                 }
                 wv.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+            }.onFailure { e ->
+                android.util.Log.e("JarvisHoloOverlay", "Holo HUD overlay failed: ${e.message}", e)
             }
         }
         return true
