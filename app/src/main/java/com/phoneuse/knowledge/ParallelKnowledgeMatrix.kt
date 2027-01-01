@@ -4,8 +4,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -66,21 +67,23 @@ object ParallelKnowledgeMatrix {
         }
 
         val lang = detectWikiLang(topic)
+        val collected = Collections.synchronizedList(mutableListOf<PlatformHit>())
         val jobs = buildList {
-            add(pool.async { runCatching { fetchWikipedia(topic, lang) }.getOrNull() })
-            if (lang != "en") add(pool.async { runCatching { fetchWikipedia(topic, "en") }.getOrNull() })
-            add(pool.async { runCatching { fetchWikidata(topic, lang) }.getOrNull() })
-            add(pool.async { runCatching { fetchDuckDuckGo(topic) }.getOrNull() })
-            add(pool.async { runCatching { fetchGoogleNewsRss(topic) }.getOrNull() })
-            add(pool.async { runCatching { fetchHackerNews(topic) }.getOrNull() })
-            add(pool.async { runCatching { fetchOpenLibrary(topic) }.getOrNull() })
-            add(pool.async { runCatching { fetchArxiv(topic) }.getOrNull() })
+            add(pool.async { runCatching { fetchWikipedia(topic, lang) }.getOrNull()?.let { collected.add(it) } })
+            if (lang != "en") {
+                add(pool.async { runCatching { fetchWikipedia(topic, "en") }.getOrNull()?.let { collected.add(it) } })
+            }
+            add(pool.async { runCatching { fetchWikidata(topic, lang) }.getOrNull()?.let { collected.add(it) } })
+            add(pool.async { runCatching { fetchDuckDuckGo(topic) }.getOrNull()?.let { collected.add(it) } })
+            add(pool.async { runCatching { fetchGoogleNewsRss(topic) }.getOrNull()?.let { collected.add(it) } })
+            add(pool.async { runCatching { fetchHackerNews(topic) }.getOrNull()?.let { collected.add(it) } })
+            add(pool.async { runCatching { fetchOpenLibrary(topic) }.getOrNull()?.let { collected.add(it) } })
+            add(pool.async { runCatching { fetchArxiv(topic) }.getOrNull()?.let { collected.add(it) } })
         }
 
-        val hits = withTimeoutOrNull(timeoutMs) { jobs.awaitAll() }
-            ?.filterNotNull()
-            .orEmpty()
+        withTimeoutOrNull(timeoutMs) { jobs.joinAll() }
         jobs.forEach { if (!it.isCompleted) it.cancel() }
+        val hits = synchronized(collected) { collected.toList() }
 
         val brief = RichExplanationHub.mergeHits(topic, hits)
         if (brief.bullets.isNotEmpty() || brief.sources.isNotEmpty()) {
