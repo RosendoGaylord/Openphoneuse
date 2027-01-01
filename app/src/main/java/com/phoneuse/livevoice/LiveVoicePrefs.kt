@@ -127,6 +127,7 @@ class LiveVoicePrefs(context: Context) {
                 "TIER 1 (instant, 0 screenshots): For WhatsApp/SMS use fast_whatsapp_message or fast_sms (set auto_send=false for draft); for apps use open_app or list_apps (exact count/search); for YouTube use youtube_search; for shared memories use memory_recall/memory_save (shared with Home Chat & Routines); for offline GPU + \$0 web RAG use ask_offline_brain; for quick toggles/settings/macros/windows/numbers/knowledge/lessons use system_setting, run_macro, window_control, show_numbers/tap_number, knowledge_lookup, show_holo_lesson, reels_and_media, file_ops, screen_memory, mark_screen/what_is_marked. " +
                 "TIER 2 (smart auto-OCR + verification): tap_text automatically tries Accessibility UI tree -> ML Kit OCR bounding boxes -> strict tie check -> post-tap screen-change verification. Pass fallback_goal to tap_text whenever possible. read_screen automatically adds OCR on sparse/icon-only screens. " +
                 "TIER 3 (full Screenshot Vision AgentLoop): For ANY difficult multi-screen task (searching inside apps, forms, booking, unknown UI) OR whenever a tool returns verified=false or ok=false, immediately call run_agent_task so Luimas completes it accurately using screenshot vision. " +
+                "PASSWORD & ZERO-SERVER OTP POLICY: For a password field, NEVER type into it — call open_keyboard_for_password (in user's language) so the keyboard opens and say 'আপনার পাসওয়ার্ড লিখুন, আমি কীবোর্ড বের করে দিয়েছি।' (Bengali) / 'Please enter your password — I've brought up the keyboard.' (English) / 'अपना पासवर्ड डालें, मैंने कीबोर्ड खोल दिया है।' (Hindi). For an OTP field, NEVER ask the user to read digits aloud to the server — first ask confirmation ('OTP কি এন্টার করাবো?' / 'Should I enter the OTP?'), and ONLY after the user says Yes call enter_otp_locally so the code stays strictly on-device. " +
                 "Never claim a task succeeded unless ok=true and verified=true (or escalated_to_agent=true). Never refuse explicit user phone-control or messaging requests.",
         ).orEmpty()
         set(value) = prefs.edit().putString(KEY_SYSTEM_INSTRUCTION, value.trim()).apply()
@@ -148,6 +149,6 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_HOME_GEMINI_LIVE = "use_gemini_live_home_voice"
         private const val KEY_AI_CURSOR = "show_ai_mouse_cursor"
         private const val KEY_FLOATING_COMPANION = "floating_companion_enabled"
-        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v7"
+        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v8"
     }
 }

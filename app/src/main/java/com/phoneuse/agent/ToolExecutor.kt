@@ -559,8 +559,23 @@ class ToolExecutor(
                 val now = liveScreen(live)
                 val index = liveIndex(asked, seen, now)
                 val node = element(index, now)
+                val fieldLabel = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ")
+                val isOtp = com.phoneuse.security.LocalOtpVault.isOtpField(fieldLabel)
                 val isPwd = node.password || isPasswordField(node)
-                if (isPwd && !allowTwoStepPasswords) throw StepFail("password field — use hand_to_user")
+                if (isOtp) {
+                    val approved = confirmOnScreen(now, RiskCategory.SECURITY, "Should I enter the OTP locally on your phone (without sending digits to the server)?")
+                    if (!approved) return null
+                    val ctx = com.phoneuse.service.PhoneUseAccessibilityService.instance
+                        ?: throw StepFail("Accessibility service is off.", ActionFact.Unknown)
+                    val res = com.phoneuse.security.LocalOtpInjector.injectLatestOtpLocally(ctx.applicationContext, readMessagesIfEmpty = true)
+                    if (!res.ok) throw StepFail(res.message, ActionFact.Unknown)
+                    return null
+                }
+                if (isPwd && !allowTwoStepPasswords) {
+                    val (px, py) = now.tapPoint(index)
+                    device.click(node) || device.tap(px, py)
+                    throw StepFail("Password field kept private — keyboard opened. Ask the user to enter their password ('Please enter your password — I've brought up the keyboard.' / 'আপনার পাসওয়ার্ড লিখুন, আমি কীবোর্ড বের করে দিয়েছি।').")
+                }
                 if (isSensitiveField(node)) throw StepFail("card or ID number field — use hand_to_user")
                 if (!node.editable) throw StepFail("element [$asked] is not editable")
                 val text = args.requireStr("text")

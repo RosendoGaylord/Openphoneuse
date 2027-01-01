@@ -27,6 +27,9 @@ import com.phoneuse.screenintel.AdaptiveScreenPilot
 import com.phoneuse.screenintel.CrossScriptMatcher
 import com.phoneuse.screenintel.MistakeRuleEngine
 import com.phoneuse.screenintel.VisibleVoiceTap
+import com.phoneuse.security.LocalOtpInjector
+import com.phoneuse.security.LocalOtpVault
+import com.phoneuse.phone.PhoneUseNotificationListener
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.vision.LiveScreenMemoryEngine
 import com.phoneuse.vision.OnDeviceVisionTools
@@ -137,6 +140,9 @@ object LivePhoneTools {
         add(fnDecl("memory_recall", "Recall saved user facts/preferences from Luimas's shared memory database (shared with Home Chat & Routines).", emptyMap(), optionalProps = mapOf("query" to "Optional search keyword")))
         add(fnDecl("memory_save", "Save a user fact/preference/todo into Luimas's shared memory database so Home Chat, Routines & Voice all know it.", mapOf("fact" to "Fact to remember"), optionalProps = mapOf("kind" to "me, person, place, habit, or todo")))
         add(fnDecl("ask_offline_brain", "Query the loaded on-device LiteRT-LM GPU model (Qwen 3 / Gemma 4) with optional \$0 live web RAG context.", mapOf("question" to "Question to answer"), optionalProps = mapOf("use_web_rag" to "true (default) or false")))
+        add(fnDecl("check_otp_status", "Check whether a fresh OTP is stored locally in RAM (returns metadata ONLY — ZERO digits are sent to the server).", emptyMap()))
+        add(fnDecl("enter_otp_locally", "ZERO-SERVER OTP injector. ALWAYS ask the user for confirmation first ('OTP কি এন্টার করাবো?' / 'Should I enter the OTP?'). After user says Yes, reads the OTP strictly on-device from RAM (or briefly reads the latest SMS locally if empty) and injects it into the OTP field via Accessibility without sending any digits to the server.", emptyMap(), optionalProps = mapOf("read_messages_if_empty" to "true (default) or false")))
+        add(fnDecl("open_keyboard_for_password", "Focus the password field so the user can type their own password privately, and return the localized spoken prompt telling them the keyboard is open.", emptyMap(), optionalProps = mapOf("language" to "bn, hi, or en")))
     }
 
     private fun fnDecl(
@@ -349,6 +355,14 @@ object LivePhoneTools {
                 question = args["question"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 useWebRag = !args["use_web_rag"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
             )
+            "check_otp_status" -> handleCheckOtpStatus(context)
+            "enter_otp_locally" -> handleEnterOtpLocally(
+                context = context,
+                readMessagesIfEmpty = !args["read_messages_if_empty"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
+            )
+            "open_keyboard_for_password" -> handleOpenPasswordKeyboard(
+                language = args["language"]?.jsonPrimitive?.contentOrNull ?: "auto",
+            )
             else -> err("Unknown tool: $name")
         }
     }
@@ -414,6 +428,27 @@ object LivePhoneTools {
                 ?: compressed.elements.entries.firstOrNull { it.value.editable }?.key
         }
         val node = chosenIdx?.let { compressed.elements[it] } ?: return err("No editable text field found on screen.")
+        val fieldMeta = listOfNotNull(node.hint, node.contentDescription, node.viewId, chosenIdx.let { compressed.fullLabels[it] }).joinToString(" ")
+        if (LocalOtpVault.isOtpField(fieldMeta)) {
+            return buildJsonObject {
+                put("ok", false)
+                put("handoff", "otp_confirm_required")
+                put("message", "OTP field detected. Ask the user for confirmation ('OTP কি এন্টার করাবো?' / 'Should I enter the OTP?') and call enter_otp_locally when they say Yes — NEVER ask them to send OTP digits to the server.")
+            }
+        }
+        if (LocalOtpVault.isPasswordOnlyField(node.password, fieldMeta)) {
+            val (px, py) = compressed.tapPoint(chosenIdx)
+            val focused = svc.controller.click(node) || svc.controller.tap(px, py)
+            return buildJsonObject {
+                put("ok", false)
+                put("handoff", "password_keyboard")
+                put("focused", focused)
+                put("prompt_bn", LocalOtpVault.passwordKeyboardPrompt("bn"))
+                put("prompt_hi", LocalOtpVault.passwordKeyboardPrompt("hi"))
+                put("prompt_en", LocalOtpVault.passwordKeyboardPrompt("en"))
+                put("message", "Password field kept private. Keyboard opened — speak the matching prompt asking the user to enter their password.")
+            }
+        }
         val typed = svc.controller.setText(node, text)
         var submitted = false
         if (typed && submit) {
@@ -622,6 +657,39 @@ object LivePhoneTools {
             },
             onFailure = { e -> err(e.message ?: "Offline generation failed.") },
         )
+    }
+
+    private fun handleCheckOtpStatus(context: Context): JsonObject {
+        val meta = LocalOtpVault.peekMetadata()
+        val notifOn = PhoneUseNotificationListener.enabled(context)
+        return buildJsonObject {
+            put("ok", true)
+            put("available", meta != null)
+            put("digits", meta?.digits ?: 0)
+            put("source", meta?.sourceKind ?: "none")
+            put("age_seconds", meta?.ageSeconds ?: -1L)
+            put("notification_access_enabled", notifOn)
+        }
+    }
+
+    private suspend fun handleEnterOtpLocally(context: Context, readMessagesIfEmpty: Boolean): JsonObject {
+        val res = LocalOtpInjector.injectLatestOtpLocally(context, readMessagesIfEmpty = readMessagesIfEmpty)
+        return buildJsonObject {
+            put("ok", res.ok)
+            put("entered", res.entered)
+            put("digits", res.digits)
+            put("source", res.source)
+            put("message", res.message)
+        }
+    }
+
+    private suspend fun handleOpenPasswordKeyboard(language: String): JsonObject {
+        val res = LocalOtpInjector.focusPasswordFieldAndPrompt(language)
+        return buildJsonObject {
+            put("ok", res.ok)
+            put("focused", res.focused)
+            put("prompt", res.prompt)
+        }
     }
 
     private fun err(msg: String): JsonObject = buildJsonObject {
