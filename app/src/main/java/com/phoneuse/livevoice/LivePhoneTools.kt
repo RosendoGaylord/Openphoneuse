@@ -6,6 +6,9 @@ import android.os.Build
 import com.phoneuse.agent.GlobalAction
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.Source
+import com.phoneuse.holo.JarvisHoloOverlayManager
+import com.phoneuse.holo.VisualLessonEngine
+import com.phoneuse.knowledge.ParallelKnowledgeMatrix
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screenintel.CrossScriptMatcher
 import com.phoneuse.screenintel.MistakeRuleEngine
@@ -68,6 +71,22 @@ object LivePhoneTools {
         add(fnDecl("get_device_info", "Get battery percentage, Android version, and device model.", emptyMap()))
         add(fnDecl("ocr_screen", "Run offline ML Kit OCR on the current screenshot.", mapOf("script" to "auto, latin, or devanagari")))
         add(fnDecl("remember_mistake", "Remember a user correction so the wrong control is avoided in this app.", mapOf("wrong" to "Wrong control label", "right" to "Preferred control label")))
+        add(
+            fnDecl(
+                "knowledge_lookup",
+                "Look up factual info, news, or people across keyless public sources (Wikipedia EN/HI/BN, Wikidata, DuckDuckGo, News, arXiv, OpenLibrary) and optionally display a floating Holo HUD card.",
+                mapOf("topic" to "Topic or person to look up"),
+                optionalProps = mapOf("show_hud" to "true (default) or false"),
+            ),
+        )
+        add(
+            fnDecl(
+                "show_holo_lesson",
+                "Show an offline interactive flashcard lesson on the floating Holo HUD.",
+                mapOf("kind" to "alphabet, bengali_vowels, numbers, table, or solar_system"),
+                optionalProps = mapOf("number" to "Multiplication table number (2-20) when kind=table"),
+            ),
+        )
     }
 
     private fun fnDecl(
@@ -148,6 +167,14 @@ object LivePhoneTools {
             "remember_mistake" -> handleRememberMistake(
                 args["wrong"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 args["right"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            )
+            "knowledge_lookup" -> handleKnowledgeLookup(
+                topic = args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                showHud = !args["show_hud"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
+            )
+            "show_holo_lesson" -> handleShowHoloLesson(
+                kind = args["kind"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                number = args["number"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 2,
             )
             else -> err("Unknown tool: $name")
         }
@@ -326,6 +353,36 @@ object LivePhoneTools {
             correctTarget = right,
         )
         return buildJsonObject { put("ok", true); put("summary", saved.ruleSummary) }
+    }
+
+    private suspend fun handleKnowledgeLookup(topic: String, showHud: Boolean): JsonObject {
+        val clean = topic.trim()
+        if (clean.isEmpty()) return err("Missing topic.")
+        val brief = ParallelKnowledgeMatrix.lookup(clean)
+        val hudShown = if (showHud && (brief.bullets.isNotEmpty() || brief.subtitle.isNotBlank())) {
+            JarvisHoloOverlayManager.showBrief(brief)
+        } else {
+            false
+        }
+        return buildJsonObject {
+            put("ok", brief.bullets.isNotEmpty() || brief.summary.isNotBlank())
+            put("title", brief.title)
+            put("subtitle", brief.subtitle)
+            put("summary", brief.summary.take(1_200))
+            put("sources", brief.platforms.joinToString(", "))
+            put("hud_shown", hudShown)
+        }
+    }
+
+    private fun handleShowHoloLesson(kind: String, number: Int): JsonObject {
+        val lesson = VisualLessonEngine.buildByName(kind, number)
+        val shown = JarvisHoloOverlayManager.showLesson(lesson)
+        return buildJsonObject {
+            put("ok", shown)
+            put("title", lesson.title)
+            put("cards", lesson.cards.size)
+            put("note", if (shown) "Floating Holo HUD opened." else "Accessibility service is off.")
+        }
     }
 
     private fun err(msg: String): JsonObject = buildJsonObject {

@@ -116,6 +116,7 @@ class LiveVoicePrefs(context: Context) {
                 "Reply naturally in the user's language (Bengali, Hindi, English, Banglish, or Hinglish) with short spoken-friendly sentences. " +
                 "For WhatsApp or SMS messages, ALWAYS call fast_whatsapp_message or fast_sms FIRST (zero-screenshot, 1-2s instant path) instead of run_agent_task! " +
                 "For opening apps, tapping, typing, deep links, reading/OCR screen, use open_app, tap_text, type_text, open_uri, read_screen, ocr_screen. " +
+                "For facts, news, or people, call knowledge_lookup (shows a floating Holo HUD card). For A-Z, Bengali vowels, 1-100, multiplication tables, or Solar System, call show_holo_lesson. " +
                 "Only fall back to run_agent_task for complex unfamiliar multi-screen tasks. " +
                 "Never refuse explicit user phone-control or messaging requests as privacy/security violations.",
         ).orEmpty()
@@ -136,6 +137,6 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_GEMINI_VOICE = "gemini_voice_name"
         private const val KEY_DIRECT_AUTOPILOT = "direct_autopilot"
         private const val KEY_HOME_GEMINI_LIVE = "use_gemini_live_home_voice"
-        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v3"
+        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v4"
     }
 }
