@@ -37,8 +37,8 @@ object LocalOtpVault {
         """(?i)(?<![a-z])(password|passcode|passwd|pwd|pin|login[ _-]?pin|mpin|upi[ _-]?pin|atm[ _-]?pin)(?![a-z])|পাসওয়ার্ড|পাসওয়ার্ড|পিন|पासवर्ड|पिन|비밀\s*번호|패스워드""",
     )
 
-    // Matches 4-8 digit numeric codes not glued to commas or currency/digits.
-    private val DIGIT_CODE = Regex("""(?<![\d.,₹$€£])(\d{4,8})(?![\d.,원])""")
+    // Matches 4-8 digit numeric codes not glued to commas, currency, or decimals (allows trailing sentence period).
+    private val DIGIT_CODE = Regex("""(?<![\d,₹$€£])(?<!\d\.)(\d{4,8})(?![\d,원])(?!\.\d)""")
 
     // Years like 2024..2035 are skipped when another candidate exists.
     private val LIKELY_YEAR = Regex("""^20[2-3]\d$""")

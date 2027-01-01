@@ -574,7 +574,7 @@ class ToolExecutor(
                 if (isPwd && !allowTwoStepPasswords) {
                     val (px, py) = now.tapPoint(index)
                     device.click(node) || device.tap(px, py)
-                    throw StepFail("Password field kept private — keyboard opened. Ask the user to enter their password ('Please enter your password — I've brought up the keyboard.' / 'আপনার পাসওয়ার্ড লিখুন, আমি কীবোর্ড বের করে দিয়েছি।').")
+                    throw StepFail("password field — use hand_to_user")
                 }
                 if (isSensitiveField(node)) throw StepFail("card or ID number field — use hand_to_user")
                 if (!node.editable) throw StepFail("element [$asked] is not editable")
