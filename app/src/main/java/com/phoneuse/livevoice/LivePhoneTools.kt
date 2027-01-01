@@ -44,6 +44,22 @@ object LivePhoneTools {
             ),
         )
         add(fnDecl("open_uri", "Open a URI or deep link such as smsto:, tel:, mailto:, geo:, https:, or android.settings.* actions.", mapOf("uri" to "URI or Settings action")))
+        add(
+            fnDecl(
+                "fast_whatsapp_message",
+                "FAST zero-screenshot WhatsApp sender (1-2s, no AgentLoop). Use this FIRST whenever the user wants to send a WhatsApp message to a phone number or contact name.",
+                mapOf("to" to "Phone number or contact name", "message" to "Message text"),
+                optionalProps = mapOf("auto_send" to "true (default) to tap Send automatically, or false for draft only"),
+            ),
+        )
+        add(
+            fnDecl(
+                "fast_sms",
+                "FAST zero-screenshot SMS sender (1-2s, no AgentLoop). Use this FIRST whenever the user wants to send an SMS to a phone number.",
+                mapOf("to" to "Phone number", "message" to "Message text"),
+                optionalProps = mapOf("auto_send" to "true (default) to tap Send automatically, or false for draft only"),
+            ),
+        )
         add(fnDecl("compose_sms", "Open the SMS app pre-filled with recipient number/name and message body so it can be reviewed or sent.", mapOf("to" to "Phone number or recipient", "body" to "Message text")))
         add(fnDecl("run_agent_task", "Hand off a complex multi-step phone task (like sending a WhatsApp message, booking, searching, or navigating multiple screens) to Luimas's full AgentLoop.", mapOf("goal" to "Full natural-language task goal")))
         add(fnDecl("scroll_screen", "Scroll the current screen.", mapOf("direction" to "up, down, left, or right")))
@@ -102,6 +118,23 @@ object LivePhoneTools {
                 submit = args["submit"]?.jsonPrimitive?.contentOrNull.equals("true", ignoreCase = true),
             )
             "open_uri" -> handleOpenUri(args["uri"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            "fast_whatsapp_message" -> {
+                val (ok, msg) = FastMessagingPilot.sendWhatsAppDirect(
+                    context = context,
+                    recipient = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    message = args["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    autoSend = !args["auto_send"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
+                )
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
+            "fast_sms" -> {
+                val (ok, msg) = FastMessagingPilot.sendSmsDirect(
+                    recipient = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    message = args["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    autoSend = !args["auto_send"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
+                )
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
             "compose_sms" -> handleComposeSms(
                 to = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 body = args["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),

@@ -120,6 +120,8 @@ fun ChatScreen(
     layout: ChatPaneLayout = ChatPaneLayout.NORMAL,
     /** Board Digest, from the home notification tile. */
     onOpenDigest: () -> Unit = {},
+    /** Opens the full-duplex Gemini Live (gemini-3.8-live) voice screen from Home Start voice. */
+    onOpenGeminiLive: (() -> Unit)? = null,
     /** Scroll position and attach sheet; held by the caller so they survive flex mode, where no chat is drawn. */
     paneState: ChatPaneState = remember { ChatPaneState() },
 ) {
@@ -327,6 +329,7 @@ fun ChatScreen(
                     current, voicePhase,
                     available = !running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy(),
                     large = home && !showBoard && anyCard == null && !attachOpen && pending.isEmpty(),
+                    onOpenGeminiLive = onOpenGeminiLive,
                 )
             }
             Composer(

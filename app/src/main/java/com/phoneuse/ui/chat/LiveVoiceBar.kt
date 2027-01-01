@@ -31,15 +31,32 @@ import com.phoneuse.ui.theme.pu
 import com.phoneuse.voice.LiveVoiceService
 
 @Composable
-internal fun LiveVoiceBar(current: Long?, phase: String, available: Boolean, large: Boolean) {
+internal fun LiveVoiceBar(
+    current: Long?,
+    phase: String,
+    available: Boolean,
+    large: Boolean,
+    onOpenGeminiLive: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val c = pu
     val active = phase.isNotEmpty()
+    val livePrefs = remember(context) { com.phoneuse.livevoice.LiveVoicePrefs(context) }
+    val savedGeminiKey by com.phoneuse.app.AppGraph.settings
+        .providerKey(com.phoneuse.app.AuthMode.GEMINI)
+        .collectAsState(initial = "")
     fun allowed(name: String) = context.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
     fun begin() {
         if (!available || active) return
         if (!allowed(Manifest.permission.RECORD_AUDIO)) {
             Toast.makeText(context, "Allow microphone access to start voice", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val canUseGeminiLive = onOpenGeminiLive != null &&
+            livePrefs.useGeminiLiveForHomeVoice &&
+            (savedGeminiKey.isNotBlank() || livePrefs.geminiApiKey.isNotBlank())
+        if (canUseGeminiLive) {
+            onOpenGeminiLive?.invoke()
             return
         }
         if (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS)) {

@@ -363,6 +363,17 @@ fun SettingsScreen(
                     voiceOptions.edit().putFloat("pitch", pitch).apply()
                 })
                 SubRow(PuIcons.Mic, "Voice Studio", "System voice or optional offline natural voices", onClick = { voiceStudio = true })
+                val homeLivePrefs = remember(context) { com.phoneuse.livevoice.LiveVoicePrefs(context) }
+                var homeGeminiLive by remember { mutableStateOf(homeLivePrefs.useGeminiLiveForHomeVoice) }
+                SwitchRow(
+                    PuIcons.Mic,
+                    "Use Gemini Live for Start voice",
+                    "Launches gemini-3.8-live & Deepgram hybrid from Home (OFF = Classic voice)",
+                    homeGeminiLive,
+                ) { enabled ->
+                    homeGeminiLive = enabled
+                    homeLivePrefs.useGeminiLiveForHomeVoice = enabled
+                }
                 SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
                 SwitchRow(PuIcons.Screen, "Interactive voice robot", "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.", interactive) { enabled ->
                     interactive = enabled

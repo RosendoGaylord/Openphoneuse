@@ -445,6 +445,16 @@ class AgentRunner(
                     st.outcome = if (result.verified) RunOutcome.FINISHED else RunOutcome.FAILED
                     return
                 }
+                // DeepX-style zero-screenshot fast path for WhatsApp/SMS phone-number messages (~1-2s, 0 LLM steps).
+                val fastMsg = com.phoneuse.livevoice.FastMessagingPilot.tryHandleFastCommand(context, text)
+                if (fastMsg.handled) {
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = fastMsg.message
+                    st.stayInApp = fastMsg.stayedInApp
+                    finishing = true
+                    st.outcome = if (fastMsg.ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
             }
             // One image budget per request: this message's photos first, then the newest earlier ones
             // (re-read from app storage).
@@ -474,6 +484,15 @@ class AgentRunner(
                 finishing = true
                 st.reply = msg.notSignedIn
                 overlay.update(AgentEvent.Failed(msg.notSignedIn))
+                return
+            }
+            val activeModelName = if (source == Source.ROUTINE) settings.routineModel.first() else settings.model.first()
+            if (activeModelName.lowercase().contains("-live")) {
+                val hint = "$activeModelName is a real-time WebSocket voice model (not for text AgentLoop). Switch Default model to gemini-3.8-flash for chat, or tap Start voice to use Gemini Live."
+                finishing = true
+                st.reply = hint
+                st.outcome = RunOutcome.FAILED
+                overlay.update(AgentEvent.Failed(hint))
                 return
             }
             // Memory for this message: the prompt's "기억" block, and the chips of the ones that match it.

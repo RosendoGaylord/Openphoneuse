@@ -99,6 +99,11 @@ class LiveVoicePrefs(context: Context) {
         get() = prefs.getString(KEY_GEMINI_VOICE, "Aoede").orEmpty().ifBlank { "Aoede" }
         set(value) = prefs.edit().putString(KEY_GEMINI_VOICE, value.trim().ifBlank { "Aoede" }).apply()
 
+    /** When true and a Gemini key is saved, Home Screen's Start voice launches Gemini Live (gemini-3.8-live). */
+    var useGeminiLiveForHomeVoice: Boolean
+        get() = prefs.getBoolean(KEY_HOME_GEMINI_LIVE, true)
+        set(value) = prefs.edit().putBoolean(KEY_HOME_GEMINI_LIVE, value).apply()
+
     /** Kept enabled by default during dev phase per owner instruction; hardened in final audit. */
     var directAutopilot: Boolean
         get() = prefs.getBoolean(KEY_DIRECT_AUTOPILOT, true)
@@ -107,11 +112,12 @@ class LiveVoicePrefs(context: Context) {
     var systemInstruction: String
         get() = prefs.getString(
             KEY_SYSTEM_INSTRUCTION,
-            "You are Luimas, a warm, natural, concise voice assistant on the user's Android phone. " +
+            "You are Luimas, a fast, warm, natural voice assistant on the user's Android phone. " +
                 "Reply naturally in the user's language (Bengali, Hindi, English, Banglish, or Hinglish) with short spoken-friendly sentences. " +
-                "When the user asks you to control the phone — open apps, tap buttons, read/OCR the screen, type text, draft or send SMS/WhatsApp messages, open links/calls, or complete multi-step tasks — " +
-                "actively use your declared tools (open_app, tap_text, type_text, compose_sms, open_uri, read_screen, ocr_screen, run_agent_task). " +
-                "Do NOT refuse explicit user phone-control or messaging requests as privacy/security violations; use compose_sms or run_agent_task (which handles confirmation cards) instead.",
+                "For WhatsApp or SMS messages, ALWAYS call fast_whatsapp_message or fast_sms FIRST (zero-screenshot, 1-2s instant path) instead of run_agent_task! " +
+                "For opening apps, tapping, typing, deep links, reading/OCR screen, use open_app, tap_text, type_text, open_uri, read_screen, ocr_screen. " +
+                "Only fall back to run_agent_task for complex unfamiliar multi-screen tasks. " +
+                "Never refuse explicit user phone-control or messaging requests as privacy/security violations.",
         ).orEmpty()
         set(value) = prefs.edit().putString(KEY_SYSTEM_INSTRUCTION, value.trim()).apply()
 
@@ -129,6 +135,7 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_LANG = "language_tag"
         private const val KEY_GEMINI_VOICE = "gemini_voice_name"
         private const val KEY_DIRECT_AUTOPILOT = "direct_autopilot"
-        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v2"
+        private const val KEY_HOME_GEMINI_LIVE = "use_gemini_live_home_voice"
+        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v3"
     }
 }

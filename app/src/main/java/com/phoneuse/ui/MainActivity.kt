@@ -634,6 +634,7 @@ private fun AppRoot(
                 layout = layout,
                 paneState = chatPaneState,
                 onOpenDigest = { openDigest(Screen.CHAT) },
+                onOpenGeminiLive = { screen = Screen.GEMINI_LIVE },
             )
         }
     }
