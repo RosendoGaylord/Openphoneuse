@@ -448,11 +448,11 @@ fun GeminiLiveScreen(
                         val label = modelId.ifBlank { "Auto" }
                         if (selected) {
                             Button(onClick = { preferredModel = modelId; prefs.preferredModel = modelId }) {
-                                Text(label, fontSize = 11.sp)
+                                Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false)
                             }
                         } else {
                             OutlinedButton(onClick = { preferredModel = modelId; prefs.preferredModel = modelId }) {
-                                Text(label, fontSize = 11.sp, color = c.text)
+                                Text(label, fontSize = 11.sp, color = c.text, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -531,7 +531,7 @@ fun GeminiLiveScreen(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Phone control & OCR tools", color = c.text, fontSize = 13.sp)
-                        Text("Lets Live Voice open apps, tap, scroll, read & OCR screen.", color = c.textSub, fontSize = 11.sp)
+                        Text("Open apps, tap, type, SMS, OCR & AgentLoop tasks.", color = c.textSub, fontSize = 11.sp)
                     }
                     Switch(checked = phoneToolsEnabled, onCheckedChange = {
                         phoneToolsEnabled = it

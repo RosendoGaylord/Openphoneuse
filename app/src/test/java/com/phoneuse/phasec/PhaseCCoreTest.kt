@@ -43,9 +43,14 @@ class PhaseCCoreTest {
             .toSet()
         assertTrue("open_app" in names)
         assertTrue("tap_text" in names)
+        assertTrue("type_text" in names)
+        assertTrue("open_uri" in names)
+        assertTrue("compose_sms" in names)
+        assertTrue("run_agent_task" in names)
         assertTrue("read_screen" in names)
         assertTrue("ocr_screen" in names)
         assertTrue("remember_mistake" in names)
+        assertEquals("smsto:9876543210?body=Hello%20world", LivePhoneTools.buildSmsUri("98765 43210", "Hello world"))
     }
 
     @Test

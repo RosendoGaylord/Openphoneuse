@@ -107,7 +107,11 @@ class LiveVoicePrefs(context: Context) {
     var systemInstruction: String
         get() = prefs.getString(
             KEY_SYSTEM_INSTRUCTION,
-            "You are Luimas, a warm, natural, concise voice companion on Android. Reply naturally in the user's language (Bengali, Hindi, English, Banglish, or Hinglish) with short spoken-friendly sentences.",
+            "You are Luimas, a warm, natural, concise voice assistant on the user's Android phone. " +
+                "Reply naturally in the user's language (Bengali, Hindi, English, Banglish, or Hinglish) with short spoken-friendly sentences. " +
+                "When the user asks you to control the phone — open apps, tap buttons, read/OCR the screen, type text, draft or send SMS/WhatsApp messages, open links/calls, or complete multi-step tasks — " +
+                "actively use your declared tools (open_app, tap_text, type_text, compose_sms, open_uri, read_screen, ocr_screen, run_agent_task). " +
+                "Do NOT refuse explicit user phone-control or messaging requests as privacy/security violations; use compose_sms or run_agent_task (which handles confirmation cards) instead.",
         ).orEmpty()
         set(value) = prefs.edit().putString(KEY_SYSTEM_INSTRUCTION, value.trim()).apply()
 
@@ -125,6 +129,6 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_LANG = "language_tag"
         private const val KEY_GEMINI_VOICE = "gemini_voice_name"
         private const val KEY_DIRECT_AUTOPILOT = "direct_autopilot"
-        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction"
+        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v2"
     }
 }

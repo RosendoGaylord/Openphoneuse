@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
 import com.phoneuse.agent.GlobalAction
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.Source
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screenintel.CrossScriptMatcher
 import com.phoneuse.screenintel.MistakeRuleEngine
@@ -30,6 +32,20 @@ object LivePhoneTools {
         add(fnDecl("open_app", "Open an installed Android app by name or package.", mapOf("app" to "App name or package")))
         add(fnDecl("read_screen", "Read the visible UI elements on the current screen.", emptyMap()))
         add(fnDecl("tap_text", "Tap a visible button, tab, or label matching the spoken name (supports English, Hindi, Bengali).", mapOf("label" to "Visible label to tap")))
+        add(
+            fnDecl(
+                "type_text",
+                "Type text into the focused input field (or a specific field matching target). Set submit=true to tap Send/Search afterwards.",
+                mapOf("text" to "Text to type"),
+                optionalProps = mapOf(
+                    "target" to "Optional field label or hint",
+                    "submit" to "true or false",
+                ),
+            ),
+        )
+        add(fnDecl("open_uri", "Open a URI or deep link such as smsto:, tel:, mailto:, geo:, https:, or android.settings.* actions.", mapOf("uri" to "URI or Settings action")))
+        add(fnDecl("compose_sms", "Open the SMS app pre-filled with recipient number/name and message body so it can be reviewed or sent.", mapOf("to" to "Phone number or recipient", "body" to "Message text")))
+        add(fnDecl("run_agent_task", "Hand off a complex multi-step phone task (like sending a WhatsApp message, booking, searching, or navigating multiple screens) to Luimas's full AgentLoop.", mapOf("goal" to "Full natural-language task goal")))
         add(fnDecl("scroll_screen", "Scroll the current screen.", mapOf("direction" to "up, down, left, or right")))
         add(fnDecl("go_home", "Press Android Home button.", emptyMap()))
         add(fnDecl("go_back", "Press Android Back button.", emptyMap()))
@@ -38,11 +54,17 @@ object LivePhoneTools {
         add(fnDecl("remember_mistake", "Remember a user correction so the wrong control is avoided in this app.", mapOf("wrong" to "Wrong control label", "right" to "Preferred control label")))
     }
 
-    private fun fnDecl(name: String, description: String, props: Map<String, String>): JsonObject =
+    private fun fnDecl(
+        name: String,
+        description: String,
+        props: Map<String, String>,
+        optionalProps: Map<String, String> = emptyMap(),
+    ): JsonObject =
         buildJsonObject {
             put("name", name)
             put("description", description)
-            if (props.isNotEmpty()) {
+            val allProps = props + optionalProps
+            if (allProps.isNotEmpty()) {
                 put(
                     "parameters",
                     buildJsonObject {
@@ -50,22 +72,41 @@ object LivePhoneTools {
                         put(
                             "properties",
                             buildJsonObject {
-                                props.forEach { (k, desc) ->
+                                allProps.forEach { (k, desc) ->
                                     put(k, buildJsonObject { put("type", "STRING"); put("description", desc) })
                                 }
                             },
                         )
-                        put("required", buildJsonArray { props.keys.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+                        if (props.isNotEmpty()) {
+                            put("required", buildJsonArray { props.keys.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+                        }
                     },
                 )
             }
         }
+
+    fun buildSmsUri(to: String, body: String): String {
+        val safeTo = to.trim().replace(" ", "")
+        val encodedBody = java.net.URLEncoder.encode(body, "UTF-8").replace("+", "%20")
+        return if (body.isBlank()) "smsto:$safeTo" else "smsto:$safeTo?body=$encodedBody"
+    }
 
     suspend fun dispatch(context: Context, name: String, args: JsonObject): JsonObject {
         return when (name) {
             "open_app" -> handleOpenApp(context, args["app"]?.jsonPrimitive?.contentOrNull.orEmpty())
             "read_screen" -> handleReadScreen()
             "tap_text" -> handleTapText(args["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            "type_text" -> handleTypeText(
+                text = args["text"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                target = args["target"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                submit = args["submit"]?.jsonPrimitive?.contentOrNull.equals("true", ignoreCase = true),
+            )
+            "open_uri" -> handleOpenUri(args["uri"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            "compose_sms" -> handleComposeSms(
+                to = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                body = args["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            )
+            "run_agent_task" -> handleRunAgentTask(args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty())
             "scroll_screen" -> handleScroll(args["direction"]?.jsonPrimitive?.contentOrNull.orEmpty())
             "go_home" -> handleGlobal(GlobalAction.HOME, "home")
             "go_back" -> handleGlobal(GlobalAction.BACK, "back")
@@ -129,6 +170,82 @@ object LivePhoneTools {
             put("ok", clicked)
             put("tapped", best.label)
             put("score", best.score.toDouble())
+        }
+    }
+
+    private suspend fun handleTypeText(text: String, target: String, submit: Boolean): JsonObject {
+        if (text.isEmpty()) return err("Missing text to type.")
+        val svc = PhoneUseAccessibilityService.instance ?: return err("Accessibility service is off.")
+        val snap = svc.controller.snapshot()
+        val compressed = TreeCompressor.compress(snap, maxElements = 220)
+        val chosenIdx = if (target.isNotBlank()) {
+            val candidates = compressed.elements.entries
+                .filter { it.value.editable }
+                .mapNotNull { (idx, _) -> compressed.fullLabels[idx]?.let { idx.toString() to it } }
+            CrossScriptMatcher.rankCandidates(target, candidates, minScore = 0.55f)
+                .firstOrNull()?.id?.toIntOrNull()
+        } else {
+            compressed.elements.entries.firstOrNull { it.value.editable && it.value.focused }?.key
+                ?: compressed.elements.entries.firstOrNull { it.value.editable }?.key
+        }
+        val node = chosenIdx?.let { compressed.elements[it] } ?: return err("No editable text field found on screen.")
+        val typed = svc.controller.setText(node, text)
+        var submitted = false
+        if (typed && submit) {
+            val refreshed = TreeCompressor.compress(svc.controller.snapshot(), maxElements = 220)
+            val sendCandidates = refreshed.fullLabels.entries.map { (idx, lbl) -> idx.toString() to lbl }
+            val sendMatch = CrossScriptMatcher.rankCandidates("send", sendCandidates, minScore = 0.72f).firstOrNull()
+                ?: CrossScriptMatcher.rankCandidates("search", sendCandidates, minScore = 0.72f).firstOrNull()
+            if (sendMatch != null) {
+                val sIdx = sendMatch.id.toIntOrNull()
+                val sNode = sIdx?.let { refreshed.elements[it] }
+                if (sNode != null) {
+                    val (sx, sy) = refreshed.tapPoint(sIdx)
+                    submitted = svc.controller.click(sNode) || svc.controller.tap(sx, sy)
+                }
+            }
+        }
+        return buildJsonObject {
+            put("ok", typed)
+            put("typed_length", text.length)
+            put("submitted", submitted)
+        }
+    }
+
+    private suspend fun handleOpenUri(rawUri: String): JsonObject {
+        val uri = rawUri.trim()
+        if (uri.isEmpty()) return err("Missing URI.")
+        val svc = PhoneUseAccessibilityService.instance ?: return err("Accessibility service is off.")
+        val ok = svc.controller.openUri(uri)
+        return buildJsonObject { put("ok", ok); put("uri", uri) }
+    }
+
+    private suspend fun handleComposeSms(to: String, body: String): JsonObject {
+        if (to.isBlank() && body.isBlank()) return err("Provide recipient 'to' or message 'body'.")
+        val svc = PhoneUseAccessibilityService.instance ?: return err("Accessibility service is off.")
+        val uri = buildSmsUri(to, body)
+        val ok = svc.controller.openUri(uri)
+        return buildJsonObject {
+            put("ok", ok)
+            put("uri", uri)
+            put("note", if (ok) "SMS composer opened with pre-filled text." else "Could not open SMS app.")
+        }
+    }
+
+    private fun handleRunAgentTask(goal: String): JsonObject {
+        val clean = goal.trim()
+        if (clean.isEmpty()) return err("Missing task goal.")
+        val started = runCatching {
+            AppGraph.runner.send(
+                conversationId = null,
+                text = clean,
+                source = Source.ASSIST,
+            )
+        }.getOrDefault(false)
+        return buildJsonObject {
+            put("ok", started)
+            put("goal", clean)
+            put("note", if (started) "Task handed off to Luimas AgentLoop." else "AgentLoop is busy or Accessibility service is off.")
         }
     }
 
