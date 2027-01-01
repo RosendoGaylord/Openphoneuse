@@ -80,9 +80,15 @@ object AdaptiveScreenPilot {
         } else {
             ""
         }
+        val pkg = compressed.packageName.orEmpty()
+        com.phoneuse.vision.LiveScreenMemoryEngine.record(
+            packageName = pkg,
+            textSnippet = if (ocrText.isNotBlank()) compressed.text.take(600) + "\n" + ocrText.take(600) else compressed.text,
+            ocrUsed = useOcr && ocrText.isNotBlank(),
+        )
         return SmartInspectResult(
             ok = true,
-            packageName = compressed.packageName.orEmpty(),
+            packageName = pkg,
             treeText = compressed.text.take(3_500),
             ocrFallbackUsed = useOcr && ocrText.isNotBlank(),
             ocrText = ocrText,

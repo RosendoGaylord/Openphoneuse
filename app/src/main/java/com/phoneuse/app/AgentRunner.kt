@@ -481,6 +481,16 @@ class AgentRunner(
                     st.outcome = if (ok) RunOutcome.FINISHED else RunOutcome.FAILED
                     return
                 }
+                // Instant 0ms local intents (flashlight, volume, brightness, DND, media, split-screen, lock, screenshot, open app).
+                val instant = com.phoneuse.capabilities.InstantIntentRouter.tryHandle(context, text)
+                if (instant.handled) {
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = instant.reply
+                    st.stayInApp = instant.stayedInApp
+                    finishing = true
+                    st.outcome = if (instant.ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
             }
             // One image budget per request: this message's photos first, then the newest earlier ones
             // (re-read from app storage).

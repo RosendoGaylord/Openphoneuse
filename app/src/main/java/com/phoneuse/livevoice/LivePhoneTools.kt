@@ -6,7 +6,9 @@ import android.os.Build
 import com.phoneuse.agent.GlobalAction
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.Source
+import com.phoneuse.automation.MediaAndReelsPilot
 import com.phoneuse.capabilities.ContactsAndCommsHub
+import com.phoneuse.capabilities.FileOpsHub
 import com.phoneuse.capabilities.MacroHub
 import com.phoneuse.capabilities.SystemSettingsHub
 import com.phoneuse.capabilities.WindowControlHub
@@ -15,12 +17,14 @@ import com.phoneuse.holo.VisualLessonEngine
 import com.phoneuse.knowledge.ParallelKnowledgeMatrix
 import com.phoneuse.overlay.FloatingCompanionManager
 import com.phoneuse.overlay.LuimasCursorManager
+import com.phoneuse.overlay.ScreenMarker
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screenintel.AdaptiveScreenPilot
 import com.phoneuse.screenintel.CrossScriptMatcher
 import com.phoneuse.screenintel.MistakeRuleEngine
 import com.phoneuse.screenintel.VisibleVoiceTap
 import com.phoneuse.service.PhoneUseAccessibilityService
+import com.phoneuse.vision.LiveScreenMemoryEngine
 import com.phoneuse.vision.OnDeviceVisionTools
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -119,6 +123,11 @@ object LivePhoneTools {
         add(fnDecl("run_macro", "Run a built-in or saved multi-step voice macro (Focus Mode, Cinema Mode, Night Wind-Down, Morning Commute, Clean Desk).", mapOf("name" to "Macro name or trigger phrase")))
         add(fnDecl("toggle_ai_cursor", "Show or hide the animated AI mouse pointer overlay.", mapOf("enabled" to "true or false")))
         add(fnDecl("toggle_floating_companion", "Show or hide the draggable 3D companion bubble over other apps.", mapOf("enabled" to "true or false")))
+        add(fnDecl("reels_and_media", "Voice control for Reels/Shorts, Media, and PDF/Docs: next_reel, prev_reel, like_reel, open_reels, open_messages, open_profile, next_page, prev_page, read_page, play, pause, toggle, next, prev, stop.", mapOf("action" to "Action name")))
+        add(fnDecl("file_ops", "Storage-confined File & Image tools: list, search, mkdir, soft_delete (reversible trash), remove_bg (offline ML Kit cutout).", mapOf("action" to "list, search, mkdir, soft_delete, or remove_bg"), optionalProps = mapOf("path" to "Relative or /sdcard path", "query" to "Search query when action=search")))
+        add(fnDecl("screen_memory", "Recall text from previously visited screens (e.g. previous screen price/number).", emptyMap(), optionalProps = mapOf("query" to "Optional keyword to search history")))
+        add(fnDecl("mark_screen", "Open Touch-to-Mark crosshair overlay so the user can point at anything on screen.", emptyMap()))
+        add(fnDecl("what_is_marked", "Get the label and position of the item last marked by the user.", emptyMap()))
     }
 
     private fun fnDecl(
@@ -279,6 +288,45 @@ object LivePhoneTools {
                     put("ok", ok)
                     put("enabled", enabled)
                     put("note", if (ok) "Updated floating 3D companion." else "Accessibility service is off.")
+                }
+            }
+            "reels_and_media" -> {
+                val (ok, msg) = MediaAndReelsPilot.perform(context, args["action"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                buildJsonObject { put("ok", ok); put("result", msg) }
+            }
+            "file_ops" -> {
+                val action = args["action"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().lowercase()
+                val path = args["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val res = when (action) {
+                    "list" -> FileOpsHub.list(path)
+                    "search" -> FileOpsHub.search(query, path.ifBlank { "Download" })
+                    "mkdir" -> FileOpsHub.mkdir(path)
+                    "soft_delete" -> FileOpsHub.softDelete(context, path)
+                    "remove_bg" -> FileOpsHub.removeBackground(path)
+                    else -> return err("Unknown file_ops action '$action'.")
+                }
+                buildJsonObject { put("ok", res.ok); put("path", res.path); put("result", res.detail) }
+            }
+            "screen_memory" -> {
+                val q = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val items = if (q.isNotBlank()) LiveScreenMemoryEngine.search(q) else LiveScreenMemoryEngine.recent(3)
+                buildJsonObject {
+                    put("ok", items.isNotEmpty())
+                    put("entries", items.joinToString("\n---\n") { "[${it.packageName}] ${it.textSnippet.take(400)}" })
+                }
+            }
+            "mark_screen" -> {
+                val ok = ScreenMarker.start()
+                buildJsonObject { put("ok", ok); put("note", if (ok) "Touch-to-Mark overlay opened." else "Accessibility service is off.") }
+            }
+            "what_is_marked" -> {
+                val lbl = ScreenMarker.lastMarkedLabel
+                buildJsonObject {
+                    put("ok", lbl.isNotBlank())
+                    put("label", lbl)
+                    put("x", ScreenMarker.lastMarkedCenterX)
+                    put("y", ScreenMarker.lastMarkedCenterY)
                 }
             }
             else -> err("Unknown tool: $name")
