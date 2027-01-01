@@ -418,6 +418,16 @@ fun SettingsScreen(
             Section(tr("Connections", "연결"), PuIcons.Route)
             Group {
                 SubRow(PuIcons.Route, tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
+                val mcpStatus by com.phoneuse.mcpserver.McpServerState.status.collectAsState()
+                SwitchRow(
+                    PuIcons.Bolt,
+                    "Local MCP Server (Loopback)",
+                    if (mcpStatus.running) "Running on 127.0.0.1:${mcpStatus.port}" else "Expose phone, OCR & knowledge tools locally (8789–8799)",
+                    mcpStatus.running,
+                ) { enable ->
+                    if (enable) com.phoneuse.mcpserver.McpService.start(context)
+                    else com.phoneuse.mcpserver.McpService.stop(context)
+                }
                 SubRow(PuIcons.Phone, "Phone & apps",
                     if (scanFailed) "Tap to retry scan" else phoneCatalog?.let { "${it.packages.size} apps · Voice names and device features" } ?: "Scanning…",
                     onClick = { phoneIndexOpen = true })
