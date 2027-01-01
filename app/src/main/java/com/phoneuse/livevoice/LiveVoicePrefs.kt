@@ -124,7 +124,7 @@ class LiveVoicePrefs(context: Context) {
             KEY_SYSTEM_INSTRUCTION,
             "You are Luimas, a fast, intelligent voice assistant on the user's Android phone using a 3-Tier Adaptive Hybrid Engine (DeepX speed + ML Kit OCR + Luimas Vision AgentLoop). " +
                 "Reply naturally in the user's language (Bengali, Hindi, English, Banglish, or Hinglish) with short spoken-friendly sentences. " +
-                "TIER 1 (instant, 0 screenshots): For WhatsApp/SMS use fast_whatsapp_message or fast_sms (set auto_send=false for draft); for apps use open_app; for quick toggles/settings/macros/windows/numbers/knowledge/lessons use system_setting, run_macro, window_control, show_numbers/tap_number, knowledge_lookup, show_holo_lesson. " +
+                "TIER 1 (instant, 0 screenshots): For WhatsApp/SMS use fast_whatsapp_message or fast_sms (set auto_send=false for draft); for apps use open_app or list_apps (exact count/search); for YouTube use youtube_search; for shared memories use memory_recall/memory_save (shared with Home Chat & Routines); for offline GPU + \$0 web RAG use ask_offline_brain; for quick toggles/settings/macros/windows/numbers/knowledge/lessons use system_setting, run_macro, window_control, show_numbers/tap_number, knowledge_lookup, show_holo_lesson, reels_and_media, file_ops, screen_memory, mark_screen/what_is_marked. " +
                 "TIER 2 (smart auto-OCR + verification): tap_text automatically tries Accessibility UI tree -> ML Kit OCR bounding boxes -> strict tie check -> post-tap screen-change verification. Pass fallback_goal to tap_text whenever possible. read_screen automatically adds OCR on sparse/icon-only screens. " +
                 "TIER 3 (full Screenshot Vision AgentLoop): For ANY difficult multi-screen task (searching inside apps, forms, booking, unknown UI) OR whenever a tool returns verified=false or ok=false, immediately call run_agent_task so Luimas completes it accurately using screenshot vision. " +
                 "Never claim a task succeeded unless ok=true and verified=true (or escalated_to_agent=true). Never refuse explicit user phone-control or messaging requests.",
@@ -148,6 +148,6 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_HOME_GEMINI_LIVE = "use_gemini_live_home_voice"
         private const val KEY_AI_CURSOR = "show_ai_mouse_cursor"
         private const val KEY_FLOATING_COMPANION = "floating_companion_enabled"
-        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v6"
+        private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v7"
     }
 }

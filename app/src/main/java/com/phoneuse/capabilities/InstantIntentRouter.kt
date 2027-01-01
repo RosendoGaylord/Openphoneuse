@@ -34,6 +34,8 @@ object InstantIntentRouter {
     private val takeShot = Regex("""(?i)^(?:take (?:a )?screenshot|screenshot|স্ক্রিনশট নাও|স্ক্রিনশট|स्क्रीनशॉट लो)$""")
     private val openRecents = Regex("""(?i)^(?:open recents|recents|recent apps|রিসেন্ট অ্যাপ)$""")
     private val openNotifs = Regex("""(?i)^(?:open notifications|show notifications|notifications|নোটিফিকেশন দেখাও)$""")
+    private val countApps = Regex("""(?i).*(?:how many|total|count|koto\s*gula|kotogulo|কতগুলো|কতটা|কয়টা|कितने).*(?:apps?|অ্যাপ).*""")
+    private val youtubeSearch = Regex("""(?i)^(?:youtube\s+(?:khule|open\s+kore|khole|pe|par)\s+(.+?)\s*(?:search\s*koro|search\s*karo|chalao|play\s*koro|bajao)?|(?:play|search)\s+(.+?)\s+on\s+youtube)$""")
     private val openApp = Regex("""(?i)^(?:open|launch|খোলো|খুলে দাও|खोलो)\s+(.{2,32})$""")
     private val openAppSuffix = Regex("""(?i)^(.{2,32}?)\s+(?:open করো|open koro|open karo|খোলো|খুলে দাও|खोलो|खोल दो)$""")
 
@@ -57,6 +59,8 @@ object InstantIntentRouter {
             takeShot.matches(s) -> "screenshot"
             openRecents.matches(s) -> "recents"
             openNotifs.matches(s) -> "notifications"
+            countApps.matches(s) -> "count_apps"
+            youtubeSearch.matches(s) -> "youtube_play"
             openApp.matches(s) || openAppSuffix.matches(s) -> "open_app"
             else -> null
         }
@@ -88,6 +92,18 @@ object InstantIntentRouter {
             "screenshot" -> WindowControlHub.perform("screenshot").let { InstantRouteResult(true, it.ok, it.detail) }
             "recents" -> WindowControlHub.perform("recents").let { InstantRouteResult(true, it.ok, it.detail, stayedInApp = false) }
             "notifications" -> WindowControlHub.perform("notifications").let { InstantRouteResult(true, it.ok, it.detail) }
+            "count_apps" -> {
+                val svc = PhoneUseAccessibilityService.instance ?: return InstantRouteResult(false)
+                val all = svc.controller.installedApps()
+                InstantRouteResult(true, true, "There are ${all.size} installed apps on your phone.")
+            }
+            "youtube_play" -> {
+                val m = youtubeSearch.matchEntire(s) ?: return InstantRouteResult(false)
+                val q = m.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim() ?: return InstantRouteResult(false)
+                val svc = PhoneUseAccessibilityService.instance ?: return InstantRouteResult(false)
+                val ok = svc.controller.openUri("https://www.youtube.com/results?search_query=${java.net.URLEncoder.encode(q, "UTF-8")}")
+                InstantRouteResult(true, ok, if (ok) "Opened YouTube search for '$q'." else "Could not open YouTube.", stayedInApp = !ok)
+            }
             "open_app" -> {
                 val appQuery = (openApp.matchEntire(s) ?: openAppSuffix.matchEntire(s))?.groupValues?.get(1)?.trim()
                     ?: return InstantRouteResult(false)

@@ -892,6 +892,14 @@ class AgentRunner(
         // Not on the "Stopped" reply of a Stop that came just after the failure.
         val usageLimit = !e.cancelled && e.failureCode == ModelException.PLAN_USAGE_LIMIT
         if (e.outcome == RunOutcome.FINISHED && e.modelCalls > 0) liftPlanPause()
+        // Shared Brain Bus: report background AgentLoop outcomes straight back into an active Gemini Live call!
+        if (!e.cancelled && answer != null && com.phoneuse.livevoice.HomeGeminiLiveSession.isActive) {
+            runCatching {
+                com.phoneuse.livevoice.HomeGeminiLiveSession.sendText(
+                    "[Background task ${e.outcome.name}] ${answer.take(300)}",
+                )
+            }
+        }
         if (id != null && answer != null) {
             try {
                 val extras = e.webSearch.copy(

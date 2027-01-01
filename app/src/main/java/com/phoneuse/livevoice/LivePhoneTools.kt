@@ -15,6 +15,10 @@ import com.phoneuse.capabilities.WindowControlHub
 import com.phoneuse.holo.JarvisHoloOverlayManager
 import com.phoneuse.holo.VisualLessonEngine
 import com.phoneuse.knowledge.ParallelKnowledgeMatrix
+import com.phoneuse.localbrain.OfflineRagPrompt
+import com.phoneuse.localbrain.OnDeviceLiteRtBrain
+import com.phoneuse.memory.MemoryKind
+import com.phoneuse.memory.NewMemory
 import com.phoneuse.overlay.FloatingCompanionManager
 import com.phoneuse.overlay.LuimasCursorManager
 import com.phoneuse.overlay.ScreenMarker
@@ -128,6 +132,11 @@ object LivePhoneTools {
         add(fnDecl("screen_memory", "Recall text from previously visited screens (e.g. previous screen price/number).", emptyMap(), optionalProps = mapOf("query" to "Optional keyword to search history")))
         add(fnDecl("mark_screen", "Open Touch-to-Mark crosshair overlay so the user can point at anything on screen.", emptyMap()))
         add(fnDecl("what_is_marked", "Get the label and position of the item last marked by the user.", emptyMap()))
+        add(fnDecl("list_apps", "Get the exact count and list of installed Android apps on this phone (supports optional search query).", emptyMap(), optionalProps = mapOf("query" to "Optional app name filter")))
+        add(fnDecl("youtube_search", "FAST 1-second YouTube search/play deep link (no AgentLoop needed).", mapOf("query" to "Video or song search query")))
+        add(fnDecl("memory_recall", "Recall saved user facts/preferences from Luimas's shared memory database (shared with Home Chat & Routines).", emptyMap(), optionalProps = mapOf("query" to "Optional search keyword")))
+        add(fnDecl("memory_save", "Save a user fact/preference/todo into Luimas's shared memory database so Home Chat, Routines & Voice all know it.", mapOf("fact" to "Fact to remember"), optionalProps = mapOf("kind" to "me, person, place, habit, or todo")))
+        add(fnDecl("ask_offline_brain", "Query the loaded on-device LiteRT-LM GPU model (Qwen 3 / Gemma 4) with optional \$0 live web RAG context.", mapOf("question" to "Question to answer"), optionalProps = mapOf("use_web_rag" to "true (default) or false")))
     }
 
     private fun fnDecl(
@@ -329,6 +338,17 @@ object LivePhoneTools {
                     put("y", ScreenMarker.lastMarkedCenterY)
                 }
             }
+            "list_apps" -> handleListApps(args["query"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            "youtube_search" -> handleYouTubeSearch(args["query"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            "memory_recall" -> handleMemoryRecall(args["query"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            "memory_save" -> handleMemorySave(
+                fact = args["fact"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                kindRaw = args["kind"]?.jsonPrimitive?.contentOrNull,
+            )
+            "ask_offline_brain" -> handleAskOfflineBrain(
+                question = args["question"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                useWebRag = !args["use_web_rag"]?.jsonPrimitive?.contentOrNull.equals("false", ignoreCase = true),
+            )
             else -> err("Unknown tool: $name")
         }
     }
@@ -528,6 +548,80 @@ object LivePhoneTools {
             put("cards", lesson.cards.size)
             put("note", if (shown) "Floating Holo HUD opened." else "Accessibility service is off.")
         }
+    }
+
+    private suspend fun handleListApps(rawQuery: String): JsonObject {
+        val svc = PhoneUseAccessibilityService.instance ?: return err("Accessibility service is off.")
+        val all = svc.controller.installedApps()
+        val q = rawQuery.trim().lowercase()
+        val filtered = if (q.isEmpty()) all else all.filter {
+            it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }
+        return buildJsonObject {
+            put("ok", true)
+            put("total_installed", all.size)
+            put("matched_count", filtered.size)
+            put("apps", filtered.take(30).joinToString(", ") { it.label })
+        }
+    }
+
+    private suspend fun handleYouTubeSearch(rawQuery: String): JsonObject {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return err("Missing YouTube search query.")
+        val svc = PhoneUseAccessibilityService.instance ?: return err("Accessibility service is off.")
+        val encoded = java.net.URLEncoder.encode(q, "UTF-8")
+        val ok = svc.controller.openUri("https://www.youtube.com/results?search_query=$encoded")
+        return buildJsonObject {
+            put("ok", ok)
+            put("query", q)
+            put("note", if (ok) "Opened YouTube search results for '$q'." else "Could not open YouTube.")
+        }
+    }
+
+    private suspend fun handleMemoryRecall(query: String): JsonObject {
+        val store = runCatching { AppGraph.memories }.getOrNull() ?: return err("Memory store unavailable.")
+        val items = if (query.isBlank()) store.observeOnce().take(15) else store.candidates(query, 15)
+        return buildJsonObject {
+            put("ok", true)
+            put("count", items.size)
+            put("memories", items.joinToString("\n") { "- [${it.kind.wire}] ${it.text}" })
+        }
+    }
+
+    private suspend fun handleMemorySave(fact: String, kindRaw: String?): JsonObject {
+        val clean = fact.trim()
+        if (clean.isEmpty()) return err("Missing fact to remember.")
+        val store = runCatching { AppGraph.memories }.getOrNull() ?: return err("Memory store unavailable.")
+        val kind = MemoryKind.fromWire(kindRaw) ?: MemoryKind.ME
+        val res = store.add(NewMemory(text = clean, kind = kind))
+        return buildJsonObject {
+            put("ok", true)
+            put("id", res.id)
+            put("created", res.created)
+            put("fact", clean)
+        }
+    }
+
+    private suspend fun handleAskOfflineBrain(question: String, useWebRag: Boolean): JsonObject {
+        val q = question.trim()
+        if (q.isEmpty()) return err("Missing question.")
+        if (OnDeviceLiteRtBrain.state.value.loadedModel == null) {
+            return err("No offline LiteRT-LM model is currently loaded. Open Offline AI & Holo Hub to load Qwen/Gemma.")
+        }
+        val brief = if (useWebRag) runCatching { ParallelKnowledgeMatrix.lookup(q) }.getOrNull() else null
+        val prompt = OfflineRagPrompt.build(q, brief)
+        val out = StringBuilder()
+        val res = OnDeviceLiteRtBrain.generate(prompt) { chunk -> out.append(chunk) }
+        return res.fold(
+            onSuccess = {
+                buildJsonObject {
+                    put("ok", true)
+                    put("sources", brief?.platforms?.joinToString(" · ").orEmpty())
+                    put("answer", out.toString().ifBlank { it }.take(2_000))
+                }
+            },
+            onFailure = { e -> err(e.message ?: "Offline generation failed.") },
+        )
     }
 
     private fun err(msg: String): JsonObject = buildJsonObject {
