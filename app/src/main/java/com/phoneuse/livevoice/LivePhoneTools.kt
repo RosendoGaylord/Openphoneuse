@@ -16,6 +16,7 @@ import com.phoneuse.knowledge.ParallelKnowledgeMatrix
 import com.phoneuse.overlay.FloatingCompanionManager
 import com.phoneuse.overlay.LuimasCursorManager
 import com.phoneuse.screen.TreeCompressor
+import com.phoneuse.screenintel.AdaptiveScreenPilot
 import com.phoneuse.screenintel.CrossScriptMatcher
 import com.phoneuse.screenintel.MistakeRuleEngine
 import com.phoneuse.screenintel.VisibleVoiceTap
@@ -40,8 +41,8 @@ object LivePhoneTools {
 
     fun declarationsJson(): JsonArray = buildJsonArray {
         add(fnDecl("open_app", "Open an installed Android app by name or package.", mapOf("app" to "App name or package")))
-        add(fnDecl("read_screen", "Read the visible UI elements on the current screen.", emptyMap()))
-        add(fnDecl("tap_text", "Tap a visible button, tab, or label matching the spoken name (supports English, Hindi, Bengali).", mapOf("label" to "Visible label to tap")))
+        add(fnDecl("read_screen", "Smart inspect: reads UI tree instantly, and automatically runs offline ML Kit OCR if the screen is sparse/icon-only.", emptyMap(), optionalProps = mapOf("force_ocr" to "true or false")))
+        add(fnDecl("tap_text", "Adaptive 3-tier tap: Tier 1 UI tree (~100ms) -> Tier 2 ML Kit OCR (~500ms) -> strict tie check + post-tap verification -> optional Tier 3 Vision AgentLoop escalation.", mapOf("label" to "Visible label to tap"), optionalProps = mapOf("fallback_goal" to "Optional full goal to escalate to Vision AgentLoop if Tier 1 & 2 cannot verify")))
         add(
             fnDecl(
                 "type_text",
@@ -70,8 +71,7 @@ object LivePhoneTools {
                 optionalProps = mapOf("auto_send" to "true (default) to tap Send automatically, or false for draft only"),
             ),
         )
-        add(fnDecl("compose_sms", "Open the SMS app pre-filled with recipient number/name and message body so it can be reviewed or sent.", mapOf("to" to "Phone number or recipient", "body" to "Message text")))
-        add(fnDecl("run_agent_task", "Hand off a complex multi-step phone task (like sending a WhatsApp message, booking, searching, or navigating multiple screens) to Luimas's full AgentLoop.", mapOf("goal" to "Full natural-language task goal")))
+        add(fnDecl("run_agent_task", "Tier 3 Screenshot Vision AgentLoop: use for complex multi-screen tasks (booking, searching inside apps, forms, ambiguous screens) or whenever Tier 1/2 returns ok=false or verified=false.", mapOf("goal" to "Full natural-language task goal")))
         add(fnDecl("scroll_screen", "Scroll the current screen.", mapOf("direction" to "up, down, left, or right")))
         add(fnDecl("go_home", "Press Android Home button.", emptyMap()))
         add(fnDecl("go_back", "Press Android Back button.", emptyMap()))
@@ -161,8 +161,11 @@ object LivePhoneTools {
     suspend fun dispatch(context: Context, name: String, args: JsonObject): JsonObject {
         return when (name) {
             "open_app" -> handleOpenApp(context, args["app"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            "read_screen" -> handleReadScreen()
-            "tap_text" -> handleTapText(args["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            "read_screen" -> handleReadScreen(args["force_ocr"]?.jsonPrimitive?.contentOrNull.equals("true", ignoreCase = true))
+            "tap_text" -> handleTapText(
+                label = args["label"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                fallbackGoal = args["fallback_goal"]?.jsonPrimitive?.contentOrNull,
+            )
             "type_text" -> handleTypeText(
                 text = args["text"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 target = args["target"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -190,10 +193,6 @@ object LivePhoneTools {
                 )
                 buildJsonObject { put("ok", ok); put("result", msg) }
             }
-            "compose_sms" -> handleComposeSms(
-                to = args["to"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                body = args["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            )
             "run_agent_task" -> handleRunAgentTask(args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty())
             "scroll_screen" -> handleScroll(args["direction"]?.jsonPrimitive?.contentOrNull.orEmpty())
             "go_home" -> handleGlobal(GlobalAction.HOME, "home")
@@ -306,36 +305,28 @@ object LivePhoneTools {
         }
     }
 
-    private suspend fun handleReadScreen(): JsonObject {
-        val svc = PhoneUseAccessibilityService.instance ?: return err("Accessibility service is off.")
-        val snap = svc.controller.snapshot()
-        val compressed = TreeCompressor.compress(snap, maxElements = 120)
+    private suspend fun handleReadScreen(forceOcr: Boolean): JsonObject {
+        val res = AdaptiveScreenPilot.smartInspectScreen(forceOcr)
+        if (!res.ok) return err(res.treeText)
         return buildJsonObject {
             put("ok", true)
-            put("package", compressed.packageName.orEmpty())
-            put("screen", compressed.text.take(4_000))
+            put("package", res.packageName)
+            put("labeled_controls", res.labeledControls)
+            put("ocr_fallback_used", res.ocrFallbackUsed)
+            put("screen", res.treeText)
+            if (res.ocrText.isNotBlank()) put("ocr_text", res.ocrText)
         }
     }
 
-    private suspend fun handleTapText(label: String): JsonObject {
-        val wanted = label.trim()
-        if (wanted.isEmpty()) return err("Missing label.")
-        val svc = PhoneUseAccessibilityService.instance ?: return err("Accessibility service is off.")
-        val snap = svc.controller.snapshot()
-        val compressed = TreeCompressor.compress(snap, maxElements = 220)
-        val pkg = compressed.packageName.orEmpty()
-        val effective = MistakeRuleEngine.redirectQuery(pkg, wanted) ?: wanted
-        val candidates = compressed.fullLabels.entries.map { (idx, lbl) -> idx.toString() to lbl }
-        val ranked = CrossScriptMatcher.rankCandidates(effective, candidates, minScore = 0.72f)
-        val best = ranked.firstOrNull() ?: return err("Could not find '$wanted' on screen.")
-        val idx = best.id.toIntOrNull() ?: return err("Invalid match index.")
-        val node = compressed.elements[idx] ?: return err("Element vanished.")
-        val (x, y) = compressed.tapPoint(idx)
-        val clicked = svc.controller.click(node) || svc.controller.tap(x, y)
+    private suspend fun handleTapText(label: String, fallbackGoal: String?): JsonObject {
+        val res = AdaptiveScreenPilot.smartTap(label, escalateGoalIfFailed = fallbackGoal)
         return buildJsonObject {
-            put("ok", clicked)
-            put("tapped", best.label)
-            put("score", best.score.toDouble())
+            put("ok", res.ok)
+            put("verified", res.verified)
+            put("tier", res.tier.wire)
+            put("tapped", res.targetLabel)
+            put("escalated_to_agent", res.escalatedToAgent)
+            put("detail", res.detail)
         }
     }
 

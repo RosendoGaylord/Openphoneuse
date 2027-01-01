@@ -48,7 +48,7 @@ class PhaseCCoreTest {
         assertTrue("open_uri" in names)
         assertTrue("fast_whatsapp_message" in names)
         assertTrue("fast_sms" in names)
-        assertTrue("compose_sms" in names)
+        assertTrue("fast_sms" in names)
         assertTrue("run_agent_task" in names)
         assertTrue("read_screen" in names)
         assertTrue("ocr_screen" in names)
