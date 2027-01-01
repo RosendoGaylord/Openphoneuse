@@ -118,7 +118,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, DIGEST, ROUTINES, NUDGES, CHATGPT_BRIDGE, GEMINI_LIVE }
+private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, DIGEST, ROUTINES, NUDGES, CHATGPT_BRIDGE, GEMINI_LIVE, LOCAL_TOOLS }
 
 /** Width from which the conversation list stays on screen (unfolded Fold, tablets). */
 private val WIDE = FoldLayoutPolicy.WIDE_DP.dp
@@ -728,6 +728,7 @@ private fun AppRoot(
             onOpenNudges = { screen = Screen.NUDGES },
             onOpenChatGptBridge = { screen = Screen.CHATGPT_BRIDGE },
             onOpenGeminiLive = { screen = Screen.GEMINI_LIVE },
+            onOpenLocalTools = { screen = Screen.LOCAL_TOOLS },
             onExport = { com.phoneuse.chat.ChatExport.saveToDownloads(context, AppGraph.chats) },
             countExpired = { days -> AppGraph.expiredConversations(days) },
         )
@@ -765,6 +766,12 @@ private fun AppRoot(
             }
             Screen.GEMINI_LIVE -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 com.phoneuse.ui.livevoice.GeminiLiveScreen(
+                    onBack = { screen = Screen.SETTINGS },
+                    modifier = Modifier.widthIn(max = 640.dp),
+                )
+            }
+            Screen.LOCAL_TOOLS -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                com.phoneuse.ui.tools.LocalToolsScreen(
                     onBack = { screen = Screen.SETTINGS },
                     modifier = Modifier.widthIn(max = 640.dp),
                 )

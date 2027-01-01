@@ -179,6 +179,8 @@ fun SettingsScreen(
     onOpenChatGptBridge: (() -> Unit)? = null,
     /** Full-duplex Gemini Live Audio + Cartesia + 3D companion screen (separate from turn-based voice). */
     onOpenGeminiLive: (() -> Unit)? = null,
+    /** Phase D hub: On-device LiteRT-LM, keyless Knowledge Lookup, Offline Lessons & Holo HUD. */
+    onOpenLocalTools: (() -> Unit)? = null,
     /** "대화 내보내기": writes the JSON to Downloads and returns the file name; throws when it could not. */
     onExport: suspend () -> String = { error("export unavailable") },
     /** How many conversations a retention of this many days would delete right now (asked before shortening). */
@@ -302,6 +304,14 @@ fun SettingsScreen(
                         "Gemini Live Duplex Voice (Beta)",
                         "Real-time duplex voice, Deepgram TTS & 6 companions.",
                         onClick = onOpenGeminiLive,
+                    )
+                }
+                if (onOpenLocalTools != null) {
+                    SubRow(
+                        PuIcons.Bolt,
+                        "Offline AI, Knowledge & Holo HUD",
+                        "LiteRT-LM models, keyless search & offline flashcards.",
+                        onClick = onOpenLocalTools,
                     )
                 }
                 if (onOpenChatGptBridge != null) {
@@ -439,6 +449,27 @@ fun SettingsScreen(
                     if (enable) com.phoneuse.mcpserver.McpService.start(context)
                     else com.phoneuse.mcpserver.McpService.stop(context)
                 }
+                SubRow(
+                    PuIcons.Copy,
+                    "Copy MCP Bearer token",
+                    if (mcpStatus.running) "http://127.0.0.1:${mcpStatus.port}/mcp" else "Tap to copy token for AntiGem / Claude Code",
+                    onClick = {
+                        val token = com.phoneuse.mcpserver.McpService.getOrCreateBearerToken(context)
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        val clip = android.content.ClipData.newPlainText("Luimas MCP Token", token)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            clip.description.extras = android.os.PersistableBundle().apply {
+                                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                        cm?.setPrimaryClip(clip)
+                        Toast.makeText(
+                            context,
+                            if (mcpStatus.running) "MCP token copied (127.0.0.1:${mcpStatus.port})" else "MCP token copied",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
                 SubRow(PuIcons.Phone, "Phone & apps",
                     if (scanFailed) "Tap to retry scan" else phoneCatalog?.let { "${it.packages.size} apps · Voice names and device features" } ?: "Scanning…",
                     onClick = { phoneIndexOpen = true })

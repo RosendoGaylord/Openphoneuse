@@ -153,6 +153,8 @@ fun ChatScreen(
     val home = current == null && messages.isEmpty()
     val voicePhase by com.phoneuse.voice.LiveVoiceService.phase.collectAsState()
     val voiceChat by com.phoneuse.voice.LiveVoiceService.chat.collectAsState()
+    val geminiLiveUi by com.phoneuse.livevoice.HomeGeminiLiveSession.state.collectAsState()
+    val geminiLiveActive = com.phoneuse.livevoice.HomeGeminiLiveSession.isActiveState(geminiLiveUi)
     var showBoard by rememberSaveable(homeSession) { mutableStateOf(false) }
     LaunchedEffect(voicePhase, active, voiceChat) {
         val target = voiceChat
@@ -183,6 +185,11 @@ fun ChatScreen(
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
+        if (geminiLiveActive && pending.isEmpty() && com.phoneuse.livevoice.HomeGeminiLiveSession.sendText(t)) {
+            onInput(TextFieldValue(""))
+            attachOpen = false
+            return
+        }
         when {
             vm.send(t) -> {
                 onInput(TextFieldValue(""))
@@ -323,7 +330,7 @@ fun ChatScreen(
             ) {
                 AttachSheet(attach)
             }
-            if (!progress && (voicePhase.isNotEmpty() ||
+            if (!progress && (voicePhase.isNotEmpty() || geminiLiveActive ||
                     (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy()))) {
                 LiveVoiceBar(
                     current, voicePhase,
@@ -338,6 +345,7 @@ fun ChatScreen(
                 onValueChange = onInput,
                 onAppendSpeech = onAppendSpeech,
                 placeholder = when {
+                    geminiLiveActive -> "Type into active Gemini Live call"
                     card is ChatCard.Confirm -> tr("Say here if you want it different", "다르게 하려면 여기에 말해요")
                     card is ChatCard.Ask -> tr("You can type another answer", "다른 답을 써도 돼요")
                     progress && runningHere -> tr("Instruct differently", "다르게 지시")
