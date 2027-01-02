@@ -14,6 +14,8 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.phoneuse.BuildConfig
 import com.phoneuse.overlay.AgentPhase
+import com.phoneuse.overlay.FloatingCompanionManager
+import com.phoneuse.overlay.LuimasCursorManager
 import com.phoneuse.overlay.OverlayManager
 import com.phoneuse.overlay.OverlayUserGate
 import com.phoneuse.risk.RiskCategory
@@ -58,6 +60,10 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         routineWatcher?.stop()
         routineWatcher = RoutineDeviceWatcher(this).also { it.start() }
         refreshIgnoredWindows()
+        LuimasCursorManager.attach(this)
+        if (com.phoneuse.livevoice.LiveVoicePrefs(this).floatingCompanionEnabled) {
+            FloatingCompanionManager.show(this)
+        }
         islandGeneration.value = connections.incrementAndGet()
     }
 
@@ -153,6 +159,8 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     private fun clear() {
+        LuimasCursorManager.detach()
+        FloatingCompanionManager.hide()
         overlay?.destroy()
         overlay = null
         controller.overlay = null

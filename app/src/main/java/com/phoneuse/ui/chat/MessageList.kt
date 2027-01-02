@@ -131,7 +131,6 @@ fun MessageList(
     val onCardAction = rememberCardActionRunner(onCardPrompt)
     // Prompt buttons work only on the newest card of their kind (CardStaleness).
     val superseded = remember(messages) { com.phoneuse.cards.CardStaleness.superseded(messages) }
-    val diagnosticControls = com.phoneuse.chat.diagnosticsEnabled(androidx.compose.ui.platform.LocalContext.current)
     val rows = remember(messages, live) { messageRows(messages, live) }
     LazyColumn(
         modifier = modifier,
@@ -149,8 +148,7 @@ fun MessageList(
                     val steps = m?.steps ?: liveSteps
                     // The runner may clear its live rows before the database publishes the saved reply.
                     val panelState = rememberSaveableStateHolder()
-                    if (steps.isNotEmpty()) panelState.SaveableStateProvider("steps") { StepsPanel(steps, live = m == null, diagnosticControls) }
-                    if (diagnosticControls && m != null) RunExportButton(messages, m)
+                    if (steps.isNotEmpty()) panelState.SaveableStateProvider("steps") { StepsPanel(steps, live = m == null, false) }
                     if (m == null) LiveAnswer(streaming, liveWebSearch)
                     else AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
                 }

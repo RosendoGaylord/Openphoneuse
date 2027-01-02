@@ -51,6 +51,10 @@ interface DeviceController {
     fun planTwoFingerSwipe(x1: Int, y1: Int, x2: Int, y2: Int): TwoFingerGesture? = null
     suspend fun executeTwoFinger(plan: TwoFingerGesture, durationMs: Long): Boolean = false
     suspend fun setText(node: UiNode, text: String): Boolean
+
+    /** Called ONLY after explicit 2-step user confirmation when Settings -> Passwords 2-step mode is enabled. */
+    suspend fun setTextAllowingPassword(node: UiNode, text: String): Boolean = setText(node, text)
+
     suspend fun imeEnter(node: UiNode): Boolean
 
     /** direction: "up"|"down"|"left"|"right". A null node swipes across the screen center. */

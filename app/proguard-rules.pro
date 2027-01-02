@@ -27,3 +27,12 @@
 # Optional Shizuku API & provider.
 -keep class rikka.shizuku.** { *; }
 -dontwarn rikka.shizuku.**
+
+# Phase C/D: ML Kit OCR/Segmentation, LiteRT-LM, and Holo HUD WebView JS bridge.
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

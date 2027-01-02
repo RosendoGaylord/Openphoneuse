@@ -91,8 +91,10 @@ class PhoneUseNotificationListener : NotificationListenerService() {
         val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))
             ?.toString()?.trim().orEmpty()
         if (title.isEmpty() && text.isEmpty()) return null
-        // One-time codes are masked before they are stored, so they never reach the disk or the model.
+        // Capture OTP strictly into RAM-only LocalOtpVault (zero disk, zero server upload),
+        // then mask codes before anything is stored or reaches the model.
         val both = title + "\n" + text
+        com.phoneuse.security.LocalOtpVault.storeFromNotification(both, sbn.packageName, sbn.postTime)
         return StoredNotification(
             key = sbn.key,
             packageName = sbn.packageName,

@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -417,10 +418,28 @@ private fun WidgetSurface(
     Box(modifier.then(accessible).then(border)) {
         Box(Modifier.fillMaxSize().then(if (editing) Modifier.clearAndSetSemantics {} else Modifier)) {
             if (tile != null) TodayTileFace(tile, if (editing) null else actions, face.width, face.height, Modifier.fillMaxSize())
-            else Column(Modifier.fillMaxSize().clip(shape).background(colors.panelFill)
-                .border(1.dp, colors.line, shape).padding(14.dp)) {
-                Text(name, fontSize = 14.sp, color = colors.text)
-                Text(noData, fontSize = 12.sp, color = colors.textSub)
+            else Column(
+                Modifier.fillMaxSize().clip(shape)
+                    .background(colors.surface.copy(alpha = if (colors.dark) 0.72f else 0.92f))
+                    .border(1.dp, colors.accentBorder.copy(alpha = if (colors.dark) 0.30f else 0.42f), shape)
+                    .hudCornerTicks(colors.accent.copy(alpha = 0.45f))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    name.uppercase(),
+                    style = com.phoneuse.ui.theme.MonoStyle,
+                    fontSize = 10.5.sp,
+                    letterSpacing = 1.0.sp,
+                    color = colors.accentText.copy(alpha = 0.85f),
+                )
+                Text(
+                    tr("STANDBY · NO DATA", "대기 · 정보 없음"),
+                    style = com.phoneuse.ui.theme.MonoStyle,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.7.sp,
+                    color = colors.textSub.copy(alpha = 0.72f),
+                )
             }
         }
     }

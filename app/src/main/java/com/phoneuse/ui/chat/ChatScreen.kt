@@ -8,7 +8,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -120,6 +122,8 @@ fun ChatScreen(
     layout: ChatPaneLayout = ChatPaneLayout.NORMAL,
     /** Board Digest, from the home notification tile. */
     onOpenDigest: () -> Unit = {},
+    /** Opens the full-duplex Gemini Live (gemini-3.8-live) voice screen from Home Start voice. */
+    onOpenGeminiLive: (() -> Unit)? = null,
     /** Scroll position and attach sheet; held by the caller so they survive flex mode, where no chat is drawn. */
     paneState: ChatPaneState = remember { ChatPaneState() },
 ) {
@@ -151,6 +155,8 @@ fun ChatScreen(
     val home = current == null && messages.isEmpty()
     val voicePhase by com.phoneuse.voice.LiveVoiceService.phase.collectAsState()
     val voiceChat by com.phoneuse.voice.LiveVoiceService.chat.collectAsState()
+    val geminiLiveUi by com.phoneuse.livevoice.HomeGeminiLiveSession.state.collectAsState()
+    val geminiLiveActive = com.phoneuse.livevoice.HomeGeminiLiveSession.isActiveState(geminiLiveUi)
     var showBoard by rememberSaveable(homeSession) { mutableStateOf(false) }
     LaunchedEffect(voicePhase, active, voiceChat) {
         val target = voiceChat
@@ -181,6 +187,11 @@ fun ChatScreen(
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
+        if (geminiLiveActive && pending.isEmpty() && com.phoneuse.livevoice.HomeGeminiLiveSession.sendText(t)) {
+            onInput(TextFieldValue(""))
+            attachOpen = false
+            return
+        }
         when {
             vm.send(t) -> {
                 onInput(TextFieldValue(""))
@@ -194,7 +205,40 @@ fun ChatScreen(
     }
 
     val progress = layout == ChatPaneLayout.PROGRESS
-    Column(modifier.fillMaxSize().background(c.pageWash)) {
+    val coreConfig by com.phoneuse.livevoice.LiveVoicePrefs.coreConfigFlow.collectAsState()
+    LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
+    val activeHomeVoice = home && !showBoard && (geminiLiveActive || voicePhase.isNotEmpty())
+    val themedHome = home && !showBoard && c.dark
+    val themedDashboard = home && showBoard && c.dark
+    val useHomeVoiceStage = home && !showBoard && (
+        activeHomeVoice || (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy())
+    )
+    val homeBgColor = androidx.compose.ui.graphics.Color(coreConfig.stageBgColorLong)
+    val homeAccent = androidx.compose.ui.graphics.Color(coreConfig.accentHex)
+    Box(
+        modifier
+            .fillMaxSize()
+            .then(
+                if (activeHomeVoice || themedHome || themedDashboard) Modifier.background(homeBgColor)
+                else Modifier.background(c.pageWash),
+            ),
+    ) {
+    if (activeHomeVoice || themedHome) {
+        LuimasHudBackdrop(
+            bgColor = homeBgColor,
+            accentColor = homeAccent,
+            modifier = Modifier.fillMaxSize(),
+            ambientPulses = true,
+        )
+    } else if (themedDashboard) {
+        LuimasHudBackdrop(
+            bgColor = homeBgColor,
+            accentColor = homeAccent,
+            modifier = Modifier.fillMaxSize(),
+            ambientPulses = false,
+        )
+    }
+    Column(Modifier.fillMaxSize()) {
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
@@ -202,15 +246,29 @@ fun ChatScreen(
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (home && !showBoard) {
+            if (useHomeVoiceStage) {
+                HomeVoiceStage(
+                    current = current,
+                    phase = voicePhase,
+                    available = !running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy(),
+                    onShowDashboard = { showBoard = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (home && !showBoard) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Luimas", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
                     Text("Your Voice. Your Control.", color = c.textSub, fontSize = 15.sp)
-                    Text("Show dashboard", modifier = Modifier.clip(RoundedCornerShape(24.dp))
-                        .background(c.accentSoft).clickable { showBoard = true }
-                        .padding(horizontal = 20.dp, vertical = 14.dp), color = c.accentText)
+                    Text(
+                        "Show dashboard",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(if (themedHome) homeAccent.copy(alpha = 0.16f) else c.accentSoft)
+                            .clickable { showBoard = true }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        color = if (themedHome) homeAccent else c.accentText,
+                    )
                 }
             } else if (home) {
                 val notifications = remember { NotificationStore.get(context) }
@@ -262,6 +320,12 @@ fun ChatScreen(
                         nudgeLog = nudgeLog,
                         onNudgeAction = { sent, action -> runNudgeAction(context, sent.dedupeKey, action) { vm.startCardPrompt(it) } },
                         onNudgeClose = { proactive.ignored(it.dedupeKey) },
+                        onShowVoice = {
+                            editingToday = false
+                            showBoard = false
+                        },
+                        onOpenDigest = onOpenDigest,
+                        voiceActive = voicePhase.isNotEmpty() || geminiLiveActive,
                     )
                 }
             } else {
@@ -321,12 +385,13 @@ fun ChatScreen(
             ) {
                 AttachSheet(attach)
             }
-            if (!progress && (voicePhase.isNotEmpty() ||
+            if (!useHomeVoiceStage && !progress && (voicePhase.isNotEmpty() || geminiLiveActive ||
                     (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy()))) {
                 LiveVoiceBar(
                     current, voicePhase,
                     available = !running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy(),
                     large = home && !showBoard && anyCard == null && !attachOpen && pending.isEmpty(),
+                    onOpenGeminiLive = onOpenGeminiLive,
                 )
             }
             Composer(
@@ -335,6 +400,7 @@ fun ChatScreen(
                 onValueChange = onInput,
                 onAppendSpeech = onAppendSpeech,
                 placeholder = when {
+                    geminiLiveActive -> "Type into active Gemini Live call"
                     card is ChatCard.Confirm -> tr("Say here if you want it different", "다르게 하려면 여기에 말해요")
                     card is ChatCard.Ask -> tr("You can type another answer", "다른 답을 써도 돼요")
                     progress && runningHere -> tr("Instruct differently", "다르게 지시")
@@ -354,6 +420,7 @@ fun ChatScreen(
                 hasAttachments = pending.isNotEmpty(),
             )
         }
+    }
     }
 }
 
@@ -377,13 +444,15 @@ private fun TopBar(
                 Modifier
                     .height(40.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(c.panelFill)
+                    .background(c.surface.copy(alpha = if (c.dark) 0.72f else 0.94f))
+                    .border(1.dp, c.accentBorder.copy(alpha = if (c.dark) 0.48f else 0.58f), RoundedCornerShape(20.dp))
                     .clickable(role = Role.Button, onClick = onModelChip)
                     .semantics { contentDescription = tr("Model: ${modelDisplayName(model)}${if (fast) ", fast mode" else ""}. Change", "모델: ${modelDisplayName(model)}${if (fast) ", 빠른 모드" else ""}. 바꾸기") }
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(c.accent))
                 Text(
                     modelChipName(model),
                     fontSize = 14.sp,
@@ -394,7 +463,7 @@ private fun TopBar(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (fast) FastTag()
-                Icon(PuIcons.ChevronDown, null, tint = c.textSub, modifier = Modifier.size(14.dp))
+                Icon(PuIcons.ChevronDown, null, tint = c.accentText, modifier = Modifier.size(14.dp))
             }
         }
         IconBtn(PuIcons.Plus, tr("New chat", "새 대화"), onNewChat)
@@ -438,6 +507,7 @@ private fun OtherRunBanner(asking: Boolean, onShow: () -> Unit) {
             .fillMaxWidth()
             .clip(shape)
             .background(c.liveBg)
+            .border(1.dp, c.liveBorder, shape)
             .clickable(role = Role.Button, onClick = onShow)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

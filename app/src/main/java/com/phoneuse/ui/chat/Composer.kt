@@ -86,9 +86,9 @@ fun Composer(
     val shape = RoundedCornerShape(28.dp)
     val border by animateColorAsState(
         when {
-            listening -> c.accentBorder
+            listening -> c.accent
             running -> c.accentBorder
-            else -> c.inputBorder
+            else -> c.accentBorder.copy(alpha = if (c.dark) 0.42f else 0.52f)
         },
         label = "composerBorder",
     )
@@ -96,7 +96,7 @@ fun Composer(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(c.panelFill)
+            .background(c.sunken.copy(alpha = if (c.dark) 0.80f else 0.96f))
             .border(1.dp, border, shape)
             .padding(5.dp),
     ) {
@@ -156,7 +156,8 @@ private fun AttachButton(open: Boolean, onClick: () -> Unit) {
         Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(if (open) c.primary else c.bg)
+            .background(if (open) c.primary else c.surface.copy(alpha = if (c.dark) 0.82f else 1f))
+            .border(1.dp, if (open) c.accent else c.line.copy(alpha = 0.8f), CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = if (open) tr("Close attachments", "첨부 닫기") else tr("Attach screen, photo or file", "화면, 사진, 파일 첨부") },
         contentAlignment = Alignment.Center,

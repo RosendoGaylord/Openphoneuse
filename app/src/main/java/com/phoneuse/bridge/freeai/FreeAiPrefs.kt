@@ -1,17 +1,19 @@
 package com.phoneuse.bridge.freeai
 
 import android.content.Context
+import com.phoneuse.security.KeystoreSecretBox
 
 /**
  * Isolated preferences store for the optional Phase 3.0 FreeAi background worker provider.
  * Kept completely separate from Luimas's original SettingsStore and ChatGPT BridgePrefs.
  *
  * Privacy note: FreeAi talks to a third-party online service (https://www.yiaho.com) through
- * the user's own Termux Chromium worker. Auth tokens are stored in MODE_PRIVATE prefs and
- * MUST NEVER be written to diagnostic logs.
+ * the user's own Termux Chromium worker. Auth tokens are encrypted at rest via AndroidKeyStore
+ * [KeystoreSecretBox] in MODE_PRIVATE prefs and MUST NEVER be written to diagnostic logs.
  */
 class FreeAiPrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val secrets = KeystoreSecretBox()
 
     var enabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, false)
@@ -26,9 +28,21 @@ class FreeAiPrefs(context: Context) {
         }
 
     var authToken: String
-        get() = prefs.getString(KEY_TOKEN, "").orEmpty()
+        get() {
+            val raw = prefs.getString(KEY_TOKEN, "").orEmpty()
+            if (raw.isEmpty()) return ""
+            secrets.open(raw)?.let { return it }
+            // Seamless one-time migration from legacy plaintext token
+            if (!raw.startsWith("v1:")) {
+                prefs.edit().putString(KEY_TOKEN, secrets.seal(raw)).apply()
+                return raw
+            }
+            return ""
+        }
         set(value) {
-            prefs.edit().putString(KEY_TOKEN, value.trim()).apply()
+            val trimmed = value.trim()
+            val stored = if (trimmed.isEmpty()) "" else secrets.seal(trimmed)
+            prefs.edit().putString(KEY_TOKEN, stored).apply()
         }
 
     var selectedModel: String

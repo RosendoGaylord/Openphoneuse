@@ -42,8 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,20 +53,11 @@ import com.phoneuse.bridge.BridgeConstants
 import com.phoneuse.bridge.BridgeEventLog
 import com.phoneuse.bridge.BridgeGraph
 import com.phoneuse.bridge.BridgePrefs
-import com.phoneuse.bridge.DiagnosticStatus
-import com.phoneuse.bridge.DiagnosticTestId
-import com.phoneuse.bridge.Phase2TestTask
-import com.phoneuse.bridge.PrototypeTask
-import com.phoneuse.bridge.RoundTripStage
 import com.phoneuse.bridge.ShizukuState
-import com.phoneuse.bridge.StageStatus
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.voice.VoiceRecognizer
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private val VOICE_LANG_CHOICES = listOf(
     "en-IN" to "EN-IN",
@@ -93,17 +82,13 @@ fun ChatGPTBridgeScreen(
 
     val a11yConnected by PhoneUseAccessibilityService.connected.collectAsState()
     val shizukuStatus by graph.shizukuManager.status.collectAsState()
-    val testResults by graph.bridge.diagnosticResults.collectAsState()
-    val stageReports by graph.bridge.stageReports.collectAsState()
     val loopSnap by graph.autonomousLoop.snapshot.collectAsState()
     val logs by BridgeEventLog.flow.collectAsState()
 
     var chatGptInfo by remember { mutableStateOf(graph.bridge.queryChatGPTPackage()) }
     var busyLabel by remember { mutableStateOf<String?>(null) }
     var emergencyStopped by remember { mutableStateOf(graph.securityManager.isEmergencyStopped) }
-    var safeTestText by remember { mutableStateOf("") }
     var shizukuProbeOutput by remember { mutableStateOf("") }
-    var sendFeedbackToChatGpt by remember { mutableStateOf(false) }
 
     var dedicatedConvInput by remember { mutableStateOf(graph.prefs.dedicatedConversationId) }
     var goalInput by remember { mutableStateOf("") }
@@ -113,8 +98,6 @@ fun ChatGPTBridgeScreen(
     var executionMode by remember { mutableStateOf(graph.prefs.executionMode) }
     var voicePartial by remember { mutableStateOf("") }
     var isListening by remember { mutableStateOf(false) }
-
-    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.ROOT) }
 
     val recognizer = remember(context) {
         VoiceRecognizer(
@@ -151,7 +134,7 @@ fun ChatGPTBridgeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(c.pageWash)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -451,254 +434,6 @@ fun ChatGPTBridgeScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Safe Local Test Field
-        SectionTitle("Safe Local Test Field (Task C / Task 4)")
-        CardBox {
-            OutlinedTextField(
-                value = safeTestText,
-                onValueChange = { safeTestText = it },
-                label = { Text("Safe test field") },
-                placeholder = { Text("Non-sensitive text for typing verification") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Safe test field" },
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Round-Trip Stage Breakdown & Manual-Send Diagnostic Mode
-        SectionTitle("Round-Trip Stages & Manual-Send Mode")
-        CardBox {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        busyLabel = "Manual-Send Mode"
-                        Toast.makeText(context, "Opening ChatGPT — press Send manually after probe is inserted", Toast.LENGTH_LONG).show()
-                        scope.launch {
-                            val res = graph.bridge.runManualSendDiagnostic()
-                            Toast.makeText(context, "${res.status}: ${res.summary}", Toast.LENGTH_LONG).show()
-                            busyLabel = null
-                        }
-                    },
-                    enabled = busyLabel == null && !emergencyStopped,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Manual Send Mode", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = {
-                        busyLabel = "Observe Reply Only"
-                        scope.launch {
-                            val res = graph.bridge.observeOnlyManualResponse()
-                            Toast.makeText(context, "${res.status}: ${res.summary}", Toast.LENGTH_LONG).show()
-                            busyLabel = null
-                        }
-                    },
-                    enabled = busyLabel == null && !emergencyStopped,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Observe Reply", fontSize = 12.sp, color = c.text)
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = {
-                    busyLabel = "Live Tree Dump"
-                    scope.launch {
-                        graph.bridge.captureChatGPTLiveComparison(launchIfNeeded = true)
-                        Toast.makeText(context, "Live tree dump added to Diagnostic Logs", Toast.LENGTH_LONG).show()
-                        busyLabel = null
-                    }
-                },
-                enabled = busyLabel == null && !emergencyStopped,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Capture Live ChatGPT Tree (A11y + Shizuku)", fontSize = 12.sp, color = c.text)
-            }
-            Spacer(Modifier.height(8.dp))
-            for (stage in RoundTripStage.entries) {
-                val report = stageReports[stage]
-                val st = report?.status ?: StageStatus.PENDING
-                val stColor = when (st) {
-                    StageStatus.PASS -> Color(0xFF1E8E3E)
-                    StageStatus.FAIL -> c.danger
-                    StageStatus.RUNNING -> Color(0xFF1A73E8)
-                    StageStatus.BLOCKED -> Color(0xFFB06000)
-                    StageStatus.PENDING, StageStatus.SKIPPED -> c.textSub
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stage.label, color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(report?.summary ?: "Not run", color = c.textSub, fontSize = 11.sp)
-                    }
-                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(stColor.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                        Text(st.name, color = stColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Communication Tester (T01–T12) with Orchestration
-        SectionTitle("Communication Tester (T01–T12)")
-        CardBox {
-            Button(
-                onClick = {
-                    busyLabel = "Orchestrated T01–T07, T12"
-                    scope.launch {
-                        val runId = graph.bridge.runOrchestratedDiagnostics(returnWhenDone = true)
-                        Toast.makeText(context, "Orchestrated run $runId complete", Toast.LENGTH_SHORT).show()
-                        busyLabel = null
-                    }
-                },
-                enabled = busyLabel == null && !emergencyStopped,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Run Orchestrated (→ ChatGPT → Return)", fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        busyLabel = "Read-only T01–T07, T12"
-                        scope.launch {
-                            graph.bridge.runReadOnlyDiagnostics()
-                            busyLabel = null
-                        }
-                    },
-                    enabled = busyLabel == null && !emergencyStopped,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Run Here", fontSize = 12.sp, color = c.text)
-                }
-                OutlinedButton(
-                    onClick = {
-                        busyLabel = "T11 Round Trip"
-                        scope.launch {
-                            graph.bridge.runSingleTest(DiagnosticTestId.T11)
-                            busyLabel = null
-                        }
-                    },
-                    enabled = busyLabel == null && !emergencyStopped,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Run T11 Trip", fontSize = 12.sp, color = c.text)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            for (id in DiagnosticTestId.entries) {
-                val r = testResults[id]
-                val status = r?.status ?: DiagnosticStatus.NOT_TESTED
-                val badgeColor = when (status) {
-                    DiagnosticStatus.PASS -> Color(0xFF1E8E3E)
-                    DiagnosticStatus.FAIL -> c.danger
-                    DiagnosticStatus.BLOCKED -> Color(0xFFB06000)
-                    DiagnosticStatus.NOT_TESTED -> c.textSub
-                }
-                val ts = r?.timestampMs?.let { synchronized(timeFmt) { timeFmt.format(Date(it)) } }.orEmpty()
-                val runMeta = r?.testRunId?.let { " · $it @ $ts" } ?: ""
-                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${id.code} · ${id.title}", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("${r?.summary ?: "Not run yet"}$runMeta", color = c.textSub, fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(badgeColor.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                        Text(status.name.replace('_', ' '), color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(
-                        onClick = {
-                            busyLabel = id.code
-                            scope.launch {
-                                graph.bridge.runSingleTest(id)
-                                busyLabel = null
-                            }
-                        },
-                        enabled = busyLabel == null && !emergencyStopped,
-                    ) {
-                        Text("Run", fontSize = 11.sp, color = c.accentText)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Phase 2 Real-World Prototype Tests (A–G)
-        SectionTitle("Phase 2 Real-World Tasks (A–G)")
-        CardBox {
-            for (task in Phase2TestTask.entries) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${task.code}. ${task.title}", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(task.description, color = c.textSub, fontSize = 11.sp)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            busyLabel = "Task ${task.code}"
-                            scope.launch {
-                                val res = graph.prototypeRunner.executePhase2(
-                                    task = task,
-                                    safeFieldWriter = if (task == Phase2TestTask.C_SAFE_LOCAL_TEXT) {
-                                        { value -> safeTestText = value; safeTestText == value }
-                                    } else null,
-                                )
-                                Toast.makeText(context, "${res.status}: ${res.result}", Toast.LENGTH_LONG).show()
-                                busyLabel = null
-                            }
-                        },
-                        enabled = busyLabel == null && !emergencyStopped,
-                    ) {
-                        Text("Run", fontSize = 12.sp, color = c.text)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Phase 1 Prototype Tasks (1–6) preserved
-        SectionTitle("Phase 1 Prototype Tasks (1–6)")
-        CardBox {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Insert result back into ChatGPT", color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Switch(checked = sendFeedbackToChatGpt, onCheckedChange = { sendFeedbackToChatGpt = it })
-            }
-            Spacer(Modifier.height(6.dp))
-            for (task in PrototypeTask.entries) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${task.number}. ${task.title}", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(task.description, color = c.textSub, fontSize = 11.sp)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            busyLabel = task.title
-                            scope.launch {
-                                val res = graph.prototypeRunner.execute(
-                                    task = task,
-                                    sendToChatGPT = sendFeedbackToChatGpt,
-                                    safeFieldWriter = if (task == PrototypeTask.SAFE_TYPE) {
-                                        { value -> safeTestText = value; safeTestText == value }
-                                    } else null,
-                                )
-                                Toast.makeText(context, "${res.status}: ${res.result}", Toast.LENGTH_LONG).show()
-                                busyLabel = null
-                            }
-                        },
-                        enabled = busyLabel == null && !emergencyStopped,
-                    ) {
-                        Text("Run", fontSize = 12.sp, color = c.text)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
         // Diagnostic Logs
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("Diagnostic Logs (${logs.size})")
@@ -737,9 +472,6 @@ fun ChatGPTBridgeScreen(
                 graph.prefs.executionMode = it
             },
         )
-
-        Spacer(Modifier.height(12.dp))
-        TerminalDiagnosticsCard(graph = graph, shizukuStatus = shizukuStatus)
 
         Spacer(Modifier.height(12.dp))
         Text(

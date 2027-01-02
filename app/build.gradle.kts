@@ -67,6 +67,8 @@ android {
     // Compressed dex keeps the download small enough to attach to an email (about 75MB uncompressed).
     packaging {
         dex { useLegacyPackaging = true }
+        // Keep base APK lean: liblitertlm_jni.so is downloaded dynamically & SHA-256-verified by LocalModelManager.
+        jniLibs { excludes += "**/liblitertlm_jni.so" }
     }
     buildFeatures {
         compose = true
@@ -147,6 +149,12 @@ dependencies {
     // Optional Shizuku IPC backend (non-root ADB shell; app continues working without Shizuku).
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // On-device offline ML Kit OCR (Latin + Devanagari) & Subject Segmentation.
+    implementation(libs.mlkit.ocr.latin)
+    implementation(libs.mlkit.ocr.devanagari)
+    implementation(libs.mlkit.subject.segment)
+    // On-device LiteRT-LM (native .so excluded above & downloaded on demand with SHA-256 pin).
+    implementation(libs.litertlm.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

@@ -175,8 +175,12 @@ fun SettingsScreen(
     onOpenDigest: () -> Unit = {},
     /** Board NudgeSettings (알아서 챙기기). */
     onOpenNudges: () -> Unit = {},
-    /** Experimental ChatGPT Android communication bridge & Shizuku diagnostics. */
+    /** Experimental ChatGPT Android communication bridge & Shizuku backend. */
     onOpenChatGptBridge: (() -> Unit)? = null,
+    /** Full-duplex Gemini Live Audio + Cartesia + 3D companion screen (separate from turn-based voice). */
+    onOpenGeminiLive: (() -> Unit)? = null,
+    /** Phase D hub: On-device LiteRT-LM, keyless Knowledge Lookup, Offline Lessons & Holo HUD. */
+    onOpenLocalTools: (() -> Unit)? = null,
     /** "대화 내보내기": writes the JSON to Downloads and returns the file name; throws when it could not. */
     onExport: suspend () -> String = { error("export unavailable") },
     /** How many conversations a retention of this many days would delete right now (asked before shortening). */
@@ -217,12 +221,14 @@ fun SettingsScreen(
     var permissionsOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
-    var diagnosticControls by remember { mutableStateOf(com.phoneuse.chat.diagnosticsEnabled(context)) }
     // A shorter retention that would delete conversations at once: (days, how many) until confirmed.
     var shorten by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val modelAuto by settings.modelAuto.collectAsState(true)
     val retention by settings.retentionDays.collectAsState(0)
     val confirmSend by settings.confirmSend.collectAsState(true)
+    val twoStepPayments by settings.twoStepPayments.collectAsState(false)
+    val twoStepPasswords by settings.twoStepPasswords.collectAsState(false)
+    val twoStepDelete by settings.twoStepDelete.collectAsState(false)
     val riskJudge by settings.riskJudge.collectAsState(true)
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(SettingsStore.DEFAULT_ASSIST_ACTION)
@@ -292,6 +298,166 @@ fun SettingsScreen(
                     memory.personalization.about.trim().ifEmpty { tr("Job, where you live, interests", "직업, 사는 곳, 관심사") },
                     onClick = { aboutDialog = true },
                 )
+                if (onOpenGeminiLive != null) {
+                    SubRow(
+                        PuIcons.Mic,
+                        "Gemini Live Duplex Voice (Beta)",
+                        "Real-time duplex voice, Deepgram TTS & 6 companions.",
+                        onClick = onOpenGeminiLive,
+                    )
+                }
+                if (onOpenLocalTools != null) {
+                    SubRow(
+                        PuIcons.Bolt,
+                        "Offline AI, Knowledge & Holo HUD",
+                        "LiteRT-LM models, keyless search & offline flashcards.",
+                        onClick = onOpenLocalTools,
+                    )
+                }
+                if (onOpenChatGptBridge != null) {
+                    SubRow(
+                        PuIcons.Screen,
+                        "ChatGPT Bridge (Experimental)",
+                        "Official ChatGPT app bridge & Shizuku backend.",
+                        onClick = onOpenChatGptBridge,
+                    )
+                }
+            }
+
+            Section(tr("Phone control", "폰 조작"), PuIcons.Phone)
+            Group {
+                SwitchRow(PuIcons.Card,
+                    "Payments & transfers (AI 2-step)",
+                    if (twoStepPayments) "On: AI asks Yes/No, then Final Confirm before paying." else "Off: Always asks before payments and transfers.",
+                    twoStepPayments,
+                    first = true,
+                ) { v -> scope.launch { settings.setTwoStepPayments(v) } }
+                SwitchRow(PuIcons.Lock,
+                    "Passwords & PINs (AI 2-step)",
+                    if (twoStepPasswords) "On: AI asks Yes/No, then Final Confirm before entering passwords." else "Off: You enter passwords yourself.",
+                    twoStepPasswords,
+                ) { v -> scope.launch { settings.setTwoStepPasswords(v) } }
+                SwitchRow(PuIcons.Trash,
+                    "Deleting items (AI 2-step)",
+                    if (twoStepDelete) "On: AI asks Yes/No, then Final Confirm before deleting." else "Off: Always asks before deleting.",
+                    twoStepDelete,
+                ) { v -> scope.launch { settings.setTwoStepDelete(v) } }
+                SwitchRow(PuIcons.Send,
+                    tr("Confirm before sending messages", "메시지 보내기 전 확인"),
+                    tr("Asks before sending messages or mail, calling, posting, or changing alarms and wallpaper. A call, alarm or timer you asked for yourself, or a text you dictated word for word, goes ahead without asking. Off: still confirms in tasks that read SMS or outside content", "메시지·메일·전화·게시, 알람·배경화면을 바꾸기 전에 물어봐요. 직접 요청한 전화·알람·타이머와 내용까지 그대로 불러 준 문자는 묻지 않고 진행해요. 꺼도 문자(SMS)나 외부 내용을 읽은 작업에서는 확인해요"),
+                    confirmSend,
+                ) { v -> scope.launch { settings.setConfirmSend(v) } }
+                SwitchRow(PuIcons.Lock,
+                    tr("AI safety check", "AI 안전 검사"),
+                    tr("The AI judges from the screen whether a step pays, sends or deletes, and asks you then. Off: keyword checks only", "AI가 조작하면서 화면을 보고 결제·전송·삭제인지 직접 판단해 그때 확인을 받아요. 끄면 키워드 검사만 해요"),
+                    riskJudge,
+                ) { v -> scope.launch { settings.setRiskJudge(v) } }
+                ValueRow(PuIcons.Phone, tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
+                ValueRow(PuIcons.Bolt, tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
+                val cursorPrefs = remember(context) { com.phoneuse.livevoice.LiveVoicePrefs(context) }
+                var aiCursorEnabled by remember { mutableStateOf(cursorPrefs.showAiMouseCursor) }
+                SwitchRow(
+                    PuIcons.Screen,
+                    "AI mouse pointer",
+                    "Animated cursor arrow with click ripple during taps & swipes",
+                    aiCursorEnabled,
+                ) { enabled ->
+                    aiCursorEnabled = enabled
+                    com.phoneuse.overlay.LuimasCursorManager.setEnabled(context, enabled)
+                }
+            }
+
+            Section("Voice and speech", PuIcons.Mic)
+            Group {
+                ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE }, first = true)
+                val tinyCodes = com.phoneuse.tinyasr.TinyAsrPrefs.installedCodes(context)
+                val tinyOn = com.phoneuse.tinyasr.TinyAsrPrefs.isEnabled(context) && tinyCodes.isNotEmpty()
+                SubRow(PuIcons.Mic, "Speech recognition",
+                    speechLocale(selectedVoiceTag) +
+                        (if (deviceOnly) " · On-device only" else " · Automatic") +
+                        (if (tinyOn) " · TinyASR (${tinyCodes.sorted().joinToString("/")})" else ""),
+                    onClick = { recognitionOpen = true })
+                ValueRow(PuIcons.Calendar, tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
+                ValueRow(PuIcons.Bolt, "Speech speed", rate.toString() + "×", onClick = {
+                    rate = when (rate) { 1f -> 1.15f; 1.15f -> 1.3f; 1.3f -> .85f; else -> 1f }
+                    voiceOptions.edit().putFloat("rate", rate).apply()
+                })
+                ValueRow(PuIcons.Lines, "Voice pitch", pitch.toString() + "×", onClick = {
+                    pitch = when (pitch) { 1f -> 1.1f; 1.1f -> 1.2f; 1.2f -> .9f; else -> 1f }
+                    voiceOptions.edit().putFloat("pitch", pitch).apply()
+                })
+                SubRow(PuIcons.Mic, "Voice Studio", "System voice or optional offline natural voices", onClick = { voiceStudio = true })
+                val homeLivePrefs = remember(context) { com.phoneuse.livevoice.LiveVoicePrefs(context) }
+                var homeGeminiLive by remember { mutableStateOf(homeLivePrefs.useGeminiLiveForHomeVoice) }
+                SwitchRow(
+                    PuIcons.Mic,
+                    "Use Gemini Live for Start voice",
+                    "Launches gemini-3.8-live & Deepgram hybrid from Home (OFF = Classic voice)",
+                    homeGeminiLive,
+                ) { enabled ->
+                    homeGeminiLive = enabled
+                    homeLivePrefs.useGeminiLiveForHomeVoice = enabled
+                }
+                SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
+                com.phoneuse.voice.AlarmVoiceSetting { enabled, change ->
+                    SwitchRow(PuIcons.Check, tr("Voice approval for alarms", "알람 음성 승인"),
+                        tr("Say “approve alarm” or “cancel” offline on speaker.",
+                            "알람을 읽고 5초간 ‘알람 승인’ 또는 ‘취소’를 들어요."), enabled, onChange = change)
+                }
+                com.phoneuse.voice.AlarmVoiceSetting(key = "workflow") { enabled, change ->
+                    SwitchRow(PuIcons.Mic, "Voice approval for email and AI help",
+                        "Say confirm email, approve help, or cancel offline.",
+                        enabled, onChange = change)
+                }
+                SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
+            }
+
+            Section("Display", PuIcons.Screen)
+            Group {
+                ValueRow(PuIcons.Screen, tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
+                ValueRow(PuIcons.Lines, tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
+                ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
+                val displayLivePrefs = remember(context) { com.phoneuse.livevoice.LiveVoicePrefs(context) }
+                LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
+                val coreCfg by com.phoneuse.livevoice.LiveVoicePrefs.coreConfigFlow.collectAsState()
+                ValueRow(
+                    PuIcons.Screen,
+                    "Voice core style",
+                    if (coreCfg.model == "ember") "Aether Ember" else "Aether Prism",
+                    onClick = {
+                        val next = if (coreCfg.model == "ember") "prism" else "ember"
+                        displayLivePrefs.aetherCoreModel = next
+                        displayLivePrefs.companionId = "aether_$next"
+                    },
+                )
+                var floatingCompanion by remember { mutableStateOf(displayLivePrefs.floatingCompanionEnabled) }
+                SwitchRow(
+                    PuIcons.Screen,
+                    "Floating 3D companion bubble",
+                    "Floating Aether Core energy orb over other apps (hold to hide)",
+                    floatingCompanion,
+                ) { enabled ->
+                    floatingCompanion = enabled
+                    com.phoneuse.overlay.FloatingCompanionManager.setEnabled(context, enabled)
+                }
+                SwitchRow(
+                    PuIcons.Screen,
+                    "Interactive voice robot",
+                    "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.",
+                    interactive,
+                ) { enabled ->
+                    interactive = enabled
+                    voiceOptions.edit().putBoolean("interactive", enabled).apply()
+                }
+                CoreControlsCard(
+                    cfg = coreCfg,
+                    onSpeed = { displayLivePrefs.coreRotationSpeed = it },
+                    onBloom = { displayLivePrefs.coreBloomIntensity = it },
+                    onParticle = { displayLivePrefs.coreParticleIntensity = it },
+                    onSensitivity = { displayLivePrefs.coreMicSensitivity = it },
+                    onPreset = { displayLivePrefs.coreSpectralPreset = it },
+                    onReset = { displayLivePrefs.resetCoreDefaults() },
+                )
             }
 
             Section(tr("Memory and history", "기억과 기록"), PuIcons.Folder)
@@ -307,6 +473,10 @@ fun SettingsScreen(
                     tr("${taskRows.size} saved commands", "저장된 명령 ${taskRows.size}개"),
                     onClick = { showTasks = true },
                 )
+                SubRow(PuIcons.Lines, "Forget app suggestions", "Clear learned app choices for multi-step tasks.", onClick = {
+                    context.getSharedPreferences("workflow_apps", android.content.Context.MODE_PRIVATE).edit().clear().apply()
+                    Toast.makeText(context, "App suggestions cleared", Toast.LENGTH_SHORT).show()
+                })
                 SwitchRow(PuIcons.Folder, tr("Use memory", "기억 사용"), tr("Uses what it remembered when answering", "답할 때 기억해 둔 것을 참고해요"), memory.enabled) { v -> scope.launch { settings.setMemoryEnabled(v) } }
                 SwitchRow(PuIcons.Check,
                     tr("Remember from chats automatically", "대화에서 자동으로 기억"),
@@ -320,6 +490,37 @@ fun SettingsScreen(
             Section(tr("Connections", "연결"), PuIcons.Route)
             Group {
                 SubRow(PuIcons.Route, tr("Connectors", "커넥터"), connectorsSummary.ifEmpty { tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버") }, onClick = onOpenConnectors, first = true)
+                val mcpStatus by com.phoneuse.mcpserver.McpServerState.status.collectAsState()
+                SwitchRow(
+                    PuIcons.Bolt,
+                    "Local MCP Server (Loopback)",
+                    if (mcpStatus.running) "Running on 127.0.0.1:${mcpStatus.port}" else "Expose phone, OCR & knowledge tools locally (8789–8799)",
+                    mcpStatus.running,
+                ) { enable ->
+                    if (enable) com.phoneuse.mcpserver.McpService.start(context)
+                    else com.phoneuse.mcpserver.McpService.stop(context)
+                }
+                SubRow(
+                    PuIcons.Copy,
+                    "Copy MCP Bearer token",
+                    if (mcpStatus.running) "http://127.0.0.1:${mcpStatus.port}/mcp" else "Tap to copy token for AntiGem / Claude Code",
+                    onClick = {
+                        val token = com.phoneuse.mcpserver.McpService.getOrCreateBearerToken(context)
+                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                        val clip = android.content.ClipData.newPlainText("Luimas MCP Token", token)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            clip.description.extras = android.os.PersistableBundle().apply {
+                                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                        cm?.setPrimaryClip(clip)
+                        Toast.makeText(
+                            context,
+                            if (mcpStatus.running) "MCP token copied (127.0.0.1:${mcpStatus.port})" else "MCP token copied",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
                 SubRow(PuIcons.Phone, "Phone & apps",
                     if (scanFailed) "Tap to retry scan" else phoneCatalog?.let { "${it.packages.size} apps · Voice names and device features" } ?: "Scanning…",
                     onClick = { phoneIndexOpen = true })
@@ -333,87 +534,12 @@ fun SettingsScreen(
                 )
             }
 
-            Section(tr("Phone control", "폰 조작"), PuIcons.Phone)
-            Group {
-                // Money, security and deletion are the user's always-confirm scope.
-                LockRow(tr("Confirm before payments and transfers", "결제 · 송금 전 확인"), first = true)
-                LockRow(tr("You enter passwords yourself", "비밀번호 입력은 직접"))
-                LockRow(tr("Confirm before deleting", "삭제 전 확인"))
-                SwitchRow(PuIcons.Send,
-                    tr("Confirm before sending messages", "메시지 보내기 전 확인"),
-                    tr("Asks before sending messages or mail, calling, posting, or changing alarms and wallpaper. A call, alarm or timer you asked for yourself, or a text you dictated word for word, goes ahead without asking. Off: still confirms in tasks that read SMS or outside content", "메시지·메일·전화·게시, 알람·배경화면을 바꾸기 전에 물어봐요. 직접 요청한 전화·알람·타이머와 내용까지 그대로 불러 준 문자는 묻지 않고 진행해요. 꺼도 문자(SMS)나 외부 내용을 읽은 작업에서는 확인해요"),
-                    confirmSend,
-                ) { v -> scope.launch { settings.setConfirmSend(v) } }
-                SwitchRow(PuIcons.Lock,
-                    tr("AI safety check", "AI 안전 검사"),
-                    tr("The AI judges from the screen whether a step pays, sends or deletes, and asks you then. Off: keyword checks only", "AI가 조작하면서 화면을 보고 결제·전송·삭제인지 직접 판단해 그때 확인을 받아요. 끄면 키워드 검사만 해요"),
-                    riskJudge,
-                ) { v -> scope.launch { settings.setRiskJudge(v) } }
-                ValueRow(PuIcons.Phone, tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
-                ValueRow(PuIcons.Bolt, tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
-            }
-
             Section(tr("Notifications and routines", "알림과 루틴"), PuIcons.Calendar)
             Group {
                 SubRow(PuIcons.Lines, tr("Notification summary", "알림 요약"), tr("Sorts incoming notifications into replies, money and parcels", "받은 알림을 답장 필요 · 돈 · 택배로 묶어 봐요"), onClick = onOpenDigest, first = true)
                 SubRow(PuIcons.Question, tr("Proactive help", "알아서 챙기기"), tr("Tells you before you ask · briefing, leaving, replies, anniversaries", "물어보기 전에 먼저 알려줘요 · 브리핑, 출발, 답장, 기념일"), onClick = onOpenNudges)
                 ValueRow(PuIcons.Calendar, tr("Daily summary", "오늘 요약 받기"), summaryLabel(summaryMinute), onClick = { choice = Choice.SUMMARY }, mono = summaryMinute >= 0)
                 ValueRow(PuIcons.Alert, tr("Quiet hours", "방해하지 않는 시간"), quietLabel(quiet), onClick = { choice = Choice.QUIET }, mono = quiet.on)
-            }
-
-            Section(tr("Display and voice", "화면과 음성"), PuIcons.Mic)
-            Group {
-                ValueRow(PuIcons.Screen, tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
-                ValueRow(PuIcons.Lines, tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
-                ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
-                ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
-                SubRow(PuIcons.Mic, "Speech recognition",
-                    speechLocale(selectedVoiceTag) +
-                        if (deviceOnly) " · On-device only" else " · Automatic",
-                    onClick = { recognitionOpen = true })
-                ValueRow(PuIcons.Calendar, tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
-                ValueRow(PuIcons.Bolt, "Speech speed", rate.toString() + "×", onClick = {
-                    rate = when (rate) { 1f -> 1.15f; 1.15f -> 1.3f; 1.3f -> .85f; else -> 1f }
-                    voiceOptions.edit().putFloat("rate", rate).apply()
-                })
-                ValueRow(PuIcons.Lines, "Voice pitch", pitch.toString() + "×", onClick = {
-                    pitch = when (pitch) { 1f -> 1.1f; 1.1f -> 1.2f; 1.2f -> .9f; else -> 1f }
-                    voiceOptions.edit().putFloat("pitch", pitch).apply()
-                })
-                SubRow(PuIcons.Mic, "Voice Studio", "System voice or optional offline natural voices", onClick = { voiceStudio = true })
-                SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
-                SwitchRow(PuIcons.Screen, "Interactive voice robot", "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.", interactive) { enabled ->
-                    interactive = enabled
-                    voiceOptions.edit().putBoolean("interactive", enabled).apply()
-                }
-                com.phoneuse.voice.AlarmVoiceSetting { enabled, change ->
-                    SwitchRow(PuIcons.Check, tr("Voice approval for alarms", "알람 음성 승인"),
-                        tr("Reads alarms aloud, then listens for “approve alarm” or “cancel” for 5 seconds. Anyone nearby could answer. Requires offline speech and the phone speaker.",
-                            "알람을 읽고 5초간 ‘알람 승인’ 또는 ‘취소’를 들어요. 주변 사람도 답할 수 있어요. 기기 내 음성 인식과 휴대전화 스피커가 필요해요."), enabled, onChange = change)
-                }
-                com.phoneuse.voice.AlarmVoiceSetting(key = "workflow") { enabled, change ->
-                    SwitchRow(PuIcons.Mic, "Voice approval for email and AI help",
-                        "Live voice reads short Gmail messages or public help questions aloud. Anyone nearby can hear and approve. Use only in private with offline speech. Say confirm email, approve help or cancel after the beep.",
-                        enabled, onChange = change)
-                }
-                SubRow(PuIcons.Lines, "Forget app suggestions", "Clear learned app choices for multi-step tasks.", onClick = {
-                    context.getSharedPreferences("workflow_apps", android.content.Context.MODE_PRIVATE).edit().clear().apply()
-                    Toast.makeText(context, "App suggestions cleared", Toast.LENGTH_SHORT).show()
-                })
-                SwitchRow(PuIcons.Gear, tr("Show diagnostic controls", "진단 도구 표시"),
-                    tr("Record masked tool details for new steps and preview one run before saving.", "새 단계의 도구 정보를 가려서 기록하고 한 작업씩 미리 보고 저장해요."), diagnosticControls) {
-                    com.phoneuse.chat.setDiagnostics(context, it)
-                    diagnosticControls = it
-                }
-                if (onOpenChatGptBridge != null) {
-                    SubRow(
-                        PuIcons.Screen,
-                        "ChatGPT Bridge (Experimental)",
-                        "Official com.openai.chatgpt diagnostics, Shizuku backend & LUIMAS_V1 tests.",
-                        onClick = onOpenChatGptBridge,
-                    )
-                }
-                SwitchRow(PuIcons.Mic, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
             }
 
             Section(tr("Privacy", "개인정보"), PuIcons.Shield)
@@ -469,6 +595,19 @@ fun SettingsScreen(
                     Text(tr("Version", "버전"), Modifier.weight(1f), fontSize = 15.sp, color = c.text)
                     Text(BuildConfig.VERSION_NAME, style = MonoStyle, fontSize = 13.5.sp, color = c.textSub)
                 }
+                SubRow(PuIcons.Bolt, "Check for updates", "Check GitHub Releases for a newer Luimas APK", onClick = {
+                    scope.launch {
+                        val update = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            com.phoneuse.updater.AppUpdateChecker.checkForUpdate(context, force = true)
+                        }
+                        if (update != null) {
+                            Toast.makeText(context, "Update available: ${update.versionTag}", Toast.LENGTH_LONG).show()
+                            com.phoneuse.updater.AppUpdateChecker.openDownload(context, update)
+                        } else {
+                            Toast.makeText(context, "You're on the latest version (${BuildConfig.VERSION_NAME})", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                })
                 SubRow(PuIcons.File, tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }
@@ -890,51 +1029,102 @@ private fun AccountCard(
     }
 
     val shape = RoundedCornerShape(21.dp)
+    val configured = account.chatGptSignedIn || account.hasApiKey ||
+        (account.mode == AuthMode.COMPATIBLE && account.compatibleBaseUrl.isNotBlank())
+    var userExpanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val cardExpanded = userExpanded ?: !configured
+    val providerTitle = when (account.mode) {
+        AuthMode.CHATGPT -> tr("ChatGPT subscription", "ChatGPT 구독")
+        AuthMode.API_KEY -> tr("OpenAI API key", "OpenAI API 키")
+        AuthMode.COMPATIBLE -> tr("Custom server", "직접 연결 서버")
+        else -> ModelProviders.label(account.mode) + tr(" API key", " API 키")
+    }
+    val providerSub = when {
+        account.mode == AuthMode.CHATGPT && account.chatGptSignedIn -> account.email ?: tr("Signed in", "로그인됨")
+        account.mode == AuthMode.COMPATIBLE && account.compatibleBaseUrl.isNotBlank() -> account.compatibleBaseUrl
+        account.hasApiKey -> tr("Encrypted on this device · Tap to edit", "기기에 암호화 저장됨 · 눌러서 수정")
+        else -> tr("Tap to configure provider or API key", "눌러서 서비스 또는 API 키 설정")
+    }
     Column(
         Modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
             .clip(shape)
             .background(c.panelFill)
-            .border(1.dp, c.line, shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .border(1.dp, c.accentBorder.copy(alpha = if (c.dark) 0.36f else 0.42f), shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (cardExpanded) 12.dp else 0.dp),
     ) {
-        val choose: (AuthMode) -> Unit = { mode ->
-            scope.launch {
-                settings.setAuthMode(mode)
-                onAccountChanged()
+        // Compact collapsible header (closed by default once a provider/key is configured).
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) { userExpanded = !cardExpanded }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(c.accentSoft)
+                    .border(1.dp, c.accentBorder.copy(alpha = 0.55f), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(PuIcons.Card, null, Modifier.size(18.dp), tint = c.accentText)
             }
-        }
-        val compact = account.mode == AuthMode.CHATGPT && account.chatGptSignedIn
-        var providersOpen by rememberSaveable(compact) { mutableStateOf(false) }
-        if (compact) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(c.sunken)
-                .clickable(role = Role.Button) { providersOpen = !providersOpen }
-                .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(PuIcons.Card, null, Modifier.size(19.dp), tint = c.accentText)
-                Text(tr("ChatGPT subscription", "ChatGPT 구독"), Modifier.weight(1f).padding(horizontal = 10.dp),
-                    fontSize = 14.sp, color = c.text, fontWeight = FontWeight.Medium)
-                Icon(if (providersOpen) PuIcons.ChevronUp else PuIcons.ChevronDown,
-                    tr("Choose provider", "서비스 선택"), Modifier.size(18.dp), tint = c.accentText)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(providerTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(providerSub, fontSize = 12.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }
-        androidx.compose.animation.AnimatedVisibility(visible = !compact || providersOpen) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // OpenAI on the first row, the other providers (each with its own API key) on the second.
-                Segmented(
-                    listOf(AuthMode.CHATGPT to tr("ChatGPT subscription", "ChatGPT 구독"), AuthMode.API_KEY to tr("OpenAI API key", "OpenAI API 키")),
-                    account.mode,
-                    choose,
-                )
-                Segmented(
-                    listOf(AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI).map { it to ModelProviders.label(it) } +
-                        (AuthMode.COMPATIBLE to tr("Other", "기타")),
-                    account.mode,
-                    choose,
-                )
+            if (configured) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.accentSoft)
+                        .border(1.dp, c.accentBorder.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text("ACTIVE", style = MonoStyle, color = c.accentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+                }
             }
+            Icon(
+                if (cardExpanded) PuIcons.ChevronUp else PuIcons.ChevronDown,
+                tr("Toggle provider settings", "서비스 설정 펼치기/접기"),
+                Modifier.size(18.dp),
+                tint = c.accentText,
+            )
         }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = cardExpanded,
+            enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
+                val choose: (AuthMode) -> Unit = { mode ->
+                    scope.launch {
+                        settings.setAuthMode(mode)
+                        onAccountChanged()
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // OpenAI on the first row, the other providers (each with its own API key) on the second.
+                    Segmented(
+                        listOf(AuthMode.CHATGPT to tr("ChatGPT subscription", "ChatGPT 구독"), AuthMode.API_KEY to tr("OpenAI API key", "OpenAI API 키")),
+                        account.mode,
+                        choose,
+                    )
+                    Segmented(
+                        listOf(AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI).map { it to ModelProviders.label(it) } +
+                            (AuthMode.COMPATIBLE to tr("Other", "기타")),
+                        account.mode,
+                        choose,
+                    )
+                }
         when (account.mode) {
             AuthMode.CHATGPT -> {
                 if (loginJob != null) {
@@ -1064,8 +1254,10 @@ private fun AccountCard(
                 }
             }
         }
-        // Board Settings: the way to the Usage screen.
-        UsageSummary(onOpenUsage)
+                // Board Settings: the way to the Usage screen.
+                UsageSummary(onOpenUsage)
+            }
+        }
     }
 }
 
@@ -1201,8 +1393,14 @@ private fun UsageSummary(onOpenUsage: () -> Unit) {
 private fun Section(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Row(Modifier.padding(start = 4.dp, top = 22.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(28.dp).clip(RoundedCornerShape(10.dp)).background(pu.accentSoft),
-            contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(pu.accentSoft)
+                .border(1.dp, pu.accentBorder.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(icon, contentDescription = null, tint = pu.accentText, modifier = Modifier.size(17.dp))
         }
         Text(title, Modifier.padding(start = 9.dp), fontSize = 15.sp,
@@ -1214,7 +1412,8 @@ private fun Section(title: String, icon: androidx.compose.ui.graphics.vector.Ima
 private fun Group(content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(21.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(pu.panelFill).border(1.dp, pu.line, shape),
+        Modifier.fillMaxWidth().clip(shape).background(pu.panelFill)
+            .border(1.dp, pu.accentBorder.copy(alpha = if (pu.dark) 0.28f else 0.24f), shape),
         content = content,
     )
 }
@@ -1369,25 +1568,6 @@ private fun SwitchRow(icon: androidx.compose.ui.graphics.vector.ImageVector,
 }
 
 @Composable
-private fun LockRow(title: String, first: Boolean = false) {
-    val c = pu
-    RowDivider(first)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, Modifier.weight(1f), fontSize = 15.sp, color = c.text)
-        Text(
-            tr("Always", "항상"),
-            Modifier.clip(RoundedCornerShape(6.dp)).background(c.sunken).padding(horizontal = 7.dp, vertical = 2.dp),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = c.textSub,
-        )
-    }
-}
-
-@Composable
 private fun PermissionRow(p: PermissionStatus, first: Boolean, onOpen: () -> Unit) {
     val c = pu
     RowDivider(first)
@@ -1446,29 +1626,63 @@ private fun RecognitionDialog(
     LaunchedEffect(selected, idle) {
         if (idle) pack = checkVoicePack(context, selected)
     }
+    var sttTab by remember { mutableStateOf(0) } // 0 = System / On-device, 1 = TinyASR Offline
+    val dismissAll = {
+        com.phoneuse.tinyasr.TinyAsrEngine.cancel()
+        close()
+    }
     AlertDialog(
-        onDismissRequest = close, containerColor = c.surface,
+        onDismissRequest = dismissAll, containerColor = c.surface,
         title = { Text("Speech recognition", color = c.text) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Selected language", color = c.textSub, fontSize = 13.sp)
-                Text(speechLocale(selected), color = c.accentText, fontWeight = FontWeight.SemiBold)
-                SwitchRow(PuIcons.Mic, "On-device only",
-                    "Use the phone’s speech pack for live voice and in-app dictation. No online speech fallback. AI commands may still use the internet.",
-                    deviceOnly, first = true, enabled = android.os.Build.VERSION.SDK_INT >= 31, onChange = onMode)
-                Text("Offline pack · " + (pack ?: if (idle) "Checking…" else "End voice to check availability."),
-                    color = c.textSub, fontSize = 13.sp)
-                report.active?.let { RecognitionDetails("Current request", it) }
-                report.last?.let { RecognitionDetails("Last recognition", it) }
-                if (report.active == null && report.last == null) {
-                    Text("Use the microphone for a command to see the recognizer and its results here.", color = c.text)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "On-device", 1 to "TinyASR Offline").forEach { (idx, label) ->
+                        val selectedTab = sttTab == idx
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selectedTab) c.accentSoft else c.bg)
+                                .border(1.dp, if (selectedTab) c.accentText else c.line, RoundedCornerShape(10.dp))
+                                .clickable { sttTab = idx }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                color = if (selectedTab) c.accentText else c.textSub,
+                                fontSize = 12.sp,
+                                fontWeight = if (selectedTab) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
-                Text("Online describes phone connectivity when listening started. The provider may process speech locally. Detection and confidence depend on the provider.",
-                    color = c.textSub, fontSize = 12.sp, lineHeight = 17.sp)
+                if (sttTab == 0) {
+                    Text("Selected language", color = c.textSub, fontSize = 13.sp)
+                    Text(speechLocale(selected), color = c.accentText, fontWeight = FontWeight.SemiBold)
+                    SwitchRow(PuIcons.Mic, "On-device only",
+                        "Use the phone’s speech pack for live voice and in-app dictation. No online speech fallback. AI commands may still use the internet.",
+                        deviceOnly, first = true, enabled = android.os.Build.VERSION.SDK_INT >= 31, onChange = onMode)
+                    Text("Offline pack · " + (pack ?: if (idle) "Checking…" else "End voice to check availability."),
+                        color = c.textSub, fontSize = 13.sp)
+                    report.active?.let { RecognitionDetails("Current request", it) }
+                    report.last?.let { RecognitionDetails("Last recognition", it) }
+                    if (report.active == null && report.last == null) {
+                        Text("Use the microphone for a command to see the recognizer and its results here.", color = c.text)
+                    }
+                    Text("Online describes phone connectivity when listening started. The provider may process speech locally. Detection and confidence depend on the provider.",
+                        color = c.textSub, fontSize = 12.sp, lineHeight = 17.sp)
+                } else {
+                    com.phoneuse.tinyasr.TinyAsrTab()
+                }
             }
         },
-        confirmButton = { TextButton(onClick = changeLanguage) { Text("Change language", color = c.accentText) } },
-        dismissButton = { TextButton(onClick = close) { Text("Close", color = c.text) } },
+        confirmButton = {
+            if (sttTab == 0) TextButton(onClick = changeLanguage) { Text("Change language", color = c.accentText) }
+        },
+        dismissButton = { TextButton(onClick = dismissAll) { Text("Close", color = c.text) } },
     )
 }
 
@@ -1537,4 +1751,189 @@ private fun HandsFreeDialog(close: () -> Unit) {
             close()
         }) { Text("Save",color=c.accentText) } },
         dismissButton = { TextButton(onClick=close) { Text("Cancel",color=c.text) } })
+}
+
+@Composable
+private fun CoreControlsCard(
+    cfg: com.phoneuse.livevoice.AetherCoreConfig,
+    onSpeed: (Float) -> Unit,
+    onBloom: (Float) -> Unit,
+    onParticle: (Float) -> Unit,
+    onSensitivity: (Float) -> Unit,
+    onPreset: (Int) -> Unit,
+    onReset: () -> Unit,
+) {
+    val c = pu
+    val accent = Color(cfg.accentHex)
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val presetName = when (cfg.spectralPreset) {
+        0 -> "Amber"
+        2 -> "Crimson"
+        else -> "Cyan"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.sunken)
+            .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (expanded) 8.dp else 0.dp),
+    ) {
+        // Compact collapsible header (closed by default like other Settings rows).
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "CORE CONTROLS",
+                color = c.text,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(accent))
+                Text(presetName, color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+            }
+            if (expanded) {
+                Text(
+                    "↺",
+                    color = c.textSub,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Icon(
+                if (expanded) PuIcons.ChevronUp else PuIcons.ChevronDown,
+                "Toggle core controls",
+                Modifier.size(18.dp),
+                tint = accent,
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = expanded,
+            enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp).height(1.dp).background(c.lineSoft))
+                CoreSliderRow(
+                    label = "Rotation Speed",
+                    valueText = String.format(java.util.Locale.US, "%.2fx", cfg.rotationSpeed),
+                    value = cfg.rotationSpeed,
+                    range = 0f..2f,
+                    accent = accent,
+                    onValueChange = onSpeed,
+                )
+                CoreSliderRow(
+                    label = "Bloom Intensity",
+                    valueText = String.format(java.util.Locale.US, "%.2f", cfg.bloomIntensity),
+                    value = cfg.bloomIntensity,
+                    range = 0f..1.8f,
+                    accent = accent,
+                    onValueChange = onBloom,
+                )
+                CoreSliderRow(
+                    label = "Particle Intensity",
+                    valueText = String.format(java.util.Locale.US, "%.2fx", cfg.particleIntensity),
+                    value = cfg.particleIntensity,
+                    range = 0f..1.6f,
+                    accent = accent,
+                    onValueChange = onParticle,
+                )
+                CoreSliderRow(
+                    label = "Mic Sensitivity",
+                    valueText = String.format(java.util.Locale.US, "%.1fx", cfg.micSensitivity),
+                    value = cfg.micSensitivity,
+                    range = 0.2f..3f,
+                    accent = accent,
+                    onValueChange = onSensitivity,
+                )
+
+                Text("Spectral Preset", color = c.textSub, fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        Triple(0, "Amber", Color(0xFFFFBF2C)),
+                        Triple(1, "Cyan", Color(0xFF19D9ED)),
+                        Triple(2, "Crimson", Color(0xFFFA3359)),
+                    ).forEach { (idx, name, dot) ->
+                        val selected = cfg.spectralPreset == idx
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) dot.copy(alpha = 0.22f) else c.chip)
+                                .border(
+                                    1.dp,
+                                    if (selected) dot.copy(alpha = 0.85f) else c.line,
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable { onPreset(idx) }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(dot))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                name,
+                                color = if (selected) c.text else c.textSub,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoreSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    accent: Color,
+    onValueChange: (Float) -> Unit,
+) {
+    val c = pu
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(valueText, color = c.textSub, style = MonoStyle, fontSize = 11.sp)
+        }
+        androidx.compose.material3.Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = c.line.copy(alpha = 0.7f),
+            ),
+            modifier = Modifier.fillMaxWidth().height(28.dp),
+        )
+    }
 }

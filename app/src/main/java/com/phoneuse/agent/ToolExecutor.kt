@@ -124,6 +124,8 @@ class ToolExecutor(
     appContext: android.content.Context? = null,
     /** Settings "AI 안전 검사": the acting model's inline risk declaration counts (see [RiskJudge]); false = keywords only. */
     private val inlineRisk: Boolean = false,
+    /** Settings "Phone control -> Passwords": allows AI password entry ONLY after 2-step user confirmation. */
+    private val allowTwoStepPasswords: Boolean = false,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
 ) {
@@ -557,10 +559,40 @@ class ToolExecutor(
                 val now = liveScreen(live)
                 val index = liveIndex(asked, seen, now)
                 val node = element(index, now)
-                if (node.password || isPasswordField(node)) throw StepFail("password field — use hand_to_user")
+                val fieldLabel = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ")
+                val isOtp = com.phoneuse.security.LocalOtpVault.isOtpField(fieldLabel)
+                val isPwd = node.password || isPasswordField(node)
+                if (isOtp) {
+                    val approved = confirmOnScreen(now, RiskCategory.SECURITY, "Should I enter the OTP locally on your phone (without sending digits to the server)?")
+                    if (!approved) return null
+                    val ctx = com.phoneuse.service.PhoneUseAccessibilityService.instance
+                        ?: throw StepFail("Accessibility service is off.", ActionFact.Unknown)
+                    val res = com.phoneuse.security.LocalOtpInjector.injectLatestOtpLocally(ctx.applicationContext, readMessagesIfEmpty = true)
+                    if (!res.ok) throw StepFail(res.message, ActionFact.Unknown)
+                    return null
+                }
+                if (isPwd && !allowTwoStepPasswords) {
+                    val (px, py) = now.tapPoint(index)
+                    device.click(node) || device.tap(px, py)
+                    throw StepFail("password field — use hand_to_user")
+                }
                 if (isSensitiveField(node)) throw StepFail("card or ID number field — use hand_to_user")
                 if (!node.editable) throw StepFail("element [$asked] is not editable")
                 val text = args.requireStr("text")
+                if (isPwd) {
+                    val label = node.hint?.takeIf { it.isNotBlank() } ?: node.contentDescription?.takeIf { it.isNotBlank() } ?: "password field"
+                    if (!confirmOnScreen(now, RiskCategory.SECURITY, "Allow AI to enter password/PIN in '$label'?")) {
+                        return null
+                    }
+                    if (!device.setTextAllowingPassword(node, text)) {
+                        throw StepFail("Password entry failed.", ActionFact.Unknown)
+                    }
+                    if (args.bool("submit") == true) {
+                        onPartial(ActionFact.Dispatched(tool, canObserve = false))
+                        if (!device.imeEnter(node)) throw StepFail("$tool failed", ActionFact.TextSubmitFailed)
+                    }
+                    return null
+                }
                 // A field whose label reads as a send ("Send a message") asks with the text on the card, so the user
                 // never approves a send without seeing what goes.
                 val gated = allowed(tool, index, now, args, typed = text)

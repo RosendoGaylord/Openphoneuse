@@ -2,13 +2,15 @@
 <!-- The widget picker's preview of the ask bar (static; the widget itself is drawn by Glance): a white pill with the
      placeholder and the round ink mic. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bar_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="22dp"
-    android:paddingEnd="10dp">
+    android:paddingEnd="10dp"
+    tools:ignore="UseAppTint">
 
     <TextView
         android:layout_width="0dp"

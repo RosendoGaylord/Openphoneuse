@@ -290,11 +290,13 @@ class AccessibilityDeviceController(
     override suspend fun tap(x: Int, y: Int): Boolean {
         RobotMotion.show(RobotAction.TAP)
         overlay?.showTouch(x, y)
+        com.phoneuse.overlay.LuimasCursorManager.moveAndPress(x.toFloat(), y.toFloat(), "Tap")
         return passThrough(x, y) { dispatch(point(x, y, TAP_MS), TAP_MS) }
     }
 
     override suspend fun longPress(x: Int, y: Int): Boolean {
         overlay?.showTouch(x, y, long = true)
+        com.phoneuse.overlay.LuimasCursorManager.moveAndPress(x.toFloat(), y.toFloat(), "Hold", longPress = true)
         return passThrough(x, y) { dispatch(point(x, y, LONG_PRESS_MS), LONG_PRESS_MS) }
     }
 
@@ -307,7 +309,14 @@ class AccessibilityDeviceController(
             val n = cur ?: return false
             if (n.isEnabled && (if (long) n.isLongClickable else n.isClickable)) {
                 if (!n.isVisibleToUser) return false
+                val lbl = node.text?.take(20) ?: if (long) "Hold" else "Click"
                 overlay?.showTouch(node.bounds.centerX, node.bounds.centerY, long = long)
+                com.phoneuse.overlay.LuimasCursorManager.moveAndPress(
+                    node.bounds.centerX.toFloat(),
+                    node.bounds.centerY.toFloat(),
+                    lbl,
+                    longPress = long,
+                )
                 return n.performAction(action)
             }
             cur = n.parent
@@ -319,6 +328,7 @@ class AccessibilityDeviceController(
         RobotMotion.show(if (y2 < y1) RobotAction.DOWN else RobotAction.UP)
         val g = keepOffEdges(service(), EdgeGuard.Stroke(x1, y1, x2, y2))
         overlay?.showTouch(g.x1, g.y1, g.x2, g.y2)
+        com.phoneuse.overlay.LuimasCursorManager.showSwipe(g.x1.toFloat(), g.y1.toFloat(), g.x2.toFloat(), g.y2.toFloat(), "Swipe")
         return passThrough(g.x1, g.y1) { dispatch(line(g.x1, g.y1, g.x2, g.y2, durationMs), durationMs) }
     }
 
@@ -451,6 +461,18 @@ class AccessibilityDeviceController(
         return AndroidTextEntry.replace(s, live, original, text) {
             PhoneUseAccessibilityService.instance === s && VoiceBridge.sessions == session
         }
+    }
+
+    override suspend fun setTextAllowingPassword(node: UiNode, text: String): Boolean {
+        val s = service()
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return false
+        if (!node.editable || live.windowId != node.windowId ||
+            node.viewId != live.viewIdResourceName || live.className?.toString() != node.className
+        ) return false
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return live.performAction(AccessibilityAction.ACTION_SET_TEXT.id, args)
     }
 
     override suspend fun imeEnter(node: UiNode): Boolean {

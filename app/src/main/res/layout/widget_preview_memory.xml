@@ -2,11 +2,13 @@
 <!-- The widget picker's preview of memory (static; the widget itself is drawn by Glance): the label with the round
      ink add button, the two newest memories and the count. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:padding="16dp"
+    tools:ignore="UseAppTint">
 
     <LinearLayout
         android:layout_width="match_parent"

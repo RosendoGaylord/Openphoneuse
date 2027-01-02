@@ -186,6 +186,14 @@ class SettingsStore internal constructor(
     val confirmSend: Flow<Boolean> = store.data.map { it[CONFIRM_SEND] ?: true }
 
     /**
+     * Settings "Phone control" 2-step confirmation toggles (Step 1: Yes/No -> Step 2: Final Confirm).
+     * All default to false (standard 1-step confirm, and password fields stay user-only).
+     */
+    val twoStepPayments: Flow<Boolean> = store.data.map { it[TWO_STEP_PAYMENTS] ?: false }
+    val twoStepPasswords: Flow<Boolean> = store.data.map { it[TWO_STEP_PASSWORDS] ?: false }
+    val twoStepDelete: Flow<Boolean> = store.data.map { it[TWO_STEP_DELETE] ?: false }
+
+    /**
      * Settings "AI 안전 검사": the acting model's own declaration of what a tap or typing will do counts on top of the
      * keyword checks (see agent/RiskJudge.kt); read at run start; on by default. Off = keywords only.
      */
@@ -393,6 +401,18 @@ class SettingsStore internal constructor(
         store.edit { it[CONFIRM_SEND] = v }
     }
 
+    suspend fun setTwoStepPayments(v: Boolean) {
+        store.edit { it[TWO_STEP_PAYMENTS] = v }
+    }
+
+    suspend fun setTwoStepPasswords(v: Boolean) {
+        store.edit { it[TWO_STEP_PASSWORDS] = v }
+    }
+
+    suspend fun setTwoStepDelete(v: Boolean) {
+        store.edit { it[TWO_STEP_DELETE] = v }
+    }
+
     suspend fun setAssistAction(v: AssistAction) {
         store.edit { it[ASSIST_ACTION] = v.name }
     }
@@ -508,6 +528,9 @@ class SettingsStore internal constructor(
 
         private val RETENTION = intPreferencesKey("retention_days")
         private val CONFIRM_SEND = booleanPreferencesKey("confirm_send")
+        private val TWO_STEP_PAYMENTS = booleanPreferencesKey("two_step_payments")
+        private val TWO_STEP_PASSWORDS = booleanPreferencesKey("two_step_passwords")
+        private val TWO_STEP_DELETE = booleanPreferencesKey("two_step_delete")
         private val RISK_JUDGE = booleanPreferencesKey("risk_judge")
         private val UNDERSTAND_NOTIFICATIONS = booleanPreferencesKey("understand_notifications")
         private val UNDERSTAND_NOTICE = booleanPreferencesKey("understand_notice_shown")

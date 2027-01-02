@@ -445,6 +445,52 @@ class AgentRunner(
                     st.outcome = if (result.verified) RunOutcome.FINISHED else RunOutcome.FAILED
                     return
                 }
+                // DeepX-style zero-screenshot fast path for WhatsApp/SMS phone-number messages (~1-2s, 0 LLM steps).
+                val fastMsg = com.phoneuse.livevoice.FastMessagingPilot.tryHandleFastCommand(context, text)
+                if (fastMsg.handled) {
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = fastMsg.message
+                    st.stayInApp = fastMsg.stayedInApp
+                    finishing = true
+                    st.outcome = if (fastMsg.ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
+                // Instant 0ms local voice numbers ("show numbers" / "নাম্বার দেখাও" / "tap number 3" / "hide numbers").
+                val numCmd = com.phoneuse.screenintel.VisibleVoiceTap.parseCommand(text)
+                if (numCmd != null) {
+                    val (ok, reply) = when {
+                        numCmd.clear -> com.phoneuse.screenintel.VisibleVoiceTap.hideNumbers()
+                        numCmd.number == null -> com.phoneuse.screenintel.VisibleVoiceTap.showNumbers()
+                        else -> com.phoneuse.screenintel.VisibleVoiceTap.tapNumber(numCmd.number)
+                    }
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = reply
+                    st.stayInApp = true
+                    finishing = true
+                    st.outcome = if (ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
+                // Instant 0ms local macros ("focus mode", "cinema mode", "night mode", "ফোকাস মোড", etc.).
+                val macroHit = com.phoneuse.capabilities.MacroHub.matchByQuery(text, com.phoneuse.capabilities.MacroHub.listAll(context))
+                if (macroHit != null && text.trim().split(Regex("""\s+""")).size <= 5) {
+                    val (ok, reply) = com.phoneuse.capabilities.MacroHub.run(context, macroHit.id)
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = reply
+                    st.stayInApp = true
+                    finishing = true
+                    st.outcome = if (ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
+                // Instant 0ms local intents (flashlight, volume, brightness, DND, media, split-screen, lock, screenshot, open app).
+                val instant = com.phoneuse.capabilities.InstantIntentRouter.tryHandle(context, text)
+                if (instant.handled) {
+                    st.conversation = storeUserMessage(firstId, text, attachments, false)
+                    st.reply = instant.reply
+                    st.stayInApp = instant.stayedInApp
+                    finishing = true
+                    st.outcome = if (instant.ok) RunOutcome.FINISHED else RunOutcome.FAILED
+                    return
+                }
             }
             // One image budget per request: this message's photos first, then the newest earlier ones
             // (re-read from app storage).
@@ -474,6 +520,15 @@ class AgentRunner(
                 finishing = true
                 st.reply = msg.notSignedIn
                 overlay.update(AgentEvent.Failed(msg.notSignedIn))
+                return
+            }
+            val activeModelName = if (source == Source.ROUTINE) settings.routineModel.first() else settings.model.first()
+            if (activeModelName.lowercase().contains("-live")) {
+                val hint = "$activeModelName is a real-time WebSocket voice model (not for text AgentLoop). Switch Default model to gemini-3.8-flash for chat, or tap Start voice to use Gemini Live."
+                finishing = true
+                st.reply = hint
+                st.outcome = RunOutcome.FAILED
+                overlay.update(AgentEvent.Failed(hint))
                 return
             }
             // Memory for this message: the prompt's "기억" block, and the chips of the ones that match it.
@@ -551,18 +606,27 @@ class AgentRunner(
                     true
                 },
             )
+            val twoStepPay = settings.twoStepPayments.first()
+            val twoStepDel = settings.twoStepDelete.first()
+            val twoStepPwd = settings.twoStepPasswords.first()
             val loop = AgentLoop(
                 model,
                 ToolExecutor(
                     LiveDeviceController,
-                    RoutingUserGate(overlay.gate, chatGate) { overlay.active }.let { gate ->
+                    RoutingUserGate(overlay.gate, chatGate) { overlay.active }.let { baseGate ->
                         // Nobody may be watching a routine: say a question is waiting, and give up after a while.
-                        if (source != Source.ROUTINE) {
-                            gate
+                        val timed = if (source != Source.ROUTINE) {
+                            baseGate
                         } else {
                             // The waiting card is announced by announceCards (with Approve / Deny where allowed).
-                            TimedUserGate(gate, TimedUserGate.ROUTINE_TIMEOUT_MS)
+                            TimedUserGate(baseGate, TimedUserGate.ROUTINE_TIMEOUT_MS)
                         }
+                        com.phoneuse.agent.TwoStepUserGate(
+                            inner = timed,
+                            twoStepPayments = { twoStepPay },
+                            twoStepDelete = { twoStepDel },
+                            twoStepPasswords = { twoStepPwd },
+                        )
                     },
                     if (Environment.isExternalStorageManager()) {
                         FileTools(Environment.getExternalStorageDirectory(), AndroidExifReader())
@@ -585,6 +649,7 @@ class AgentRunner(
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     inlineRisk = settings.riskJudge.first(),
+                    allowTwoStepPasswords = twoStepPwd,
                     registry = com.phoneuse.agent.ToolRegistry.forRequest(
                         !suggested && routine == null && (source == Source.APP || source == Source.ASSIST),
                         memoryOn, autoLearn,
@@ -827,6 +892,14 @@ class AgentRunner(
         // Not on the "Stopped" reply of a Stop that came just after the failure.
         val usageLimit = !e.cancelled && e.failureCode == ModelException.PLAN_USAGE_LIMIT
         if (e.outcome == RunOutcome.FINISHED && e.modelCalls > 0) liftPlanPause()
+        // Shared Brain Bus: report background AgentLoop outcomes straight back into an active Gemini Live call!
+        if (!e.cancelled && answer != null && com.phoneuse.livevoice.HomeGeminiLiveSession.isActive) {
+            runCatching {
+                com.phoneuse.livevoice.HomeGeminiLiveSession.sendText(
+                    "[Background task ${e.outcome.name}] ${answer.take(300)}",
+                )
+            }
+        }
         if (id != null && answer != null) {
             try {
                 val extras = e.webSearch.copy(

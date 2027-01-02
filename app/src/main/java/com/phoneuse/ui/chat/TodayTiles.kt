@@ -19,6 +19,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -183,8 +188,18 @@ private val BAR_STAGES = listOf(ParcelStage.RECEIVED, ParcelStage.IN_TRANSIT, Pa
 
 @Composable
 private fun TileLabel(text: String, modifier: Modifier = Modifier, maxLines: Int = 1) {
-    Text(text, modifier, fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
-        maxLines = maxLines, overflow = TextOverflow.Ellipsis, color = pu.textSub)
+    Text(
+        text.uppercase(),
+        modifier,
+        style = MonoStyle,
+        fontSize = 10.5.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 1.0.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        color = pu.accentText,
+    )
 }
 
 @Composable
@@ -196,6 +211,21 @@ private fun BigNumber(text: String, maxSize: Int = 30) {
     )
 }
 
+/** Delicate futuristic corner tick marks drawn around HUD cards. */
+internal fun Modifier.hudCornerTicks(color: Color, lengthDp: Float = 8f, strokeDp: Float = 1.4f): Modifier =
+    drawWithContent {
+        drawContent()
+        val l = lengthDp.dp.toPx()
+        val s = strokeDp.dp.toPx()
+        val pad = 1.dp.toPx()
+        // Top-left
+        drawLine(color, Offset(pad, pad), Offset(pad + l, pad), s, StrokeCap.Round)
+        drawLine(color, Offset(pad, pad), Offset(pad, pad + l), s, StrokeCap.Round)
+        // Bottom-right
+        drawLine(color, Offset(size.width - pad, size.height - pad), Offset(size.width - pad - l, size.height - pad), s, StrokeCap.Round)
+        drawLine(color, Offset(size.width - pad, size.height - pad), Offset(size.width - pad, size.height - pad - l), s, StrokeCap.Round)
+    }
+
 @Composable
 private fun Tile(
     modifier: Modifier, onClick: (() -> Unit)? = null, clickLabel: String? = null, gap: Int = 4,
@@ -203,8 +233,18 @@ private fun Tile(
 ) {
     val c = pu
     val shape = RoundedCornerShape(18.dp)
+    val glassBg = Brush.verticalGradient(
+        listOf(
+            c.surface.copy(alpha = if (c.dark) 0.90f else 0.98f),
+            c.sunken.copy(alpha = if (c.dark) 0.84f else 0.94f),
+        ),
+    )
     Column(
-        modifier.clip(shape).background(c.surface).border(1.dp, c.line, shape)
+        modifier
+            .clip(shape)
+            .background(glassBg)
+            .border(1.dp, c.accentBorder.copy(alpha = if (c.dark) 0.42f else 0.55f), shape)
+            .hudCornerTicks(c.accent.copy(alpha = if (c.dark) 0.65f else 0.5f))
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(gap.dp),
