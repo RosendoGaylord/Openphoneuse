@@ -30,6 +30,40 @@ jobs:
       - name: Prepare offline voice runtime
         run: ./gradlew :app:prepareKokoroRuntime --console=plain
 
+      - name: Cache TinyASR native library (arm64-v8a)
+        id: tinyasr-cache
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so
+          key: tinyasr-arm64-82df8aaa266b-${{ hashFiles('app/src/main/jni/tinyasr_jni.c') }}
+
+      - name: Build TinyASR native runtime (arm64-v8a)
+        if: steps.tinyasr-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          TINYASR_SHA=82df8aaa266baacd80f54f80459028dd24e55b31
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
+          NDK_BIN=$(ls -d "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin | sort -V | tail -n 1)
+          echo "Using NDK_BIN=$NDK_BIN"
+          TMP_SRC=$(mktemp -d)
+          git clone https://github.com/dkaraush/tinyasr.git "$TMP_SRC/tinyasr"
+          git -C "$TMP_SRC/tinyasr" checkout "$TINYASR_SHA"
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android29-clang" \
+            CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android29-clang" \
+            AR_aarch64_linux_android="$NDK_BIN/llvm-ar" \
+            cargo build --manifest-path "$TMP_SRC/tinyasr/Cargo.toml" \
+            --release --no-default-features --features std,c-api --target aarch64-linux-android
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          "$NDK_BIN/aarch64-linux-android29-clang" -shared -fPIC -O2 \
+            -I"$TMP_SRC/tinyasr/include" \
+            app/src/main/jni/tinyasr_jni.c \
+            "$TMP_SRC/tinyasr/target/aarch64-linux-android/release/libtinyasr.a" \
+            -lm -ldl -llog -Wl,-z,max-page-size=16384 \
+            -o app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so
+          ls -lh app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so
+          rm -rf "$TMP_SRC"
+
       # lintRelease catches checks that only fail in a release build; it needs no signing key.
       - name: Unit tests, lint and debug build
         run: ./gradlew testDebugUnitTest lintDebug lintRelease assembleDebug --console=plain

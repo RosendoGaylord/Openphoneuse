@@ -45,6 +45,7 @@ class VoiceRecognizer(
     private var session = 0
     private var adaptiveCommand = false
     private var report: Any? = null
+    private var usingTinyAsr = false
 
     /** Which recognizer this device offers; [VoiceEngine.Dialog] means the caller shows the system dialog. */
     val engine: VoiceEngine get() = engines().first()
@@ -82,6 +83,43 @@ class VoiceRecognizer(
         adaptiveCommand = start.adaptive
         emit(VoiceEvent.Start)
         val offline = engine == VoiceEngine.OnDevice
+        if (offline && !start.monitor && com.phoneuse.tinyasr.TinyAsrEngine.canHandleOffline(context, start.languageTag)) {
+            usingTinyAsr = true
+            com.phoneuse.tinyasr.TinyAsrEngine.startListening(
+                context = context,
+                preferredLangTag = start.languageTag,
+                onPartial = { txt ->
+                    main.post {
+                        if (id != session) return@post
+                        onAudioActivity()
+                        emit(VoiceEvent.Partial(txt))
+                        onPartial(txt)
+                    }
+                },
+                onFinal = { txt ->
+                    main.post {
+                        if (id != session) return@post
+                        usingTinyAsr = false
+                        if (txt.isBlank()) emit(VoiceEvent.Failed(VoiceError.NO_MATCH))
+                        else {
+                            emit(VoiceEvent.Final(listOf(txt)))
+                            onText(txt)
+                        }
+                    }
+                },
+                onError = {
+                    main.post {
+                        if (id != session) return@post
+                        usingTinyAsr = false
+                        // Graceful fallback to Android On-Device SpeechRecognizer.
+                        if (choices.size > 1) begin(start, choices.drop(1))
+                        else emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
+                    }
+                },
+            )
+            return
+        }
+        usingTinyAsr = false
         val switching = Build.VERSION.SDK_INT >= 34 && !offline && start.adaptive &&
             context.getSharedPreferences("voice_options", Context.MODE_PRIVATE).getBoolean("autoLanguage", false)
         SpeechReports.shared.end(report, cancelled = true)
@@ -132,6 +170,10 @@ class VoiceRecognizer(
         if (!_state.value.listening) return
         emit(VoiceEvent.EndOfSpeech)
         awaitFinal()
+        if (usingTinyAsr) {
+            com.phoneuse.tinyasr.TinyAsrEngine.stop()
+            return
+        }
         dictation?.stop()
     }
 
@@ -150,6 +192,10 @@ class VoiceRecognizer(
     fun cancel() {
         session++
         main.removeCallbacksAndMessages(null)
+        if (usingTinyAsr) {
+            usingTinyAsr = false
+            com.phoneuse.tinyasr.TinyAsrEngine.cancel()
+        }
         dictation?.close()
         emit(VoiceEvent.Reset)
     }

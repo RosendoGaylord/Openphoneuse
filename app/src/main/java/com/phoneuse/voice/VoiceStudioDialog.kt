@@ -33,7 +33,7 @@ import com.phoneuse.ui.theme.pu
 @Composable
 internal fun VoiceStudioDialog(close: () -> Unit) {
     val c = pu
-    var indic by remember { mutableStateOf(true) }
+    var tabIndex by remember { mutableStateOf(0) } // 0 = Mithi Tiny, 1 = Kokoro, 2 = TinyASR STT
     val speaking by ReadAloud.speaking.collectAsState()
     var ownsPreview by remember { mutableStateOf(false) }
     LaunchedEffect(speaking) { if (!speaking) ownsPreview = false }
@@ -41,7 +41,11 @@ internal fun VoiceStudioDialog(close: () -> Unit) {
         if (ownsPreview) ReadAloud.stop()
         ownsPreview = false
     }
-    fun dismiss() { stopPreview(); close() }
+    fun dismiss() {
+        stopPreview()
+        com.phoneuse.tinyasr.TinyAsrEngine.cancel()
+        close()
+    }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = { dismiss() },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -53,17 +57,20 @@ internal fun VoiceStudioDialog(close: () -> Unit) {
                     TextButton(onClick = { dismiss() }) { Text("Done") }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(true to "Mithi Tiny", false to "Kokoro").forEach { (tab, label) ->
+                    listOf(0 to "Mithi Tiny", 1 to "Kokoro", 2 to "TinyASR STT").forEach { (tab, label) ->
                         androidx.compose.material3.FilterChip(
-                            selected = indic == tab, modifier = Modifier.weight(1f),
-                            onClick = { if (indic != tab) { stopPreview(); indic = tab } },
-                            label = { Text(label) })
+                            selected = tabIndex == tab, modifier = Modifier.weight(1f),
+                            onClick = { if (tabIndex != tab) { stopPreview(); tabIndex = tab } },
+                            label = { Text(label, maxLines = 1, fontSize = 12.sp) })
                     }
                 }
-                androidx.compose.runtime.key(indic) {
+                androidx.compose.runtime.key(tabIndex) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
-                        if (indic) MithiOptions { ownsPreview = true }
-                        else KokoroOptions { ownsPreview = true }
+                        when (tabIndex) {
+                            0 -> MithiOptions { ownsPreview = true }
+                            1 -> KokoroOptions { ownsPreview = true }
+                            else -> com.phoneuse.tinyasr.TinyAsrTab()
+                        }
                     }
                 }
             }
