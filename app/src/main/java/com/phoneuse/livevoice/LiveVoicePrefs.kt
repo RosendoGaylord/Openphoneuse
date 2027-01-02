@@ -39,16 +39,16 @@ data class AetherCoreConfig(
 
     val stageBgHex: String
         get() = when (spectralPreset) {
-            0 -> "0e0803"
-            2 -> "15070c"
-            else -> "050912"
+            0 -> "1b1006"
+            2 -> "1e0810"
+            else -> "081426"
         }
 
     val stageBgColorLong: Long
         get() = when (spectralPreset) {
-            0 -> 0xFF0E0803L
-            2 -> 0xFF15070CL
-            else -> 0xFF050912L
+            0 -> 0xFF1B1006L
+            2 -> 0xFF1E0810L
+            else -> 0xFF081426L
         }
 }
 

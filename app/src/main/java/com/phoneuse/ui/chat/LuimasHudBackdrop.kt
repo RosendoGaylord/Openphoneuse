@@ -18,14 +18,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 
 /**
- * Lightweight pure-Compose **Luimas Futuristic AI HUD** backdrop taken strictly from the user's
- * HTML reference:
- * - Deep theme base (`#050912` Cyan / `#0E0803` Amber / `#15070C` Crimson)
- * - Soft ambient top & bottom radial glow
- * - Subtle slow-drifting 38dp micro-grid fading gently toward the edges
- * - 4 delicate glowing corner HUD brackets (`tl`, `tr`, `bl`, `br`)
- *
- * Leaves all existing buttons and the 3D Aether Core completely untouched on top.
+ * Rich, luminous pure-Compose **Luimas Futuristic AI HUD** backdrop:
+ * - Deep tinted theme base (`#081426` Cyan / `#1B1006` Amber / `#1E0810` Crimson)
+ * - Soft ambient top, bottom & center radial glow so the background never looks flat black
+ * - Crisp drifting 38dp micro-grid running seamlessly BEHIND the transparent 3D Aether Core
+ * - 4 glowing corner HUD brackets neatly framing below the top bar and above the bottom dock
  */
 @Composable
 internal fun LuimasHudBackdrop(
@@ -48,22 +45,29 @@ internal fun LuimasHudBackdrop(
         val w = size.width
         val h = size.height
 
-        // 1. Base obsidian theme color
+        // 1. Rich deep theme base
         drawRect(color = bgColor)
 
-        // 2. Ambient top & bottom radial glow
+        // 2. Ambient top, bottom & subtle center radial glows
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(accentColor.copy(alpha = 0.14f), Color.Transparent),
+                colors = listOf(accentColor.copy(alpha = 0.24f), Color.Transparent),
                 center = Offset(w * 0.5f, 0f),
-                radius = maxOf(w, h) * 0.58f,
+                radius = maxOf(w, h) * 0.56f,
             ),
         )
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(accentColor.copy(alpha = 0.14f), Color.Transparent),
+                colors = listOf(accentColor.copy(alpha = 0.22f), Color.Transparent),
                 center = Offset(w * 0.5f, h),
                 radius = maxOf(w, h) * 0.54f,
+            ),
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(accentColor.copy(alpha = 0.08f), Color.Transparent),
+                center = Offset(w * 0.5f, h * 0.56f),
+                radius = minOf(w, h) * 0.72f,
             ),
         )
 
@@ -71,59 +75,50 @@ internal fun LuimasHudBackdrop(
         val step = 38.dp.toPx()
         val ox = drift * step
         val oy = drift * step
-        val gridColor = accentColor.copy(alpha = 0.055f)
+        val gridColor = accentColor.copy(alpha = 0.095f)
         val strokeW = 1.dp.toPx()
 
         var x = -step + ox
         while (x <= w + step) {
-            drawLine(
-                color = gridColor,
-                start = Offset(x, 0f),
-                end = Offset(x, h),
-                strokeWidth = strokeW,
-            )
+            drawLine(color = gridColor, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = strokeW)
             x += step
         }
         var y = -step + oy
         while (y <= h + step) {
-            drawLine(
-                color = gridColor,
-                start = Offset(0f, y),
-                end = Offset(w, y),
-                strokeWidth = strokeW,
-            )
+            drawLine(color = gridColor, start = Offset(0f, y), end = Offset(w, y), strokeWidth = strokeW)
             y += step
         }
 
-        // Soft elliptical vignette fading grid gently toward outer edges
+        // Gentle outer tint (keeps edges luminous, never crushes to pure black)
         drawRect(
             brush = Brush.radialGradient(
                 0.0f to Color.Transparent,
-                0.45f to Color.Transparent,
-                0.92f to bgColor.copy(alpha = 0.65f),
-                1.0f to bgColor.copy(alpha = 0.90f),
+                0.62f to Color.Transparent,
+                1.0f to bgColor.copy(alpha = 0.35f),
                 center = Offset(w * 0.5f, h * 0.5f),
-                radius = maxOf(w, h) * 0.68f,
+                radius = maxOf(w, h) * 0.75f,
             ),
         )
 
-        // 4. Four delicate glowing corner HUD brackets
-        val pad = 14.dp.toPx()
+        // 4. Four glowing corner brackets framed cleanly between top bar and bottom dock
+        val sidePad = 14.dp.toPx()
+        val topPad = 68.dp.toPx()
+        val bottomPad = 86.dp.toPx()
         val len = 18.dp.toPx()
         val bracketStroke = 1.5.dp.toPx()
-        val bracketColor = accentColor.copy(alpha = 0.55f)
+        val bracketColor = accentColor.copy(alpha = 0.62f)
 
         // Top-left
-        drawLine(bracketColor, Offset(pad, pad), Offset(pad + len, pad), bracketStroke, StrokeCap.Round)
-        drawLine(bracketColor, Offset(pad, pad), Offset(pad, pad + len), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(sidePad, topPad), Offset(sidePad + len, topPad), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(sidePad, topPad), Offset(sidePad, topPad + len), bracketStroke, StrokeCap.Round)
         // Top-right
-        drawLine(bracketColor, Offset(w - pad, pad), Offset(w - pad - len, pad), bracketStroke, StrokeCap.Round)
-        drawLine(bracketColor, Offset(w - pad, pad), Offset(w - pad, pad + len), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(w - sidePad, topPad), Offset(w - sidePad - len, topPad), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(w - sidePad, topPad), Offset(w - sidePad, topPad + len), bracketStroke, StrokeCap.Round)
         // Bottom-left
-        drawLine(bracketColor, Offset(pad, h - pad), Offset(pad + len, h - pad), bracketStroke, StrokeCap.Round)
-        drawLine(bracketColor, Offset(pad, h - pad), Offset(pad, h - pad - len), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(sidePad, h - bottomPad), Offset(sidePad + len, h - bottomPad), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(sidePad, h - bottomPad), Offset(sidePad, h - bottomPad - len), bracketStroke, StrokeCap.Round)
         // Bottom-right
-        drawLine(bracketColor, Offset(w - pad, h - pad), Offset(w - pad - len, h - pad), bracketStroke, StrokeCap.Round)
-        drawLine(bracketColor, Offset(w - pad, h - pad), Offset(w - pad, h - pad - len), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(w - sidePad, h - bottomPad), Offset(w - sidePad - len, h - bottomPad), bracketStroke, StrokeCap.Round)
+        drawLine(bracketColor, Offset(w - sidePad, h - bottomPad), Offset(w - sidePad, h - bottomPad - len), bracketStroke, StrokeCap.Round)
     }
 }

@@ -4085,7 +4085,7 @@ three/build/three.module.js:
 */
 </script><script>
 const {T,EffectComposer,RenderPass,UnrealBloomPass,OutputPass,OrbitControls}=window.ENGINE
-const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2',{alpha:false,preserveDrawingBuffer:false})
+const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,preserveDrawingBuffer:false})
 if(!gl)document.body.innerHTML='<p>Please open this file in a browser with WebGL 2 enabled.</p>'
 const renderer=new T.WebGLRenderer({canvas,context:gl}), scene=new T.Scene(),cam=new T.PerspectiveCamera(36,1,.02,100)
 renderer.toneMapping=T.ReinhardToneMapping
@@ -4098,6 +4098,12 @@ composer.addPass(new UnrealBloomPass(new T.Vector2(512,512),1,0,.23))
 const bloom=composer.passes[1]
 bloom.compositeMaterial.uniforms.bloomFactors.value=[1,.65,.34,.14,.04]
 composer.addPass(new OutputPass())
+const _aScene=new T.Scene(),_aCam=new T.OrthographicCamera(-1,1,1,-1,0,1)
+const _aMat=new T.ShaderMaterial({uniforms:{tDiffuse:{value:null}},transparent:true,depthTest:false,depthWrite:false,vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:'uniform sampler2D tDiffuse;varying vec2 vUv;void main(){vec3 c=clamp(texture2D(tDiffuse,vUv).rgb,0.0,1.0);float lum=max(c.r,max(c.g,c.b));float a=smoothstep(0.014,0.22,lum);gl_FragColor=vec4(c,a);}'})
+_aScene.add(new T.Mesh(new T.PlaneGeometry(2,2),_aMat))
+const _aPass={isPass:true,enabled:true,needsSwap:false,clear:false,renderToScreen:true,setSize:function(){},dispose:function(){_aMat.dispose()},render:function(r,w,rd){_aMat.uniforms.tDiffuse.value=rd.texture;r.setRenderTarget(this.renderToScreen?null:w);r.setClearColor(0x000000,0);r.clear(true,false,false);r.render(_aScene,_aCam)}}
+const _useTransparent=new URLSearchParams(location.search).get('transparent')==='1'
+if(_useTransparent){scene.background=new T.Color(0x000000);composer.addPass(_aPass)}
 const intensity={value:1},tint={value:new T.Vector3(1,.28,.023)},flash={value:1}
 let base=0
 function resize(){
@@ -4582,6 +4588,7 @@ if(paused && document.hidden){requestAnimationFrame(animate);return;}
   }
 
   function applyBg(hex) {
+    if (_useTransparent) { document.body.style.background = 'transparent'; document.documentElement.style.background = 'transparent'; return; }
     if (!hex) return;
     const clean = String(hex).replace('#', '');
     if (!/^[0-9a-fA-F]{6}$/.test(clean)) return;
