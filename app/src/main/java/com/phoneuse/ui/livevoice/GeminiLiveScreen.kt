@@ -61,6 +61,7 @@ import com.phoneuse.livevoice.GeminiModelDiscovery
 import com.phoneuse.livevoice.AetherModel
 import com.phoneuse.livevoice.AetherOrbView
 import com.phoneuse.livevoice.LIVE_COMPANIONS
+import com.phoneuse.livevoice.LiveOrbState
 import com.phoneuse.livevoice.LiveAgentMode
 import com.phoneuse.livevoice.LiveCompanionView
 import com.phoneuse.livevoice.LiveConnectionState
