@@ -395,6 +395,18 @@ fun SettingsScreen(
                     homeGeminiLive = enabled
                     homeLivePrefs.useGeminiLiveForHomeVoice = enabled
                 }
+                var aetherCoreModel by remember { mutableStateOf(homeLivePrefs.aetherCoreModel) }
+                ValueRow(
+                    PuIcons.Screen,
+                    "Voice core style",
+                    if (aetherCoreModel == "ember") "Aether Ember" else "Aether Prism",
+                    onClick = {
+                        val next = if (aetherCoreModel == "ember") "prism" else "ember"
+                        aetherCoreModel = next
+                        homeLivePrefs.aetherCoreModel = next
+                        homeLivePrefs.companionId = "aether_$next"
+                    },
+                )
                 var floatingCompanion by remember { mutableStateOf(homeLivePrefs.floatingCompanionEnabled) }
                 SwitchRow(
                     PuIcons.Screen,

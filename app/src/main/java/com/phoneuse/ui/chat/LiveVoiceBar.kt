@@ -26,7 +26,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
+import com.phoneuse.livevoice.AetherModel
+import com.phoneuse.livevoice.AetherOrbView
 import com.phoneuse.livevoice.HomeGeminiLiveSession
 import com.phoneuse.livevoice.LiveConnectionState
 import com.phoneuse.livevoice.LiveOrbState
@@ -35,7 +36,6 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.voice.LiveVoiceService
 import com.phoneuse.voice.VoiceCaptionBubble
-import com.phoneuse.voice.VoiceOrb
 
 @Composable
 internal fun LiveVoiceBar(
@@ -48,6 +48,8 @@ internal fun LiveVoiceBar(
     val context = LocalContext.current
     val c = pu
     val livePrefs = remember(context) { LiveVoicePrefs(context) }
+    var aetherModel by remember { mutableStateOf(AetherModel.fromId(livePrefs.aetherCoreModel)) }
+    val bgHex = if (c.dark) "0b0e19" else "0e1222"
     val savedGeminiKey by com.phoneuse.app.AppGraph.settings
         .providerKey(com.phoneuse.app.AuthMode.GEMINI)
         .collectAsState(initial = "")
@@ -165,24 +167,95 @@ internal fun LiveVoiceBar(
         }
 
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val orbMode = when {
+                geminiActive -> when {
+                    geminiUi.connectionState == LiveConnectionState.CONNECTING ||
+                        geminiUi.connectionState == LiveConnectionState.RECONNECTING -> "connecting"
+                    geminiUi.orbState == LiveOrbState.SPEAKING -> "speaking"
+                    geminiUi.orbState == LiveOrbState.THINKING -> "thinking"
+                    else -> "listening"
+                }
+                talking && phase == "Working" -> "speaking"
+                phase == "Working" -> "thinking"
+                classicActive -> "listening"
+                else -> "idle"
+            }
+            val orbRms = when {
+                geminiActive && geminiUi.orbState == LiveOrbState.SPEAKING -> geminiUi.speakerRms
+                geminiActive -> geminiUi.micRms
+                talking -> 0.55f
+                classicActive -> 0.35f
+                else -> 0f
+            }
+            val orbSize = when {
+                geminiActive -> 156.dp
+                roomy -> 152.dp
+                else -> 80.dp
+            }
             Column(
                 Modifier.clip(RoundedCornerShape(32.dp))
-                    .clickable(enabled = active || available, role = Role.Button, onClickLabel = label) { toggle() }
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                AndroidView(
-                    factory = { VoiceOrb(it) },
-                    update = { it.invalidate() },
-                    modifier = Modifier.size(if (roomy) 122.dp else 64.dp),
+                AetherOrbView(
+                    model = aetherModel,
+                    orbState = orbMode,
+                    rms = orbRms,
+                    bgHex = bgHex,
+                    compact = true,
+                    onClick = if (active || available) ({ toggle() }) else null,
+                    modifier = Modifier.size(orbSize),
                 )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     if (active) "$state · End voice" else label,
                     color = ink,
                     fontWeight = FontWeight.Medium,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(enabled = active || available, role = Role.Button, onClickLabel = label) { toggle() }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
+                if (roomy && !active) {
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AetherModel.entries.forEach { option ->
+                            val selected = option == aetherModel
+                            val dotColor = if (option == AetherModel.PRISM) Color(0xFF19D9ED) else Color(0xFFFFBF2C)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) dotColor.copy(alpha = 0.16f) else Color.Transparent)
+                                    .border(
+                                        1.dp,
+                                        if (selected) dotColor.copy(alpha = 0.7f) else c.line.copy(alpha = 0.55f),
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable {
+                                        aetherModel = option
+                                        livePrefs.aetherCoreModel = option.id
+                                        livePrefs.companionId = "aether_${option.id}"
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(dotColor))
+                                Text(
+                                    if (option == AetherModel.PRISM) "Prism" else "Ember",
+                                    color = if (selected) c.text else c.textSub,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             if (classicActive && talking) {
                 androidx.compose.material3.IconButton(

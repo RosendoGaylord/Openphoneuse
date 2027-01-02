@@ -19,6 +19,8 @@ data class CompanionOption(
 )
 
 val LIVE_COMPANIONS = listOf(
+    CompanionOption("aether_prism", "Aether Prism", "3D WebGL2 energy core (cyan)"),
+    CompanionOption("aether_ember", "Aether Ember", "3D WebGL2 plasma core (amber)"),
     CompanionOption("aura", "AURA 3D", "Pearl ceramic-glass bot"),
     CompanionOption("winged_visor", "Winged Visor", "Cyber-falcon airfoil wings"),
     CompanionOption("aero", "Aero 3D", "Solar-amber explorer drone"),
@@ -77,8 +79,21 @@ class LiveVoicePrefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_PHONE_TOOLS, value).apply()
 
     var companionId: String
-        get() = prefs.getString(KEY_COMPANION, "aura").orEmpty().ifBlank { "aura" }
-        set(value) = prefs.edit().putString(KEY_COMPANION, value.trim().ifBlank { "aura" }).apply()
+        get() = prefs.getString(KEY_COMPANION, "aether_prism").orEmpty().ifBlank { "aether_prism" }
+        set(value) {
+            val clean = value.trim().ifBlank { "aether_prism" }
+            prefs.edit().putString(KEY_COMPANION, clean).apply()
+            if (clean == "aether_prism") aetherCoreModel = "prism"
+            else if (clean == "aether_ember") aetherCoreModel = "ember"
+        }
+
+    /** Custom Three.js WebGL2 voice core shown on Home Screen ("prism" or "ember"). */
+    var aetherCoreModel: String
+        get() = prefs.getString(KEY_AETHER_MODEL, "prism").orEmpty().ifBlank { "prism" }
+        set(value) {
+            val clean = if (value.trim().lowercase().contains("ember")) "ember" else "prism"
+            prefs.edit().putString(KEY_AETHER_MODEL, clean).apply()
+        }
 
     var voiceMode: LiveVoiceMode
         get() {
@@ -149,6 +164,7 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_HOME_GEMINI_LIVE = "use_gemini_live_home_voice"
         private const val KEY_AI_CURSOR = "show_ai_mouse_cursor"
         private const val KEY_FLOATING_COMPANION = "floating_companion_enabled"
+        private const val KEY_AETHER_MODEL = "aether_core_model"
         private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v8"
     }
 }

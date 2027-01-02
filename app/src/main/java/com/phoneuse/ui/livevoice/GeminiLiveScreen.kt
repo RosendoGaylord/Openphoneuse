@@ -58,6 +58,8 @@ import com.phoneuse.app.AuthMode
 import com.phoneuse.livevoice.DEEPGRAM_VOICES
 import com.phoneuse.livevoice.GeminiLiveDuplexEngine
 import com.phoneuse.livevoice.GeminiModelDiscovery
+import com.phoneuse.livevoice.AetherModel
+import com.phoneuse.livevoice.AetherOrbView
 import com.phoneuse.livevoice.LIVE_COMPANIONS
 import com.phoneuse.livevoice.LiveAgentMode
 import com.phoneuse.livevoice.LiveCompanionView
@@ -157,36 +159,57 @@ fun GeminiLiveScreen(
             }
         }
 
-        // Companion Avatar Stage
+        // Companion Avatar Stage (Aether WebGL2 Core or 3D Companion)
+        val isAether = companionId == "aether_prism" || companionId == "aether_ember"
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp)
+                .height(if (isAether) 256.dp else 210.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(c.surface)
+                .background(if (isAether) Color(0xFF0B0E19) else c.surface)
                 .border(1.dp, c.line, RoundedCornerShape(18.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    LiveCompanionView(ctx).apply {
-                        setCharacter(companionId)
-                        setShowStatusJewel(true)
-                        setOnClickListener { triggerTapBounce() }
-                    }
-                },
-                update = { view ->
-                    view.setCharacter(companionId)
-                    view.isLiveConnected = ui.connectionState == LiveConnectionState.CONNECTED
-                    view.updateState(
-                        newMode = if (isLive) LiveAgentMode.ACT else LiveAgentMode.PAUSE,
-                        newOrbState = ui.orbState,
-                        newMicRms = ui.micRms,
-                        newSpeakAmplitude = ui.speakerRms,
-                    )
-                },
-                modifier = Modifier.size(196.dp),
-            )
+            if (isAether) {
+                val aetherMode = when {
+                    ui.connectionState == LiveConnectionState.CONNECTING ||
+                        ui.connectionState == LiveConnectionState.RECONNECTING -> "connecting"
+                    ui.orbState == LiveOrbState.SPEAKING -> "speaking"
+                    ui.orbState == LiveOrbState.THINKING -> "thinking"
+                    ui.connectionState == LiveConnectionState.CONNECTED -> "listening"
+                    else -> "idle"
+                }
+                val aetherRms = if (ui.orbState == LiveOrbState.SPEAKING) ui.speakerRms else ui.micRms
+                AetherOrbView(
+                    model = AetherModel.fromId(companionId),
+                    orbState = aetherMode,
+                    rms = aetherRms,
+                    bgHex = "0b0e19",
+                    compact = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        LiveCompanionView(ctx).apply {
+                            setCharacter(companionId)
+                            setShowStatusJewel(true)
+                            setOnClickListener { triggerTapBounce() }
+                        }
+                    },
+                    update = { view ->
+                        view.setCharacter(companionId)
+                        view.isLiveConnected = ui.connectionState == LiveConnectionState.CONNECTED
+                        view.updateState(
+                            newMode = if (isLive) LiveAgentMode.ACT else LiveAgentMode.PAUSE,
+                            newOrbState = ui.orbState,
+                            newMicRms = ui.micRms,
+                            newSpeakAmplitude = ui.speakerRms,
+                        )
+                    },
+                    modifier = Modifier.size(196.dp),
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
