@@ -370,9 +370,12 @@ fun SettingsScreen(
             Section("Voice and speech", PuIcons.Mic)
             Group {
                 ValueRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE }, first = true)
+                val tinyCodes = com.phoneuse.tinyasr.TinyAsrPrefs.installedCodes(context)
+                val tinyOn = com.phoneuse.tinyasr.TinyAsrPrefs.isEnabled(context) && tinyCodes.isNotEmpty()
                 SubRow(PuIcons.Mic, "Speech recognition",
                     speechLocale(selectedVoiceTag) +
-                        if (deviceOnly) " · On-device only" else " · Automatic",
+                        (if (deviceOnly) " · On-device only" else " · Automatic") +
+                        (if (tinyOn) " · TinyASR (${tinyCodes.sorted().joinToString("/")})" else ""),
                     onClick = { recognitionOpen = true })
                 ValueRow(PuIcons.Calendar, tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT })
                 ValueRow(PuIcons.Bolt, "Speech speed", rate.toString() + "×", onClick = {
@@ -1563,29 +1566,63 @@ private fun RecognitionDialog(
     LaunchedEffect(selected, idle) {
         if (idle) pack = checkVoicePack(context, selected)
     }
+    var sttTab by remember { mutableStateOf(0) } // 0 = System / On-device, 1 = TinyASR Offline
+    val dismissAll = {
+        com.phoneuse.tinyasr.TinyAsrEngine.cancel()
+        close()
+    }
     AlertDialog(
-        onDismissRequest = close, containerColor = c.surface,
+        onDismissRequest = dismissAll, containerColor = c.surface,
         title = { Text("Speech recognition", color = c.text) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Selected language", color = c.textSub, fontSize = 13.sp)
-                Text(speechLocale(selected), color = c.accentText, fontWeight = FontWeight.SemiBold)
-                SwitchRow(PuIcons.Mic, "On-device only",
-                    "Use the phone’s speech pack for live voice and in-app dictation. No online speech fallback. AI commands may still use the internet.",
-                    deviceOnly, first = true, enabled = android.os.Build.VERSION.SDK_INT >= 31, onChange = onMode)
-                Text("Offline pack · " + (pack ?: if (idle) "Checking…" else "End voice to check availability."),
-                    color = c.textSub, fontSize = 13.sp)
-                report.active?.let { RecognitionDetails("Current request", it) }
-                report.last?.let { RecognitionDetails("Last recognition", it) }
-                if (report.active == null && report.last == null) {
-                    Text("Use the microphone for a command to see the recognizer and its results here.", color = c.text)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "On-device", 1 to "TinyASR Offline").forEach { (idx, label) ->
+                        val selectedTab = sttTab == idx
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selectedTab) c.accentSoft else c.bg)
+                                .border(1.dp, if (selectedTab) c.accentText else c.line, RoundedCornerShape(10.dp))
+                                .clickable { sttTab = idx }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                color = if (selectedTab) c.accentText else c.textSub,
+                                fontSize = 12.sp,
+                                fontWeight = if (selectedTab) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
-                Text("Online describes phone connectivity when listening started. The provider may process speech locally. Detection and confidence depend on the provider.",
-                    color = c.textSub, fontSize = 12.sp, lineHeight = 17.sp)
+                if (sttTab == 0) {
+                    Text("Selected language", color = c.textSub, fontSize = 13.sp)
+                    Text(speechLocale(selected), color = c.accentText, fontWeight = FontWeight.SemiBold)
+                    SwitchRow(PuIcons.Mic, "On-device only",
+                        "Use the phone’s speech pack for live voice and in-app dictation. No online speech fallback. AI commands may still use the internet.",
+                        deviceOnly, first = true, enabled = android.os.Build.VERSION.SDK_INT >= 31, onChange = onMode)
+                    Text("Offline pack · " + (pack ?: if (idle) "Checking…" else "End voice to check availability."),
+                        color = c.textSub, fontSize = 13.sp)
+                    report.active?.let { RecognitionDetails("Current request", it) }
+                    report.last?.let { RecognitionDetails("Last recognition", it) }
+                    if (report.active == null && report.last == null) {
+                        Text("Use the microphone for a command to see the recognizer and its results here.", color = c.text)
+                    }
+                    Text("Online describes phone connectivity when listening started. The provider may process speech locally. Detection and confidence depend on the provider.",
+                        color = c.textSub, fontSize = 12.sp, lineHeight = 17.sp)
+                } else {
+                    com.phoneuse.tinyasr.TinyAsrTab()
+                }
             }
         },
-        confirmButton = { TextButton(onClick = changeLanguage) { Text("Change language", color = c.accentText) } },
-        dismissButton = { TextButton(onClick = close) { Text("Close", color = c.text) } },
+        confirmButton = {
+            if (sttTab == 0) TextButton(onClick = changeLanguage) { Text("Change language", color = c.accentText) }
+        },
+        dismissButton = { TextButton(onClick = dismissAll) { Text("Close", color = c.text) } },
     )
 }
 
