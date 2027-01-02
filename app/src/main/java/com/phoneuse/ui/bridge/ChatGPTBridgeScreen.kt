@@ -134,7 +134,7 @@ fun ChatGPTBridgeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(c.bg)
+            .background(c.pageWash)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {

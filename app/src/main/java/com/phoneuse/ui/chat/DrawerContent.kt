@@ -146,7 +146,7 @@ fun DrawerContent(
                     .height(48.dp)
                     .clip(tool)
                     .background(c.sunken)
-                    .border(1.dp, c.line, tool)
+                    .border(1.dp, c.accentBorder.copy(alpha = 0.40f), tool)
                     .clickable(role = Role.Button, onClick = onRoutines)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -241,6 +241,7 @@ private fun ConversationRow(conv: Conversation, pinned: Boolean, togglePin: () -
             .height(54.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) c.accentSoft else Color.Transparent)
+            .then(if (selected) Modifier.border(1.dp, c.accentBorder.copy(alpha = 0.48f), RoundedCornerShape(16.dp)) else Modifier)
             .combinedClickable(
                 onClick = onClick,
                 onLongClickLabel = tr("Delete chat", "대화 삭제"),

@@ -122,12 +122,14 @@ fun PuSwitch(
 ) {
     val knob = height - 6.dp
     val bg by animateColorAsState(if (checked) pu.primary else pu.switchOff, label = "switchBg")
+    val border by animateColorAsState(if (checked) pu.accent.copy(alpha = 0.7f) else pu.line.copy(alpha = 0.8f), label = "switchBorder")
     val x = animateDpAsState(if (checked) width - knob - 3.dp else 3.dp, label = "switchKnob")
     Box(
         modifier
             .size(width, height)
             .clip(CircleShape)
             .background(bg)
+            .border(1.dp, border, CircleShape)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .semantics { contentDescription = label },
     ) {
@@ -171,6 +173,7 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
                     .then(if (on) Modifier.shadow(1.dp, RoundedCornerShape(10.dp)) else Modifier)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (on) pu.segmentOn else Color.Transparent)
+                    .then(if (on) Modifier.border(1.dp, pu.accentBorder.copy(alpha = 0.6f), RoundedCornerShape(10.dp)) else Modifier)
                     .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(value) }),
                 contentAlignment = Alignment.Center,
             ) {
@@ -193,6 +196,7 @@ fun FastTag(modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(pu.accentSoft)
+            .border(1.dp, pu.accentBorder.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
         fontSize = 11.sp,
         lineHeight = 14.sp,
@@ -232,7 +236,7 @@ fun PuButton(
             .clip(shape)
             .then(if (enabled && kind == ButtonKind.PRIMARY) Modifier.background(pu.actionFill)
                 else Modifier.background(if (enabled) bg else bg.copy(alpha = 0.4f)))
-            .then(if (kind == ButtonKind.OUTLINE) Modifier.border(1.dp, pu.inputBorder, shape) else Modifier)
+            .then(if (kind == ButtonKind.OUTLINE) Modifier.border(1.dp, pu.accentBorder.copy(alpha = if (pu.dark) 0.55f else 0.75f), shape) else Modifier)
             .clickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled && !loading, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,

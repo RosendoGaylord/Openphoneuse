@@ -8,7 +8,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -207,6 +209,7 @@ fun ChatScreen(
     LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
     val activeHomeVoice = home && !showBoard && (geminiLiveActive || voicePhase.isNotEmpty())
     val themedHome = home && !showBoard && c.dark
+    val themedDashboard = home && showBoard && c.dark
     val useHomeVoiceStage = home && !showBoard && (
         activeHomeVoice || (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy())
     )
@@ -216,7 +219,7 @@ fun ChatScreen(
         modifier
             .fillMaxSize()
             .then(
-                if (activeHomeVoice || themedHome) Modifier.background(homeBgColor)
+                if (activeHomeVoice || themedHome || themedDashboard) Modifier.background(homeBgColor)
                 else Modifier.background(c.pageWash),
             ),
     ) {
@@ -225,6 +228,14 @@ fun ChatScreen(
             bgColor = homeBgColor,
             accentColor = homeAccent,
             modifier = Modifier.fillMaxSize(),
+            ambientPulses = true,
+        )
+    } else if (themedDashboard) {
+        LuimasHudBackdrop(
+            bgColor = homeBgColor,
+            accentColor = homeAccent,
+            modifier = Modifier.fillMaxSize(),
+            ambientPulses = false,
         )
     }
     Column(Modifier.fillMaxSize()) {
@@ -309,6 +320,12 @@ fun ChatScreen(
                         nudgeLog = nudgeLog,
                         onNudgeAction = { sent, action -> runNudgeAction(context, sent.dedupeKey, action) { vm.startCardPrompt(it) } },
                         onNudgeClose = { proactive.ignored(it.dedupeKey) },
+                        onShowVoice = {
+                            editingToday = false
+                            showBoard = false
+                        },
+                        onOpenDigest = onOpenDigest,
+                        voiceActive = voicePhase.isNotEmpty() || geminiLiveActive,
                     )
                 }
             } else {
@@ -427,13 +444,15 @@ private fun TopBar(
                 Modifier
                     .height(40.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(c.panelFill)
+                    .background(c.surface.copy(alpha = if (c.dark) 0.72f else 0.94f))
+                    .border(1.dp, c.accentBorder.copy(alpha = if (c.dark) 0.48f else 0.58f), RoundedCornerShape(20.dp))
                     .clickable(role = Role.Button, onClick = onModelChip)
                     .semantics { contentDescription = tr("Model: ${modelDisplayName(model)}${if (fast) ", fast mode" else ""}. Change", "모델: ${modelDisplayName(model)}${if (fast) ", 빠른 모드" else ""}. 바꾸기") }
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(c.accent))
                 Text(
                     modelChipName(model),
                     fontSize = 14.sp,
@@ -444,7 +463,7 @@ private fun TopBar(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (fast) FastTag()
-                Icon(PuIcons.ChevronDown, null, tint = c.textSub, modifier = Modifier.size(14.dp))
+                Icon(PuIcons.ChevronDown, null, tint = c.accentText, modifier = Modifier.size(14.dp))
             }
         }
         IconBtn(PuIcons.Plus, tr("New chat", "새 대화"), onNewChat)
@@ -488,6 +507,7 @@ private fun OtherRunBanner(asking: Boolean, onShow: () -> Unit) {
             .fillMaxWidth()
             .clip(shape)
             .background(c.liveBg)
+            .border(1.dp, c.liveBorder, shape)
             .clickable(role = Role.Button, onClick = onShow)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -1340,8 +1340,14 @@ private fun UsageSummary(onOpenUsage: () -> Unit) {
 private fun Section(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Row(Modifier.padding(start = 4.dp, top = 22.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(28.dp).clip(RoundedCornerShape(10.dp)).background(pu.accentSoft),
-            contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(pu.accentSoft)
+                .border(1.dp, pu.accentBorder.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(icon, contentDescription = null, tint = pu.accentText, modifier = Modifier.size(17.dp))
         }
         Text(title, Modifier.padding(start = 9.dp), fontSize = 15.sp,
@@ -1353,7 +1359,8 @@ private fun Section(title: String, icon: androidx.compose.ui.graphics.vector.Ima
 private fun Group(content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(21.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(pu.panelFill).border(1.dp, pu.line, shape),
+        Modifier.fillMaxWidth().clip(shape).background(pu.panelFill)
+            .border(1.dp, pu.accentBorder.copy(alpha = if (pu.dark) 0.28f else 0.24f), shape),
         content = content,
     )
 }
@@ -1703,21 +1710,22 @@ private fun CoreControlsCard(
     onPreset: (Int) -> Unit,
     onReset: () -> Unit,
 ) {
+    val c = pu
     val accent = Color(cfg.accentHex)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 12.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF071120))
-            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .background(c.sunken)
+            .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "CORE CONTROLS",
-                color = Color(0xFFDCE6F2),
+                color = c.text,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.4.sp,
@@ -1735,7 +1743,7 @@ private fun CoreControlsCard(
             Spacer(Modifier.width(6.dp))
             Text(
                 "↺",
-                color = Color(0xFFA4B6C9),
+                color = c.textSub,
                 fontSize = 16.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -1777,7 +1785,7 @@ private fun CoreControlsCard(
             onValueChange = onSensitivity,
         )
 
-        Text("Spectral Preset", color = Color(0xFFA4B6C9), fontSize = 11.sp)
+        Text("Spectral Preset", color = c.textSub, fontSize = 11.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 Triple(0, "Amber", Color(0xFFFFBF2C)),
@@ -1789,10 +1797,10 @@ private fun CoreControlsCard(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) dot.copy(alpha = 0.22f) else Color(0x18B9CBE9))
+                        .background(if (selected) dot.copy(alpha = 0.22f) else c.chip)
                         .border(
                             1.dp,
-                            if (selected) dot.copy(alpha = 0.85f) else Color(0x2EADC4E0),
+                            if (selected) dot.copy(alpha = 0.85f) else c.line,
                             RoundedCornerShape(12.dp),
                         )
                         .clickable { onPreset(idx) }
@@ -1804,7 +1812,7 @@ private fun CoreControlsCard(
                     Spacer(Modifier.width(5.dp))
                     Text(
                         name,
-                        color = if (selected) Color.White else Color(0xFFC5D3E3),
+                        color = if (selected) c.text else c.textSub,
                         fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     )
@@ -1823,10 +1831,11 @@ private fun CoreSliderRow(
     accent: Color,
     onValueChange: (Float) -> Unit,
 ) {
+    val c = pu
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = Color(0xFFDCE6F2), fontSize = 12.sp, modifier = Modifier.weight(1f))
-            Text(valueText, color = Color(0xFFA4B6C9), fontSize = 11.sp)
+            Text(label, color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(valueText, color = c.textSub, style = MonoStyle, fontSize = 11.sp)
         }
         androidx.compose.material3.Slider(
             value = value,
@@ -1835,7 +1844,7 @@ private fun CoreSliderRow(
             colors = androidx.compose.material3.SliderDefaults.colors(
                 thumbColor = accent,
                 activeTrackColor = accent,
-                inactiveTrackColor = Color(0x33A3CBE7),
+                inactiveTrackColor = c.line.copy(alpha = 0.7f),
             ),
             modifier = Modifier.fillMaxWidth().height(28.dp),
         )

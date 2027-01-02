@@ -279,8 +279,19 @@ class LiveVoicePrefs(context: Context) {
         private val _coreConfigFlow = MutableStateFlow(AetherCoreConfig())
         val coreConfigFlow: StateFlow<AetherCoreConfig> = _coreConfigFlow.asStateFlow()
 
+        /** Lightweight SharedPreferences read (no AndroidKeyStore init) so theme/HUD sync is instant & safe. */
         fun syncCoreConfig(context: Context) {
-            _coreConfigFlow.value = LiveVoicePrefs(context).readCoreConfig()
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val model = prefs.getString(KEY_AETHER_MODEL, "prism").orEmpty().ifBlank { "prism" }
+            val fallbackPreset = if (model == "ember") 0 else 1
+            _coreConfigFlow.value = AetherCoreConfig(
+                model = model,
+                rotationSpeed = prefs.getFloat(KEY_CORE_SPEED, 0.30f).coerceIn(0f, 2f),
+                bloomIntensity = prefs.getFloat(KEY_CORE_BLOOM, 0.54f).coerceIn(0f, 1.8f),
+                particleIntensity = prefs.getFloat(KEY_CORE_PARTICLE, 1.05f).coerceIn(0f, 1.6f),
+                micSensitivity = prefs.getFloat(KEY_CORE_SENSITIVITY, 1.30f).coerceIn(0.2f, 3f),
+                spectralPreset = prefs.getInt(KEY_CORE_PRESET, fallbackPreset).coerceIn(0, 2),
+            )
         }
     }
 }

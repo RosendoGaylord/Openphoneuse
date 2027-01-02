@@ -78,15 +78,23 @@ private fun NudgeCard(sent: SentNudge, now: Long, onAction: (SentNudge, NudgeAct
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape),
+            .background(c.surface.copy(alpha = if (c.dark) 0.86f else 0.96f))
+            .border(1.dp, c.accentBorder.copy(alpha = if (marked) 0.72f else if (c.dark) 0.36f else 0.48f), shape),
     ) {
         // The board marks the anniversary card with the accent bar.
         if (marked) Box(Modifier.width(4.dp).fillMaxHeight().background(c.accent))
         Column(Modifier.weight(1f).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(n.kind.label, Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (marked) c.accentText else c.textSub)
-                Text(sentAt(sent.sentAt, now), style = MonoStyle, fontSize = 12.sp, color = c.textSub)
+                Text(
+                    n.kind.label.uppercase(),
+                    Modifier.weight(1f),
+                    style = MonoStyle,
+                    fontSize = 10.5.sp,
+                    letterSpacing = 1.0.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (marked) c.accentText else c.accentText.copy(alpha = 0.85f),
+                )
+                Text(sentAt(sent.sentAt, now), style = MonoStyle, fontSize = 11.5.sp, color = c.textSub)
                 IconBtn(PuIcons.Close, tr("Close", "닫기"), { onClose(sent) }, tint = c.textSub, iconSize = 16.dp)
             }
             Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

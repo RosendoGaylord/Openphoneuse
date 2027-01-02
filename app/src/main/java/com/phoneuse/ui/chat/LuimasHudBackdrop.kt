@@ -20,9 +20,9 @@ import androidx.compose.ui.unit.dp
 /**
  * Deep, calm, futuristic pure-Compose **Luimas HUD Backdrop**:
  * - Dim OLED-friendly tinted base (`#050C18` Cyan / `#0F0904` Amber / `#14060C` Crimson)
- * - Soft subtle ambient top & bottom glow (never glaring cyan)
+ * - Soft subtle ambient top & bottom glow (never glaring)
  * - **Static** 38dp wire grid (`alpha = 0.055`) — never drifts/scrolls
- * - Tiny slow-traveling light pulses gliding quietly along the grid wires (circuit-board look)
+ * - Optional slow-traveling light pulses gliding quietly along the grid wires (circuit-board look)
  * - 4 delicate corner HUD brackets neatly framing below the top bar and above the bottom dock
  */
 @Composable
@@ -30,26 +30,35 @@ internal fun LuimasHudBackdrop(
     bgColor: Color,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    ambientPulses: Boolean = true,
 ) {
-    val transition = rememberInfiniteTransition(label = "hudPulses")
-    val p1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(11_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "pulse1",
-    )
-    val p2 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(14_500, easing = LinearEasing), RepeatMode.Restart),
-        label = "pulse2",
-    )
-    val p3 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(17_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "pulse3",
-    )
+    val p1: Float
+    val p2: Float
+    val p3: Float
+    if (ambientPulses) {
+        val transition = rememberInfiniteTransition(label = "hudPulses")
+        val a1 by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(11_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "pulse1",
+        )
+        val a2 by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(14_500, easing = LinearEasing), RepeatMode.Restart),
+            label = "pulse2",
+        )
+        val a3 by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(17_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "pulse3",
+        )
+        p1 = a1; p2 = a2; p3 = a3
+    } else {
+        p1 = 0f; p2 = 0f; p3 = 0f
+    }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
@@ -135,11 +144,13 @@ internal fun LuimasHudBackdrop(
             drawCircle(color = accentColor.copy(alpha = 0.18f), radius = beadR * 2.6f, center = Offset(x, headY))
         }
 
-        drawHPulse((rows * 0.22f).toInt(), p1, reverse = false)
-        drawHPulse((rows * 0.58f).toInt(), p2, reverse = true)
-        drawHPulse((rows * 0.78f).toInt(), (p3 + 0.35f) % 1f, reverse = false)
-        drawVPulse((cols * 0.24f).toInt(), (p2 + 0.20f) % 1f, reverse = false)
-        drawVPulse((cols * 0.76f).toInt(), (p1 + 0.55f) % 1f, reverse = true)
+        if (ambientPulses) {
+            drawHPulse((rows * 0.22f).toInt(), p1, reverse = false)
+            drawHPulse((rows * 0.58f).toInt(), p2, reverse = true)
+            drawHPulse((rows * 0.78f).toInt(), (p3 + 0.35f) % 1f, reverse = false)
+            drawVPulse((cols * 0.24f).toInt(), (p2 + 0.20f) % 1f, reverse = false)
+            drawVPulse((cols * 0.76f).toInt(), (p1 + 0.55f) % 1f, reverse = true)
+        }
 
         // Gentle outer tint so edges stay sleek & dim
         drawRect(
