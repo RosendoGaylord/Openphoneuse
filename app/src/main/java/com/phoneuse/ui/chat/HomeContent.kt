@@ -152,7 +152,7 @@ fun HomeContent(
                 Modifier
                     .weight(1f).fillMaxWidth()
                     .verticalScroll(scroll)
-                    .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 18.dp),
             ) content@{
                 TodayHomeHeader(

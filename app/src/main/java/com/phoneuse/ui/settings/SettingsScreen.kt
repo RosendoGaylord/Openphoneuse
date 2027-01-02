@@ -1029,51 +1029,102 @@ private fun AccountCard(
     }
 
     val shape = RoundedCornerShape(21.dp)
+    val configured = account.chatGptSignedIn || account.hasApiKey ||
+        (account.mode == AuthMode.COMPATIBLE && account.compatibleBaseUrl.isNotBlank())
+    var userExpanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val cardExpanded = userExpanded ?: !configured
+    val providerTitle = when (account.mode) {
+        AuthMode.CHATGPT -> tr("ChatGPT subscription", "ChatGPT 구독")
+        AuthMode.API_KEY -> tr("OpenAI API key", "OpenAI API 키")
+        AuthMode.COMPATIBLE -> tr("Custom server", "직접 연결 서버")
+        else -> ModelProviders.label(account.mode) + tr(" API key", " API 키")
+    }
+    val providerSub = when {
+        account.mode == AuthMode.CHATGPT && account.chatGptSignedIn -> account.email ?: tr("Signed in", "로그인됨")
+        account.mode == AuthMode.COMPATIBLE && account.compatibleBaseUrl.isNotBlank() -> account.compatibleBaseUrl
+        account.hasApiKey -> tr("Encrypted on this device · Tap to edit", "기기에 암호화 저장됨 · 눌러서 수정")
+        else -> tr("Tap to configure provider or API key", "눌러서 서비스 또는 API 키 설정")
+    }
     Column(
         Modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
             .clip(shape)
             .background(c.panelFill)
-            .border(1.dp, c.line, shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .border(1.dp, c.accentBorder.copy(alpha = if (c.dark) 0.36f else 0.42f), shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (cardExpanded) 12.dp else 0.dp),
     ) {
-        val choose: (AuthMode) -> Unit = { mode ->
-            scope.launch {
-                settings.setAuthMode(mode)
-                onAccountChanged()
+        // Compact collapsible header (closed by default once a provider/key is configured).
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) { userExpanded = !cardExpanded }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(c.accentSoft)
+                    .border(1.dp, c.accentBorder.copy(alpha = 0.55f), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(PuIcons.Card, null, Modifier.size(18.dp), tint = c.accentText)
             }
-        }
-        val compact = account.mode == AuthMode.CHATGPT && account.chatGptSignedIn
-        var providersOpen by rememberSaveable(compact) { mutableStateOf(false) }
-        if (compact) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(c.sunken)
-                .clickable(role = Role.Button) { providersOpen = !providersOpen }
-                .heightIn(min = 48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(PuIcons.Card, null, Modifier.size(19.dp), tint = c.accentText)
-                Text(tr("ChatGPT subscription", "ChatGPT 구독"), Modifier.weight(1f).padding(horizontal = 10.dp),
-                    fontSize = 14.sp, color = c.text, fontWeight = FontWeight.Medium)
-                Icon(if (providersOpen) PuIcons.ChevronUp else PuIcons.ChevronDown,
-                    tr("Choose provider", "서비스 선택"), Modifier.size(18.dp), tint = c.accentText)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(providerTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(providerSub, fontSize = 12.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }
-        androidx.compose.animation.AnimatedVisibility(visible = !compact || providersOpen) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // OpenAI on the first row, the other providers (each with its own API key) on the second.
-                Segmented(
-                    listOf(AuthMode.CHATGPT to tr("ChatGPT subscription", "ChatGPT 구독"), AuthMode.API_KEY to tr("OpenAI API key", "OpenAI API 키")),
-                    account.mode,
-                    choose,
-                )
-                Segmented(
-                    listOf(AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI).map { it to ModelProviders.label(it) } +
-                        (AuthMode.COMPATIBLE to tr("Other", "기타")),
-                    account.mode,
-                    choose,
-                )
+            if (configured) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.accentSoft)
+                        .border(1.dp, c.accentBorder.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text("ACTIVE", style = MonoStyle, color = c.accentText, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp)
+                }
             }
+            Icon(
+                if (cardExpanded) PuIcons.ChevronUp else PuIcons.ChevronDown,
+                tr("Toggle provider settings", "서비스 설정 펼치기/접기"),
+                Modifier.size(18.dp),
+                tint = c.accentText,
+            )
         }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = cardExpanded,
+            enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
+                val choose: (AuthMode) -> Unit = { mode ->
+                    scope.launch {
+                        settings.setAuthMode(mode)
+                        onAccountChanged()
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // OpenAI on the first row, the other providers (each with its own API key) on the second.
+                    Segmented(
+                        listOf(AuthMode.CHATGPT to tr("ChatGPT subscription", "ChatGPT 구독"), AuthMode.API_KEY to tr("OpenAI API key", "OpenAI API 키")),
+                        account.mode,
+                        choose,
+                    )
+                    Segmented(
+                        listOf(AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI).map { it to ModelProviders.label(it) } +
+                            (AuthMode.COMPATIBLE to tr("Other", "기타")),
+                        account.mode,
+                        choose,
+                    )
+                }
         when (account.mode) {
             AuthMode.CHATGPT -> {
                 if (loginJob != null) {
@@ -1203,8 +1254,10 @@ private fun AccountCard(
                 }
             }
         }
-        // Board Settings: the way to the Usage screen.
-        UsageSummary(onOpenUsage)
+                // Board Settings: the way to the Usage screen.
+                UsageSummary(onOpenUsage)
+            }
+        }
     }
 }
 
@@ -1712,6 +1765,12 @@ private fun CoreControlsCard(
 ) {
     val c = pu
     val accent = Color(cfg.accentHex)
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val presetName = when (cfg.spectralPreset) {
+        0 -> "Amber"
+        2 -> "Crimson"
+        else -> "Cyan"
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1720,9 +1779,18 @@ private fun CoreControlsCard(
             .background(c.sunken)
             .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (expanded) 8.dp else 0.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Compact collapsible header (closed by default like other Settings rows).
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Text(
                 "CORE CONTROLS",
                 color = c.text,
@@ -1731,91 +1799,110 @@ private fun CoreControlsCard(
                 letterSpacing = 1.4.sp,
                 modifier = Modifier.weight(1f),
             )
-            Box(
+            Row(
                 Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .background(accent.copy(alpha = 0.14f))
                     .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("ACTIVE", color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(accent))
+                Text(presetName, color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
             }
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "↺",
-                color = c.textSub,
-                fontSize = 16.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onReset)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            if (expanded) {
+                Text(
+                    "↺",
+                    color = c.textSub,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onReset)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Icon(
+                if (expanded) PuIcons.ChevronUp else PuIcons.ChevronDown,
+                "Toggle core controls",
+                Modifier.size(18.dp),
+                tint = accent,
             )
         }
 
-        CoreSliderRow(
-            label = "Rotation Speed",
-            valueText = String.format(java.util.Locale.US, "%.2fx", cfg.rotationSpeed),
-            value = cfg.rotationSpeed,
-            range = 0f..2f,
-            accent = accent,
-            onValueChange = onSpeed,
-        )
-        CoreSliderRow(
-            label = "Bloom Intensity",
-            valueText = String.format(java.util.Locale.US, "%.2f", cfg.bloomIntensity),
-            value = cfg.bloomIntensity,
-            range = 0f..1.8f,
-            accent = accent,
-            onValueChange = onBloom,
-        )
-        CoreSliderRow(
-            label = "Particle Intensity",
-            valueText = String.format(java.util.Locale.US, "%.2fx", cfg.particleIntensity),
-            value = cfg.particleIntensity,
-            range = 0f..1.6f,
-            accent = accent,
-            onValueChange = onParticle,
-        )
-        CoreSliderRow(
-            label = "Mic Sensitivity",
-            valueText = String.format(java.util.Locale.US, "%.1fx", cfg.micSensitivity),
-            value = cfg.micSensitivity,
-            range = 0.2f..3f,
-            accent = accent,
-            onValueChange = onSensitivity,
-        )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = expanded,
+            enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp).height(1.dp).background(c.lineSoft))
+                CoreSliderRow(
+                    label = "Rotation Speed",
+                    valueText = String.format(java.util.Locale.US, "%.2fx", cfg.rotationSpeed),
+                    value = cfg.rotationSpeed,
+                    range = 0f..2f,
+                    accent = accent,
+                    onValueChange = onSpeed,
+                )
+                CoreSliderRow(
+                    label = "Bloom Intensity",
+                    valueText = String.format(java.util.Locale.US, "%.2f", cfg.bloomIntensity),
+                    value = cfg.bloomIntensity,
+                    range = 0f..1.8f,
+                    accent = accent,
+                    onValueChange = onBloom,
+                )
+                CoreSliderRow(
+                    label = "Particle Intensity",
+                    valueText = String.format(java.util.Locale.US, "%.2fx", cfg.particleIntensity),
+                    value = cfg.particleIntensity,
+                    range = 0f..1.6f,
+                    accent = accent,
+                    onValueChange = onParticle,
+                )
+                CoreSliderRow(
+                    label = "Mic Sensitivity",
+                    valueText = String.format(java.util.Locale.US, "%.1fx", cfg.micSensitivity),
+                    value = cfg.micSensitivity,
+                    range = 0.2f..3f,
+                    accent = accent,
+                    onValueChange = onSensitivity,
+                )
 
-        Text("Spectral Preset", color = c.textSub, fontSize = 11.sp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                Triple(0, "Amber", Color(0xFFFFBF2C)),
-                Triple(1, "Cyan", Color(0xFF19D9ED)),
-                Triple(2, "Crimson", Color(0xFFFA3359)),
-            ).forEach { (idx, name, dot) ->
-                val selected = cfg.spectralPreset == idx
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) dot.copy(alpha = 0.22f) else c.chip)
-                        .border(
-                            1.dp,
-                            if (selected) dot.copy(alpha = 0.85f) else c.line,
-                            RoundedCornerShape(12.dp),
-                        )
-                        .clickable { onPreset(idx) }
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(dot))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        name,
-                        color = if (selected) c.text else c.textSub,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    )
+                Text("Spectral Preset", color = c.textSub, fontSize = 11.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        Triple(0, "Amber", Color(0xFFFFBF2C)),
+                        Triple(1, "Cyan", Color(0xFF19D9ED)),
+                        Triple(2, "Crimson", Color(0xFFFA3359)),
+                    ).forEach { (idx, name, dot) ->
+                        val selected = cfg.spectralPreset == idx
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) dot.copy(alpha = 0.22f) else c.chip)
+                                .border(
+                                    1.dp,
+                                    if (selected) dot.copy(alpha = 0.85f) else c.line,
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable { onPreset(idx) }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(dot))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                name,
+                                color = if (selected) c.text else c.textSub,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
             }
         }

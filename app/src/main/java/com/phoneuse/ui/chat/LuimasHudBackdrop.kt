@@ -163,10 +163,10 @@ internal fun LuimasHudBackdrop(
             ),
         )
 
-        // 5. Four delicate corner brackets framed cleanly between top bar and bottom dock
-        val sidePad = 14.dp.toPx()
-        val topPad = 68.dp.toPx()
-        val bottomPad = 86.dp.toPx()
+        // 5. Four delicate corner brackets framed cleanly outside content between top bar and bottom dock
+        val sidePad = 8.dp.toPx()
+        val topPad = 60.dp.toPx()
+        val bottomPad = 82.dp.toPx()
         val len = 18.dp.toPx()
         val bracketStroke = 1.4.dp.toPx()
         val bracketColor = accentColor.copy(alpha = 0.48f)

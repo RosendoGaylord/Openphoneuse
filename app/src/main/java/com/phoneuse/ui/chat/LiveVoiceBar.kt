@@ -241,7 +241,7 @@ internal fun LiveVoiceBar(
                             when {
                                 active -> 184.dp
                                 roomy -> 176.dp
-                                else -> 88.dp
+                                else -> 112.dp
                             },
                         ),
                     )
