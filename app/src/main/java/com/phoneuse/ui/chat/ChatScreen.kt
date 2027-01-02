@@ -203,7 +203,17 @@ fun ChatScreen(
     }
 
     val progress = layout == ChatPaneLayout.PROGRESS
-    Column(modifier.fillMaxSize().background(c.pageWash)) {
+    val coreConfig by com.phoneuse.livevoice.LiveVoicePrefs.coreConfigFlow.collectAsState()
+    LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
+    val activeHomeVoice = home && !showBoard && (geminiLiveActive || voicePhase.isNotEmpty())
+    Column(
+        modifier
+            .fillMaxSize()
+            .then(
+                if (activeHomeVoice) Modifier.background(androidx.compose.ui.graphics.Color(coreConfig.stageBgColorLong))
+                else Modifier.background(c.pageWash),
+            ),
+    ) {
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
@@ -211,7 +221,17 @@ fun ChatScreen(
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (home && !showBoard) {
+            if (activeHomeVoice) {
+                LiveVoiceBar(
+                    current = current,
+                    phase = voicePhase,
+                    available = true,
+                    large = true,
+                    fullStage = true,
+                    onOpenGeminiLive = onOpenGeminiLive,
+                    modifier = Modifier.fillMaxSize().padding(top = 6.dp, bottom = 6.dp),
+                )
+            } else if (home && !showBoard) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -330,7 +350,7 @@ fun ChatScreen(
             ) {
                 AttachSheet(attach)
             }
-            if (!progress && (voicePhase.isNotEmpty() || geminiLiveActive ||
+            if (!activeHomeVoice && !progress && (voicePhase.isNotEmpty() || geminiLiveActive ||
                     (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy()))) {
                 LiveVoiceBar(
                     current, voicePhase,

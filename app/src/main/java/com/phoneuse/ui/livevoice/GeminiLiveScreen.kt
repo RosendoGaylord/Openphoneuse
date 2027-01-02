@@ -160,15 +160,17 @@ fun GeminiLiveScreen(
             }
         }
 
-        // Companion Avatar Stage (Aether WebGL2 Core or 3D Companion)
+        // Companion Avatar Stage (Aether WebGL2 Core or Lumi/Nova 3D Companion)
+        LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
+        val coreConfig by com.phoneuse.livevoice.LiveVoicePrefs.coreConfigFlow.collectAsState()
         val isAether = companionId == "aether_prism" || companionId == "aether_ember"
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isAether) 256.dp else 210.dp)
+                .height(if (isAether) 276.dp else 210.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(if (isAether) Color(0xFF0B0E19) else c.surface)
-                .border(1.dp, c.line, RoundedCornerShape(18.dp)),
+                .background(if (isAether) Color(coreConfig.stageBgColorLong) else c.surface)
+                .then(if (isAether) Modifier else Modifier.border(1.dp, c.line, RoundedCornerShape(18.dp))),
             contentAlignment = Alignment.Center,
         ) {
             if (isAether) {
@@ -185,8 +187,10 @@ fun GeminiLiveScreen(
                     model = AetherModel.fromId(companionId),
                     orbState = aetherMode,
                     rms = aetherRms,
-                    bgHex = "0b0e19",
+                    config = coreConfig,
+                    bgHex = coreConfig.stageBgHex,
                     compact = false,
+                    expanded = true,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {

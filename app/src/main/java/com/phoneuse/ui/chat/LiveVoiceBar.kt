@@ -43,13 +43,16 @@ internal fun LiveVoiceBar(
     phase: String,
     available: Boolean,
     large: Boolean,
+    fullStage: Boolean = false,
     onOpenGeminiLive: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val c = pu
     val livePrefs = remember(context) { LiveVoicePrefs(context) }
-    var aetherModel by remember { mutableStateOf(AetherModel.fromId(livePrefs.aetherCoreModel)) }
-    val bgHex = if (c.dark) "0b0e19" else "0e1222"
+    LaunchedEffect(context) { LiveVoicePrefs.syncCoreConfig(context) }
+    val coreConfig by LiveVoicePrefs.coreConfigFlow.collectAsState()
+    val aetherModel = AetherModel.fromId(coreConfig.model)
     val savedGeminiKey by com.phoneuse.app.AppGraph.settings
         .providerKey(com.phoneuse.app.AuthMode.GEMINI)
         .collectAsState(initial = "")
@@ -98,11 +101,13 @@ internal fun LiveVoiceBar(
         talking && phase == "Working" -> "Speaking"
         else -> phase
     }
-    val roomy = large && !geminiActive &&
+    val roomy = large && !active &&
         androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 600 &&
         WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0
     val label = if (active) "End voice" else "Start voice"
-    val ink = if (c.dark) voiceTint(state) else c.accentText
+    val presetAccent = Color(coreConfig.accentHex)
+    val ink = if (active) presetAccent else if (c.dark) voiceTint(state) else c.accentText
+    val bgHex = if (active) coreConfig.stageBgHex else if (c.dark) "0b0e19" else "0e1222"
 
     fun toggle() {
         when {
@@ -122,14 +127,39 @@ internal fun LiveVoiceBar(
     val connected by com.phoneuse.service.PhoneUseAccessibilityService.connected.collectAsState()
     val failed by LiveVoiceService.islandFailed.collectAsState()
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val orbMode = when {
+        geminiActive -> when {
+            geminiUi.connectionState == LiveConnectionState.CONNECTING ||
+                geminiUi.connectionState == LiveConnectionState.RECONNECTING -> "connecting"
+            geminiUi.orbState == LiveOrbState.SPEAKING -> "speaking"
+            geminiUi.orbState == LiveOrbState.THINKING -> "thinking"
+            else -> "listening"
+        }
+        talking && phase == "Working" -> "speaking"
+        phase == "Working" -> "thinking"
+        classicActive -> "listening"
+        else -> "idle"
+    }
+    val orbRms = when {
+        geminiActive && geminiUi.orbState == LiveOrbState.SPEAKING -> geminiUi.speakerRms
+        geminiActive -> geminiUi.micRms
+        talking -> 0.55f
+        classicActive -> 0.35f
+        else -> 0f
+    }
+
+    Column(
+        modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         if (geminiActive) {
             val ttsBadge = geminiUi.activeVoiceLabel.ifBlank { livePrefs.voiceMode.label }
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(c.surface)
+                    .background(c.surface.copy(alpha = 0.85f))
                     .border(1.dp, c.line, RoundedCornerShape(14.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -146,7 +176,7 @@ internal fun LiveVoiceBar(
                     if (onOpenGeminiLive != null) {
                         Text(
                             "Full view",
-                            color = c.accentText,
+                            color = presetAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.clickable { onOpenGeminiLive() },
@@ -163,122 +193,131 @@ internal fun LiveVoiceBar(
                     maxLines = 3,
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(if (fullStage) 8.dp else 6.dp))
         }
 
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val orbMode = when {
-                geminiActive -> when {
-                    geminiUi.connectionState == LiveConnectionState.CONNECTING ||
-                        geminiUi.connectionState == LiveConnectionState.RECONNECTING -> "connecting"
-                    geminiUi.orbState == LiveOrbState.SPEAKING -> "speaking"
-                    geminiUi.orbState == LiveOrbState.THINKING -> "thinking"
-                    else -> "listening"
-                }
-                talking && phase == "Working" -> "speaking"
-                phase == "Working" -> "thinking"
-                classicActive -> "listening"
-                else -> "idle"
-            }
-            val orbRms = when {
-                geminiActive && geminiUi.orbState == LiveOrbState.SPEAKING -> geminiUi.speakerRms
-                geminiActive -> geminiUi.micRms
-                talking -> 0.55f
-                classicActive -> 0.35f
-                else -> 0f
-            }
-            val orbSize = when {
-                geminiActive -> 156.dp
-                roomy -> 152.dp
-                else -> 80.dp
-            }
-            Column(
-                Modifier.clip(RoundedCornerShape(32.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                AetherOrbView(
-                    model = aetherModel,
-                    orbState = orbMode,
-                    rms = orbRms,
-                    bgHex = bgHex,
-                    compact = true,
-                    onClick = if (active || available) ({ toggle() }) else null,
-                    modifier = Modifier.size(orbSize),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (active) "$state · End voice" else label,
-                    color = ink,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(enabled = active || available, role = Role.Button, onClickLabel = label) { toggle() }
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-                if (roomy && !active) {
+        if (fullStage && active) {
+            // Full-width borderless active voice core (matches user's large Cyan/Amber reference UI!)
+            AetherOrbView(
+                model = aetherModel,
+                orbState = orbMode,
+                rms = orbRms,
+                config = coreConfig,
+                bgHex = bgHex,
+                compact = true,
+                expanded = true,
+                onClick = { toggle() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "$state · End voice",
+                color = ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Button, onClickLabel = label) { toggle() }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        } else {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // Completely borderless floating Aether Core on Home Screen!
+                    AetherOrbView(
+                        model = aetherModel,
+                        orbState = orbMode,
+                        rms = orbRms,
+                        config = coreConfig,
+                        bgHex = bgHex,
+                        compact = true,
+                        expanded = false,
+                        onClick = if (active || available) ({ toggle() }) else null,
+                        modifier = Modifier.size(
+                            when {
+                                active -> 176.dp
+                                roomy -> 158.dp
+                                else -> 82.dp
+                            },
+                        ),
+                    )
                     Spacer(Modifier.height(2.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AetherModel.entries.forEach { option ->
-                            val selected = option == aetherModel
-                            val dotColor = if (option == AetherModel.PRISM) Color(0xFF19D9ED) else Color(0xFFFFBF2C)
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) dotColor.copy(alpha = 0.16f) else Color.Transparent)
-                                    .border(
-                                        1.dp,
-                                        if (selected) dotColor.copy(alpha = 0.7f) else c.line.copy(alpha = 0.55f),
-                                        RoundedCornerShape(12.dp),
+                    Text(
+                        if (active) "$state · End voice" else label,
+                        color = ink,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = active || available, role = Role.Button, onClickLabel = label) { toggle() }
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                    if (roomy && !active) {
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AetherModel.entries.forEach { option ->
+                                val selected = option == aetherModel
+                                val dotColor = if (option == AetherModel.PRISM) Color(0xFF19D9ED) else Color(0xFFFFBF2C)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) dotColor.copy(alpha = 0.16f) else Color.Transparent)
+                                        .border(
+                                            1.dp,
+                                            if (selected) dotColor.copy(alpha = 0.7f) else c.line.copy(alpha = 0.55f),
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                        .clickable {
+                                            livePrefs.aetherCoreModel = option.id
+                                            livePrefs.companionId = "aether_${option.id}"
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(dotColor))
+                                    Text(
+                                        if (option == AetherModel.PRISM) "Prism" else "Ember",
+                                        color = if (selected) c.text else c.textSub,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     )
-                                    .clickable {
-                                        aetherModel = option
-                                        livePrefs.aetherCoreModel = option.id
-                                        livePrefs.companionId = "aether_${option.id}"
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(dotColor))
-                                Text(
-                                    if (option == AetherModel.PRISM) "Prism" else "Ember",
-                                    color = if (selected) c.text else c.textSub,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
+                                }
                             }
                         }
                     }
                 }
-            }
-            if (classicActive && talking) {
-                androidx.compose.material3.IconButton(
-                    onClick = { com.phoneuse.app.ReadAloud.stop() },
-                    modifier = Modifier.align(Alignment.CenterEnd).background(c.surface, RoundedCornerShape(24.dp)),
-                ) {
-                    Icon(PuIcons.Close, "Interrupt reply", tint = c.text)
+                if (classicActive && talking) {
+                    androidx.compose.material3.IconButton(
+                        onClick = { com.phoneuse.app.ReadAloud.stop() },
+                        modifier = Modifier.align(Alignment.CenterEnd).background(c.surface, RoundedCornerShape(24.dp)),
+                    ) {
+                        Icon(PuIcons.Close, "Interrupt reply", tint = c.text)
+                    }
                 }
             }
         }
 
         if (geminiActive) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
                     onClick = { HomeGeminiLiveSession.setMuted(!geminiUi.muted) },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp),
                 ) {
                     Text(if (geminiUi.muted) "Unmute" else "Mute", color = c.text, fontSize = 12.sp)
                 }
                 OutlinedButton(
                     onClick = { HomeGeminiLiveSession.interruptPlayback() },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp),
                 ) {
                     Text("Stop AI", color = c.text, fontSize = 12.sp)
                 }

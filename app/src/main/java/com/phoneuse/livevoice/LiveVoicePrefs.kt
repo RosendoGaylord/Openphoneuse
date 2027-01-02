@@ -2,6 +2,9 @@ package com.phoneuse.livevoice
 
 import android.content.Context
 import com.phoneuse.security.KeystoreSecretBox
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class LiveVoiceMode(val wire: String, val label: String) {
     GEMINI_NATIVE_AUDIO("gemini_native", "Native"),
@@ -18,15 +21,42 @@ data class CompanionOption(
     val subtitle: String,
 )
 
+data class AetherCoreConfig(
+    val model: String = "prism",
+    val rotationSpeed: Float = 0.30f,
+    val bloomIntensity: Float = 0.54f,
+    val particleIntensity: Float = 1.05f,
+    val micSensitivity: Float = 1.30f,
+    /** 0 = Amber, 1 = Cyan, 2 = Crimson */
+    val spectralPreset: Int = 1,
+) {
+    val accentHex: Long
+        get() = when (spectralPreset) {
+            0 -> 0xFFFFBF2CL
+            2 -> 0xFFFA3359L
+            else -> 0xFF19D9EDL
+        }
+
+    val stageBgHex: String
+        get() = when (spectralPreset) {
+            0 -> "140c05"
+            2 -> "15070c"
+            else -> "0b0e19"
+        }
+
+    val stageBgColorLong: Long
+        get() = when (spectralPreset) {
+            0 -> 0xFF140C05L
+            2 -> 0xFF15070CL
+            else -> 0xFF0B0E19L
+        }
+}
+
 val LIVE_COMPANIONS = listOf(
-    CompanionOption("aether_prism", "Aether Prism", "3D WebGL2 energy core (cyan)"),
-    CompanionOption("aether_ember", "Aether Ember", "3D WebGL2 plasma core (amber)"),
-    CompanionOption("aura", "AURA 3D", "Pearl ceramic-glass bot"),
-    CompanionOption("winged_visor", "Winged Visor", "Cyber-falcon airfoil wings"),
-    CompanionOption("aero", "Aero 3D", "Solar-amber explorer drone"),
-    CompanionOption("nova", "Nova 3D", "Cream porcelain cat-ear pet"),
+    CompanionOption("aether_prism", "Aether Prism", "3D WebGL2 energy core"),
+    CompanionOption("aether_ember", "Aether Ember", "3D WebGL2 plasma core"),
     CompanionOption("lumi", "Lumi 3D", "Sapphire astrolabe crystal"),
-    CompanionOption("pulse", "Pulse 3D", "Titanium hover mecha"),
+    CompanionOption("nova", "Nova 3D", "Cream porcelain cat-ear pet"),
 )
 
 /**
@@ -79,12 +109,21 @@ class LiveVoicePrefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_PHONE_TOOLS, value).apply()
 
     var companionId: String
-        get() = prefs.getString(KEY_COMPANION, "aether_prism").orEmpty().ifBlank { "aether_prism" }
+        get() {
+            val raw = prefs.getString(KEY_COMPANION, "aether_prism").orEmpty().ifBlank { "aether_prism" }
+            return if (LIVE_COMPANIONS.any { it.id == raw }) raw else "aether_prism"
+        }
         set(value) {
             val clean = value.trim().ifBlank { "aether_prism" }
-            prefs.edit().putString(KEY_COMPANION, clean).apply()
-            if (clean == "aether_prism") aetherCoreModel = "prism"
-            else if (clean == "aether_ember") aetherCoreModel = "ember"
+            val safe = if (LIVE_COMPANIONS.any { it.id == clean }) clean else "aether_prism"
+            prefs.edit().putString(KEY_COMPANION, safe).apply()
+            if (safe == "aether_prism") {
+                prefs.edit().putString(KEY_AETHER_MODEL, "prism").putInt(KEY_CORE_PRESET, 1).apply()
+                emitCoreConfig()
+            } else if (safe == "aether_ember") {
+                prefs.edit().putString(KEY_AETHER_MODEL, "ember").putInt(KEY_CORE_PRESET, 0).apply()
+                emitCoreConfig()
+            }
         }
 
     /** Custom Three.js WebGL2 voice core shown on Home Screen ("prism" or "ember"). */
@@ -93,7 +132,72 @@ class LiveVoicePrefs(context: Context) {
         set(value) {
             val clean = if (value.trim().lowercase().contains("ember")) "ember" else "prism"
             prefs.edit().putString(KEY_AETHER_MODEL, clean).apply()
+            emitCoreConfig()
         }
+
+    var coreRotationSpeed: Float
+        get() = prefs.getFloat(KEY_CORE_SPEED, 0.30f).coerceIn(0f, 2f)
+        set(value) {
+            prefs.edit().putFloat(KEY_CORE_SPEED, value.coerceIn(0f, 2f)).apply()
+            emitCoreConfig()
+        }
+
+    var coreBloomIntensity: Float
+        get() = prefs.getFloat(KEY_CORE_BLOOM, 0.54f).coerceIn(0f, 1.8f)
+        set(value) {
+            prefs.edit().putFloat(KEY_CORE_BLOOM, value.coerceIn(0f, 1.8f)).apply()
+            emitCoreConfig()
+        }
+
+    var coreParticleIntensity: Float
+        get() = prefs.getFloat(KEY_CORE_PARTICLE, 1.05f).coerceIn(0f, 1.6f)
+        set(value) {
+            prefs.edit().putFloat(KEY_CORE_PARTICLE, value.coerceIn(0f, 1.6f)).apply()
+            emitCoreConfig()
+        }
+
+    var coreMicSensitivity: Float
+        get() = prefs.getFloat(KEY_CORE_SENSITIVITY, 1.30f).coerceIn(0.2f, 3f)
+        set(value) {
+            prefs.edit().putFloat(KEY_CORE_SENSITIVITY, value.coerceIn(0.2f, 3f)).apply()
+            emitCoreConfig()
+        }
+
+    /** 0 = Amber, 1 = Cyan, 2 = Crimson */
+    var coreSpectralPreset: Int
+        get() {
+            val fallback = if (aetherCoreModel == "ember") 0 else 1
+            return prefs.getInt(KEY_CORE_PRESET, fallback).coerceIn(0, 2)
+        }
+        set(value) {
+            prefs.edit().putInt(KEY_CORE_PRESET, value.coerceIn(0, 2)).apply()
+            emitCoreConfig()
+        }
+
+    fun readCoreConfig(): AetherCoreConfig = AetherCoreConfig(
+        model = aetherCoreModel,
+        rotationSpeed = coreRotationSpeed,
+        bloomIntensity = coreBloomIntensity,
+        particleIntensity = coreParticleIntensity,
+        micSensitivity = coreMicSensitivity,
+        spectralPreset = coreSpectralPreset,
+    )
+
+    fun resetCoreDefaults() {
+        val defaultPreset = if (aetherCoreModel == "ember") 0 else 1
+        prefs.edit()
+            .putFloat(KEY_CORE_SPEED, 0.30f)
+            .putFloat(KEY_CORE_BLOOM, 0.54f)
+            .putFloat(KEY_CORE_PARTICLE, 1.05f)
+            .putFloat(KEY_CORE_SENSITIVITY, 1.30f)
+            .putInt(KEY_CORE_PRESET, defaultPreset)
+            .apply()
+        emitCoreConfig()
+    }
+
+    private fun emitCoreConfig() {
+        _coreConfigFlow.value = readCoreConfig()
+    }
 
     var voiceMode: LiveVoiceMode
         get() {
@@ -165,6 +269,18 @@ class LiveVoicePrefs(context: Context) {
         private const val KEY_AI_CURSOR = "show_ai_mouse_cursor"
         private const val KEY_FLOATING_COMPANION = "floating_companion_enabled"
         private const val KEY_AETHER_MODEL = "aether_core_model"
+        private const val KEY_CORE_SPEED = "aether_core_speed"
+        private const val KEY_CORE_BLOOM = "aether_core_bloom"
+        private const val KEY_CORE_PARTICLE = "aether_core_particle"
+        private const val KEY_CORE_SENSITIVITY = "aether_core_sensitivity"
+        private const val KEY_CORE_PRESET = "aether_core_preset"
         private const val KEY_SYSTEM_INSTRUCTION = "system_instruction_v8"
+
+        private val _coreConfigFlow = MutableStateFlow(AetherCoreConfig())
+        val coreConfigFlow: StateFlow<AetherCoreConfig> = _coreConfigFlow.asStateFlow()
+
+        fun syncCoreConfig(context: Context) {
+            _coreConfigFlow.value = LiveVoicePrefs(context).readCoreConfig()
+        }
     }
 }

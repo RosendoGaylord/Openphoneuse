@@ -73,47 +73,6 @@ class LiveCompanionView(context: Context) : View(context) {
         // Every mouth coordinate is pixel-measured directly from frame 0 of assets/<id>/<id>_idle.webp
         // and visually verified via all6_mouth_proof.png (zero eye overlap, zero smile peek!).
         val COMPANION_SPECS: Map<String, CompanionSpec> = mapOf(
-            "aura" to CompanionSpec(
-                id = "aura",
-                accentA = 0xFF00D8FF.toInt(),
-                accentB = 0xFF8B5CF6.toInt(),
-                eqColor = 0xFF38F9FF.toInt(),
-                maskColor = 0xFF010205.toInt(),
-                sparkleColorA = 0xFF00E5FF.toInt(),
-                sparkleColorB = 0xFFA78BFA.toInt(),
-                mouthX = 0.010f, mouthY = -0.129f,
-                maskHW = 0.041f, maskHH = 0.017f,
-                eqYOffset = 0.008f, eqScale = 0.56f, eqBars = 5,
-                doubleTapWord = "Woohoo!", doubleTapParticleKind = 0
-            ),
-            "winged_visor" to CompanionSpec(
-                id = "winged_visor",
-                accentA = 0xFF00E5FF.toInt(),
-                accentB = 0xFF3B82F6.toInt(),
-                eqColor = 0xFF00E5FF.toInt(),
-                maskColor = 0xFF02040A.toInt(),
-                sparkleColorA = 0xFF38F9FF.toInt(),
-                sparkleColorB = 0xFF60A5FA.toInt(),
-                mouthX = 0.014f, mouthY = 0.010f,
-                maskHW = 0.039f, maskHH = 0.015f,
-                eqYOffset = 0.006f, eqScale = 0.54f, eqBars = 5,
-                doubleTapWord = "Let's fly!", doubleTapParticleKind = 0,
-                hasDualRadarThink = true
-            ),
-            "aero" to CompanionSpec(
-                id = "aero",
-                accentA = 0xFFFFB020.toInt(),
-                accentB = 0xFFFF6B18.toInt(),
-                eqColor = 0xFFFFC84D.toInt(),
-                maskColor = 0xFF02040A.toInt(),
-                sparkleColorA = 0xFFFFD84D.toInt(),
-                sparkleColorB = 0xFFFF7A18.toInt(),
-                mouthX = 0.004f, mouthY = -0.090f,
-                maskHW = 0.039f, maskHH = 0.016f,
-                eqYOffset = 0.006f, eqScale = 0.54f, eqBars = 5,
-                doubleTapWord = "Boop!", doubleTapParticleKind = 0,
-                hasThoughtDotsThink = true
-            ),
             "nova" to CompanionSpec(
                 id = "nova",
                 accentA = 0xFFFF78B8.toInt(),
@@ -142,20 +101,6 @@ class LiveCompanionView(context: Context) : View(context) {
                 doubleTapWord = "Sparkle!", doubleTapParticleKind = 0,
                 hasDualRadarThink = true
             ),
-            "pulse" to CompanionSpec(
-                id = "pulse",
-                accentA = 0xFF00F5FF.toInt(),
-                accentB = 0xFFFF3B6B.toInt(),
-                eqColor = 0xFF00F5FF.toInt(),
-                maskColor = 0xFF02040C.toInt(),
-                sparkleColorA = 0xFF00F5FF.toInt(),
-                sparkleColorB = 0xFFFF3B6B.toInt(),
-                mouthX = 0.000f, mouthY = -0.127f,
-                maskHW = 0.044f, maskHH = 0.015f,
-                eqYOffset = 0.004f, eqScale = 0.58f, eqBars = 7,
-                doubleTapWord = "BOOM!", doubleTapParticleKind = 0,
-                hasThrusterFlame = true
-            )
         )
 
         private val SHEET_SPECS: List<Pair<String, Int>> = listOf(
@@ -176,13 +121,13 @@ class LiveCompanionView(context: Context) : View(context) {
 
         private fun normalizeId(id: String): String {
             val clean = id.trim().lowercase()
-            return if (COMPANION_SPECS.containsKey(clean)) clean else "aura"
+            return if (COMPANION_SPECS.containsKey(clean)) clean else "lumi"
         }
 
         // Keep at most 2 companions' decoded sprite strips in RAM (lean on mobile devices, no manual recycle races).
         private val sheetCache by lazy { LruCache<String, Map<String, Pair<Bitmap, Int>>>(2) }
 
-        internal suspend fun warmAura(context: Context): Boolean = warmCharacter(context, "aura") != null
+        internal suspend fun warmDefault(context: Context): Boolean = warmCharacter(context, "lumi") != null
 
         internal suspend fun warmCharacter(context: Context, id: String): Bitmap? {
             val cid = normalizeId(id)
@@ -253,7 +198,7 @@ class LiveCompanionView(context: Context) : View(context) {
         setWillNotDraw(false)
     }
 
-    private var characterId = "aura"
+    private var characterId = "lumi"
     private var activeSheets: Map<String, Pair<Bitmap, Int>>? = null
     private var decodeJob: Job? = null
     private var tempMood: String = ""
@@ -427,7 +372,7 @@ class LiveCompanionView(context: Context) : View(context) {
                 loopTimeSec < tempMoodUntilSec && tempMood == "dizzy" -> sin(loopTimeSec * 16f) * 9.5f
                 orbState == LiveOrbState.SPEAKING -> sin(loopTimeSec * 1.15f) * 1.15f // calm dignified sway — NO voice shake!
                 orbState == LiveOrbState.LISTENING -> 2.2f + sin(loopTimeSec * 1.3f) * 0.9f
-                orbState == LiveOrbState.THINKING -> (if (characterId == "aero") -8.0f else -3.5f) + sin(loopTimeSec * 1.2f) * 1.8f
+                orbState == LiveOrbState.THINKING -> -3.5f + sin(loopTimeSec * 1.2f) * 1.8f
                 activeIdleTrick == 2 -> sin(loopTimeSec * 4.5f) * 6.5f
                 else -> sin(loopTimeSec * 0.95f) * 1.4f
             } + dragLean * 10.5f
@@ -519,7 +464,7 @@ class LiveCompanionView(context: Context) : View(context) {
                         swapped = true
                         characterId = clean
                         preloadCharacter()
-                        val spec = COMPANION_SPECS[clean] ?: COMPANION_SPECS.getValue("aura")
+                        val spec = COMPANION_SPECS[clean] ?: COMPANION_SPECS.getValue("lumi")
                         burstParticles(6, spec.doubleTapParticleKind)
                         if (label.isNotBlank()) {
                             greetText = label
@@ -543,7 +488,7 @@ class LiveCompanionView(context: Context) : View(context) {
 
     /** Playful 360° celebratory spin + themed particle burst + pop chip across ALL 6 companions! */
     fun triggerSpinCelebrate() {
-        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("aura")
+        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("lumi")
         tempMood = "happy"
         tempMoodUntilSec = loopTimeSec + 1.65f
         burstParticles(8, spec.doubleTapParticleKind)
@@ -570,7 +515,7 @@ class LiveCompanionView(context: Context) : View(context) {
 
     /** Gemmy expression-system trigger: brief mood reaction without any persistent caption bar. */
     fun triggerMood(mood: String, durationMs: Long = 1400L) {
-        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("aura")
+        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("lumi")
         tempMood = mood.trim().lowercase()
         tempMoodUntilSec = loopTimeSec + (durationMs.coerceIn(250L, 5000L) / 1000f)
         if (tempMood == "happy" || tempMood == "wave") {
@@ -663,7 +608,7 @@ class LiveCompanionView(context: Context) : View(context) {
 
     fun triggerGreetingWave(label: String = "You rang?") {
         if (!animationActive || !isShown || windowVisibility != VISIBLE || mode == LiveAgentMode.PAUSE) return
-        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("aura")
+        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("lumi")
         greetText = label
         if (tempMood != "dizzy" && tempMood != "happy") {
             tempMood = "wave"
@@ -748,7 +693,7 @@ class LiveCompanionView(context: Context) : View(context) {
     }
 
     private fun drawBlenderCompanion3D(canvas: Canvas, w: Float, h: Float) {
-        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("aura")
+        val spec = COMPANION_SPECS[characterId] ?: COMPANION_SPECS.getValue("lumi")
         val sheets = activeSheets ?: sheetCache.get(characterId)?.also { activeSheets = it } ?: return
         val paused = mode == LiveAgentMode.PAUSE
         val speaking = !paused && orbState == LiveOrbState.SPEAKING

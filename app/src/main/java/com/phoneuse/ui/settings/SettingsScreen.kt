@@ -395,33 +395,7 @@ fun SettingsScreen(
                     homeGeminiLive = enabled
                     homeLivePrefs.useGeminiLiveForHomeVoice = enabled
                 }
-                var aetherCoreModel by remember { mutableStateOf(homeLivePrefs.aetherCoreModel) }
-                ValueRow(
-                    PuIcons.Screen,
-                    "Voice core style",
-                    if (aetherCoreModel == "ember") "Aether Ember" else "Aether Prism",
-                    onClick = {
-                        val next = if (aetherCoreModel == "ember") "prism" else "ember"
-                        aetherCoreModel = next
-                        homeLivePrefs.aetherCoreModel = next
-                        homeLivePrefs.companionId = "aether_$next"
-                    },
-                )
-                var floatingCompanion by remember { mutableStateOf(homeLivePrefs.floatingCompanionEnabled) }
-                SwitchRow(
-                    PuIcons.Screen,
-                    "Floating 3D companion bubble",
-                    "Draggable 3D buddy floating over other apps (hold to hide)",
-                    floatingCompanion,
-                ) { enabled ->
-                    floatingCompanion = enabled
-                    com.phoneuse.overlay.FloatingCompanionManager.setEnabled(context, enabled)
-                }
                 SubRow(PuIcons.Mic, "Hands-free", "Wake name, voice controls and helper", onClick = { handsFree = true })
-                SwitchRow(PuIcons.Screen, "Interactive voice robot", "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.", interactive) { enabled ->
-                    interactive = enabled
-                    voiceOptions.edit().putBoolean("interactive", enabled).apply()
-                }
                 com.phoneuse.voice.AlarmVoiceSetting { enabled, change ->
                     SwitchRow(PuIcons.Check, tr("Voice approval for alarms", "알람 음성 승인"),
                         tr("Say “approve alarm” or “cancel” offline on speaker.",
@@ -440,6 +414,47 @@ fun SettingsScreen(
                 ValueRow(PuIcons.Screen, tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
                 ValueRow(PuIcons.Lines, tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
                 ValueRow(PuIcons.Expand, tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
+                val displayLivePrefs = remember(context) { com.phoneuse.livevoice.LiveVoicePrefs(context) }
+                LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
+                val coreCfg by com.phoneuse.livevoice.LiveVoicePrefs.coreConfigFlow.collectAsState()
+                ValueRow(
+                    PuIcons.Screen,
+                    "Voice core style",
+                    if (coreCfg.model == "ember") "Aether Ember" else "Aether Prism",
+                    onClick = {
+                        val next = if (coreCfg.model == "ember") "prism" else "ember"
+                        displayLivePrefs.aetherCoreModel = next
+                        displayLivePrefs.companionId = "aether_$next"
+                    },
+                )
+                var floatingCompanion by remember { mutableStateOf(displayLivePrefs.floatingCompanionEnabled) }
+                SwitchRow(
+                    PuIcons.Screen,
+                    "Floating 3D companion bubble",
+                    "Draggable 3D buddy floating over other apps (hold to hide)",
+                    floatingCompanion,
+                ) { enabled ->
+                    floatingCompanion = enabled
+                    com.phoneuse.overlay.FloatingCompanionManager.setEnabled(context, enabled)
+                }
+                SwitchRow(
+                    PuIcons.Screen,
+                    "Interactive voice robot",
+                    "Tap to return, drag to move, hold to end voice. Applies when the robot next appears.",
+                    interactive,
+                ) { enabled ->
+                    interactive = enabled
+                    voiceOptions.edit().putBoolean("interactive", enabled).apply()
+                }
+                CoreControlsCard(
+                    cfg = coreCfg,
+                    onSpeed = { displayLivePrefs.coreRotationSpeed = it },
+                    onBloom = { displayLivePrefs.coreBloomIntensity = it },
+                    onParticle = { displayLivePrefs.coreParticleIntensity = it },
+                    onSensitivity = { displayLivePrefs.coreMicSensitivity = it },
+                    onPreset = { displayLivePrefs.coreSpectralPreset = it },
+                    onReset = { displayLivePrefs.resetCoreDefaults() },
+                )
             }
 
             Section(tr("Memory and history", "기억과 기록"), PuIcons.Folder)
@@ -1639,4 +1654,153 @@ private fun HandsFreeDialog(close: () -> Unit) {
             close()
         }) { Text("Save",color=c.accentText) } },
         dismissButton = { TextButton(onClick=close) { Text("Cancel",color=c.text) } })
+}
+
+@Composable
+private fun CoreControlsCard(
+    cfg: com.phoneuse.livevoice.AetherCoreConfig,
+    onSpeed: (Float) -> Unit,
+    onBloom: (Float) -> Unit,
+    onParticle: (Float) -> Unit,
+    onSensitivity: (Float) -> Unit,
+    onPreset: (Int) -> Unit,
+    onReset: () -> Unit,
+) {
+    val accent = Color(cfg.accentHex)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF071120))
+            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "CORE CONTROLS",
+                color = Color(0xFFDCE6F2),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text("ACTIVE", color = accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "↺",
+                color = Color(0xFFA4B6C9),
+                fontSize = 16.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onReset)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+
+        CoreSliderRow(
+            label = "Rotation Speed",
+            valueText = String.format(java.util.Locale.US, "%.2fx", cfg.rotationSpeed),
+            value = cfg.rotationSpeed,
+            range = 0f..2f,
+            accent = accent,
+            onValueChange = onSpeed,
+        )
+        CoreSliderRow(
+            label = "Bloom Intensity",
+            valueText = String.format(java.util.Locale.US, "%.2f", cfg.bloomIntensity),
+            value = cfg.bloomIntensity,
+            range = 0f..1.8f,
+            accent = accent,
+            onValueChange = onBloom,
+        )
+        CoreSliderRow(
+            label = "Particle Intensity",
+            valueText = String.format(java.util.Locale.US, "%.2fx", cfg.particleIntensity),
+            value = cfg.particleIntensity,
+            range = 0f..1.6f,
+            accent = accent,
+            onValueChange = onParticle,
+        )
+        CoreSliderRow(
+            label = "Mic Sensitivity",
+            valueText = String.format(java.util.Locale.US, "%.1fx", cfg.micSensitivity),
+            value = cfg.micSensitivity,
+            range = 0.2f..3f,
+            accent = accent,
+            onValueChange = onSensitivity,
+        )
+
+        Text("Spectral Preset", color = Color(0xFFA4B6C9), fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                Triple(0, "Amber", Color(0xFFFFBF2C)),
+                Triple(1, "Cyan", Color(0xFF19D9ED)),
+                Triple(2, "Crimson", Color(0xFFFA3359)),
+            ).forEach { (idx, name, dot) ->
+                val selected = cfg.spectralPreset == idx
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) dot.copy(alpha = 0.22f) else Color(0x18B9CBE9))
+                        .border(
+                            1.dp,
+                            if (selected) dot.copy(alpha = 0.85f) else Color(0x2EADC4E0),
+                            RoundedCornerShape(12.dp),
+                        )
+                        .clickable { onPreset(idx) }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(4.dp)).background(dot))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        name,
+                        color = if (selected) Color.White else Color(0xFFC5D3E3),
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoreSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    accent: Color,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Color(0xFFDCE6F2), fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(valueText, color = Color(0xFFA4B6C9), fontSize = 11.sp)
+        }
+        androidx.compose.material3.Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = Color(0x33A3CBE7),
+            ),
+            modifier = Modifier.fillMaxWidth().height(28.dp),
+        )
+    }
 }

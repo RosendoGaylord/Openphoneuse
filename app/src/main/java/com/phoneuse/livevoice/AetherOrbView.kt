@@ -11,7 +11,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -27,13 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.Locale
 
 enum class AetherModel(val id: String, val assetPath: String, val label: String, val defaultPreset: Int) {
     PRISM("prism", "file:///android_asset/aether/prism.html", "Aether Prism", 1),
@@ -52,13 +51,9 @@ enum class AetherModel(val id: String, val assetPath: String, val label: String,
  * Sandboxed, offline-only hardware-accelerated WebGL2 renderer for the user's custom
  * Three.js **Aether Prism** and **Aether Ember** energy core models.
  *
- * - Strictly blocks network requests (local assets only).
- * - Syncs Android voice state (`idle` / `connecting` / `listening` / `thinking` / `speaking`)
- *   and live RMS audio levels into `window.AETHER_BRIDGE.setState(...)`.
- * - In `compact = true` mode (Home Screen `Start voice`), disables WebView touch capture and
- *   places a Compose click layer on top so 1-tap `Start voice` is always instant.
- * - In `compact = false` mode (`GeminiLiveScreen`), enables full orbit drag, pinch zoom, and
- *   double-tap energy surge!
+ * - Borderless seamless presentation in both compact Home orb and expanded full-width voice stage.
+ * - Live CORE CONTROLS customization synced from Settings -> Display via `window.AETHER_BRIDGE.applyConfig`.
+ * - Strictly blocks external network requests (local assets only).
  * - Auto-pauses WebGL rendering on `ON_PAUSE` and destroys the WebView cleanly on dispose.
  */
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -67,8 +62,10 @@ fun AetherOrbView(
     model: AetherModel,
     orbState: String,
     rms: Float,
+    config: AetherCoreConfig = AetherCoreConfig(model = model.id, spectralPreset = model.defaultPreset),
     bgHex: String = "0b0e19",
     compact: Boolean = true,
+    expanded: Boolean = false,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -79,20 +76,16 @@ fun AetherOrbView(
     var lastModeSent by remember { mutableStateOf("") }
 
     val cleanBgHex = remember(bgHex) { bgHex.removePrefix("#").take(6).ifBlank { "0b0e19" } }
-    val targetUrl = remember(model, compact, cleanBgHex) {
-        "${model.assetPath}?embed=1&compact=${if (compact) 1 else 0}&bg=$cleanBgHex&preset=${model.defaultPreset}"
+    // Load URL only when model / layout mode changes; sliders/presets push live via JS (zero flicker!).
+    val targetUrl = remember(model, compact, expanded) {
+        val sp = String.format(Locale.US, "%.2f", config.rotationSpeed)
+        val bl = String.format(Locale.US, "%.2f", config.bloomIntensity)
+        val pt = String.format(Locale.US, "%.2f", config.particleIntensity)
+        val se = String.format(Locale.US, "%.2f", config.micSensitivity)
+        "${model.assetPath}?embed=1&compact=${if (compact) 1 else 0}&expanded=${if (expanded) 1 else 0}" +
+            "&bg=$cleanBgHex&preset=${config.spectralPreset}&speed=$sp&bloom=$bl&intensity=$pt&sensitivity=$se"
     }
 
-    val rimColor = remember(orbState, model) {
-        when (orbState.lowercase()) {
-            "speaking" -> if (model == AetherModel.EMBER) Color(0xFFFFB454) else Color(0xFF39E8FF)
-            "thinking", "connecting", "reconnecting" -> Color(0xFFFF9E64)
-            "listening" -> Color(0xFF28E0F0)
-            else -> if (model == AetherModel.EMBER) Color(0x66FF9F38) else Color(0x551BD8EF)
-        }
-    }
-
-    // Lifecycle pause / resume to avoid wasting GPU/battery when backgrounded.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             val wv = webViewRef ?: return@LifecycleEventObserver
@@ -119,7 +112,25 @@ fun AetherOrbView(
         }
     }
 
-    // Push voice state & RMS into WebGL2 core (throttled ~20 Hz so animation stays silky).
+    // Live-apply Core Controls & theme background without reloading WebGL!
+    LaunchedEffect(pageReady, config, cleanBgHex) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        val js = String.format(
+            Locale.US,
+            "window.AETHER_BRIDGE&&window.AETHER_BRIDGE.applyConfig({speed:%.2f,bloom:%.2f,intensity:%.2f,sensitivity:%.2f,preset:%d,bg:'%s'});",
+            config.rotationSpeed,
+            config.bloomIntensity,
+            config.particleIntensity,
+            config.micSensitivity,
+            config.spectralPreset,
+            cleanBgHex,
+        )
+        wv.evaluateJavascript(js, null)
+        wv.setBackgroundColor(AndroidColor.parseColor("#$cleanBgHex"))
+    }
+
+    // Push voice state & RMS into WebGL2 core (throttled ~18 Hz for silky motion).
     LaunchedEffect(pageReady, orbState, rms, model) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
@@ -135,17 +146,13 @@ fun AetherOrbView(
         )
     }
 
-    val shape = if (compact) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+    // Compact idle orb uses a clean borderless circle; expanded active voice stage is pure edge-to-edge!
+    val shape = if (compact && !expanded) CircleShape else RectangleShape
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Color(android.graphics.Color.parseColor("#$cleanBgHex")))
-            .border(
-                width = if (compact) 1.dp else 0.dp,
-                brush = Brush.radialGradient(listOf(rimColor.copy(alpha = 0.72f), rimColor.copy(alpha = 0.14f))),
-                shape = shape,
-            ),
+            .background(Color(AndroidColor.parseColor("#$cleanBgHex"))),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
