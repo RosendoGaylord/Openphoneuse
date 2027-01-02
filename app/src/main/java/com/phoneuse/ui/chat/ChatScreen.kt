@@ -206,12 +206,17 @@ fun ChatScreen(
     val coreConfig by com.phoneuse.livevoice.LiveVoicePrefs.coreConfigFlow.collectAsState()
     LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
     val activeHomeVoice = home && !showBoard && (geminiLiveActive || voicePhase.isNotEmpty())
+    val themedHome = home && !showBoard && c.dark
+    val homeAccent = androidx.compose.ui.graphics.Color(coreConfig.accentHex)
     Column(
         modifier
             .fillMaxSize()
             .then(
-                if (activeHomeVoice) Modifier.background(androidx.compose.ui.graphics.Color(coreConfig.stageBgColorLong))
-                else Modifier.background(c.pageWash),
+                if (activeHomeVoice || themedHome) {
+                    Modifier.background(androidx.compose.ui.graphics.Color(coreConfig.stageBgColorLong))
+                } else {
+                    Modifier.background(c.pageWash)
+                },
             ),
     ) {
         if (progress) {
@@ -237,9 +242,15 @@ fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Luimas", color = c.text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
                     Text("Your Voice. Your Control.", color = c.textSub, fontSize = 15.sp)
-                    Text("Show dashboard", modifier = Modifier.clip(RoundedCornerShape(24.dp))
-                        .background(c.accentSoft).clickable { showBoard = true }
-                        .padding(horizontal = 20.dp, vertical = 14.dp), color = c.accentText)
+                    Text(
+                        "Show dashboard",
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(if (themedHome) homeAccent.copy(alpha = 0.16f) else c.accentSoft)
+                            .clickable { showBoard = true }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        color = if (themedHome) homeAccent else c.accentText,
+                    )
                 }
             } else if (home) {
                 val notifications = remember { NotificationStore.get(context) }

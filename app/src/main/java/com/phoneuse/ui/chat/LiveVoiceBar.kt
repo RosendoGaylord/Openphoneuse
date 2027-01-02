@@ -106,8 +106,8 @@ internal fun LiveVoiceBar(
         WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0
     val label = if (active) "End voice" else "Start voice"
     val presetAccent = Color(coreConfig.accentHex)
-    val ink = if (active) presetAccent else if (c.dark) voiceTint(state) else c.accentText
-    val bgHex = if (active) coreConfig.stageBgHex else if (c.dark) "0b0e19" else "0e1222"
+    val ink = if (active || c.dark) presetAccent else c.accentText
+    val bgHex = if (active || c.dark) coreConfig.stageBgHex else "0e1222"
 
     fun toggle() {
         when {
@@ -239,9 +239,9 @@ internal fun LiveVoiceBar(
                         onClick = if (active || available) ({ toggle() }) else null,
                         modifier = Modifier.size(
                             when {
-                                active -> 176.dp
-                                roomy -> 158.dp
-                                else -> 82.dp
+                                active -> 184.dp
+                                roomy -> 176.dp
+                                else -> 88.dp
                             },
                         ),
                     )

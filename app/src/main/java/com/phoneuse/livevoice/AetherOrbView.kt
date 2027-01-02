@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.viewinterop.AndroidView
@@ -148,11 +149,12 @@ fun AetherOrbView(
 
     // Compact idle orb uses a clean borderless circle; expanded active voice stage is pure edge-to-edge!
     val shape = if (compact && !expanded) CircleShape else RectangleShape
+    val bgColor = remember(cleanBgHex) { Color(AndroidColor.parseColor("#$cleanBgHex")) }
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Color(AndroidColor.parseColor("#$cleanBgHex"))),
+            .background(bgColor),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -214,6 +216,37 @@ fun AetherOrbView(
                 }
             },
         )
+
+        if (compact && !expanded) {
+            // Smooth radial feather vignette so the energy core dissolves seamlessly into the screen background.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            0.0f to Color.Transparent,
+                            0.46f to Color.Transparent,
+                            0.74f to bgColor.copy(alpha = 0.52f),
+                            0.92f to bgColor.copy(alpha = 0.92f),
+                            1.0f to bgColor,
+                        ),
+                    ),
+            )
+        } else if (expanded) {
+            // Subtle vertical feather top/bottom so the large active core melts into the stage background.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to bgColor,
+                            0.12f to Color.Transparent,
+                            0.88f to Color.Transparent,
+                            1.0f to bgColor,
+                        ),
+                    ),
+            )
+        }
 
         if (compact && onClick != null) {
             Box(

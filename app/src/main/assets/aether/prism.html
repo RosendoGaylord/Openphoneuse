@@ -4691,7 +4691,7 @@ if(paused && document.hidden){requestAnimationFrame(animate);return;}
   if (embed) {
     if (typeof base === 'number') {
       if (expanded) cam.position.set(0, 0, base * 0.86);
-      else if (compact) cam.position.set(0, 0, base * 0.90);
+      else if (compact) cam.position.set(0, 0, base * 1.15);
       ctrl.update();
     }
     demo = true;
