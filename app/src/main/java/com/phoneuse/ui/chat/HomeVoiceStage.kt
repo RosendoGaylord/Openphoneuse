@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -47,7 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -143,11 +144,12 @@ internal fun HomeVoiceStage(
     }
 
     val talking by com.phoneuse.app.ReadAloud.speaking.collectAsState()
+    val aiSpeaking = geminiActive && (geminiUi.orbState == LiveOrbState.SPEAKING || geminiUi.speakerRms > 0.025f)
     val stateLabel = when {
         geminiActive -> when {
             geminiUi.connectionState == LiveConnectionState.CONNECTING -> "Connecting"
             geminiUi.connectionState == LiveConnectionState.RECONNECTING -> "Reconnecting"
-            geminiUi.orbState == LiveOrbState.SPEAKING -> "Speaking"
+            aiSpeaking -> "Speaking"
             geminiUi.orbState == LiveOrbState.THINKING -> "Thinking"
             else -> "Listening"
         }
@@ -158,7 +160,7 @@ internal fun HomeVoiceStage(
         geminiActive -> when {
             geminiUi.connectionState == LiveConnectionState.CONNECTING ||
                 geminiUi.connectionState == LiveConnectionState.RECONNECTING -> "connecting"
-            geminiUi.orbState == LiveOrbState.SPEAKING -> "speaking"
+            aiSpeaking -> "speaking"
             geminiUi.orbState == LiveOrbState.THINKING -> "thinking"
             else -> "listening"
         }
@@ -168,15 +170,15 @@ internal fun HomeVoiceStage(
         else -> "idle"
     }
     val orbRms = when {
-        geminiActive && geminiUi.orbState == LiveOrbState.SPEAKING -> geminiUi.speakerRms
+        aiSpeaking -> maxOf(geminiUi.speakerRms, 0.36f)
         geminiActive -> geminiUi.micRms
-        talking -> 0.55f
+        talking -> 0.58f
         classicActive -> 0.35f
         else -> 0f
     }
 
     val accent = Color(coreConfig.accentHex)
-    val bgHex = if (c.dark) coreConfig.stageBgHex else "050912"
+    val bgHex = if (c.dark) coreConfig.stageBgHex else "050c18"
     val labelText = if (active) "$stateLabel · End voice" else "Start voice"
 
     // Smooth 520ms morph parameters (single WebGL2 orb scales up & glides into center!)
@@ -198,23 +200,57 @@ internal fun HomeVoiceStage(
     )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val idleSize = 176.dp
+        // FIXED WebView layout size + GPU-only scaleX/scaleY/translationY = silky 60-120fps expand/collapse!
+        // (Previously animating Modifier.size resized the WebGL2 framebuffer every frame, dropping to 10-20fps.)
+        val idleSize = 184.dp
         val maxStageSize = minOf(maxWidth, (maxHeight - 170.dp).coerceAtLeast(240.dp))
-        val orbSize by animateDpAsState(
-            targetValue = if (active) maxStageSize else idleSize,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
-            label = "orbSize",
-        )
-        // Idle rests cleanly above bottom controls; active rises gracefully to the center of the stage.
-        val idleBottomOffset = 88.dp
-        val centeredBottomOffset = ((maxHeight - maxStageSize) / 2f).coerceAtLeast(72.dp)
-        val orbBottomPad by animateDpAsState(
-            targetValue = if (active) centeredBottomOffset else idleBottomOffset,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
-            label = "orbBottomPad",
+        val idleScale = (idleSize / maxStageSize).coerceIn(0.32f, 1f)
+        val curScale = idleScale + (1f - idleScale) * expandFraction
+
+        val density = LocalDensity.current
+        // Vertical shift from centered active stage down to the resting idle slot above `Start voice`.
+        val idleCenterYFromBottom = 88.dp + (idleSize / 2f)
+        val activeCenterYFromBottom = maxHeight / 2f
+        val shiftDownPx = with(density) { (activeCenterYFromBottom - idleCenterYFromBottom).toPx() }
+        val curTranslationY = shiftDownPx * (1f - expandFraction)
+
+        // 1. SINGLE persistent Aether Core (drawn FIRST so Show dashboard always stays tappable above it!)
+        // GPU-only scaleX/scaleY/translationY = locked 60-120fps smooth expand/collapse (zero WebGL resize!).
+        AetherOrbView(
+            model = aetherModel,
+            orbState = orbMode,
+            rms = orbRms,
+            config = coreConfig,
+            bgHex = bgHex,
+            compact = true,
+            expanded = expandFraction > 0.65f,
+            blurDp = blurDp,
+            onClick = null,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(maxStageSize)
+                .graphicsLayer {
+                    scaleX = curScale
+                    scaleY = curScale
+                    translationY = curTranslationY
+                },
         )
 
-        // 1. Hero title block (fades smoothly out when voice starts, back in when voice ends)
+        // Exact-sized tap target for the orb (184dp when idle so it never blocks Show dashboard!)
+        if (active || available) {
+            Box(
+                modifier = Modifier
+                    .align(if (active) Alignment.Center else Alignment.BottomCenter)
+                    .padding(bottom = if (active) 0.dp else 88.dp)
+                    .size(if (active) maxStageSize else idleSize)
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) { if (transcriptExpanded) transcriptExpanded = false else toggle() },
+            )
+        }
+
+        // 2. Hero title block (drawn ABOVE orb so Show dashboard is always clickable when idle)
         if (heroAlpha > 0.01f) {
             Column(
                 modifier = Modifier
@@ -237,25 +273,6 @@ internal fun HomeVoiceStage(
                 )
             }
         }
-
-        // 2. SINGLE persistent Aether Core — smoothly expands to full stage & shrinks back!
-        AetherOrbView(
-            model = aetherModel,
-            orbState = orbMode,
-            rms = orbRms,
-            config = coreConfig,
-            bgHex = bgHex,
-            compact = true,
-            expanded = expandFraction > 0.65f,
-            blurDp = blurDp,
-            onClick = if (active || available) {
-                { if (transcriptExpanded) transcriptExpanded = false else toggle() }
-            } else null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = orbBottomPad)
-                .size(orbSize),
-        )
 
         // 3. Compact top transcript banner (with in-place `Full view` toggle!)
         AnimatedVisibility(

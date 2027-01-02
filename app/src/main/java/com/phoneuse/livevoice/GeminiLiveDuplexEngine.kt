@@ -148,7 +148,14 @@ class GeminiLiveDuplexEngine(
             onBase64MicFrame = { b64 -> sendRealtimeAudio(b64) },
             onLocalBargeInDetected = { handleLocalBargeIn() },
             onMicRms = { rms -> _state.value = _state.value.copy(micRms = rms) },
-            onSpeakerRms = { rms -> _state.value = _state.value.copy(speakerRms = rms) },
+            onSpeakerRms = { rms ->
+                val boosted = (rms * 1.75f).coerceIn(0f, 1f)
+                val cur = _state.value
+                _state.value = cur.copy(
+                    speakerRms = boosted,
+                    orbState = if (boosted > 0.03f) LiveOrbState.SPEAKING else cur.orbState,
+                )
+            },
             onAudioStreamEnd = { sendAudioStreamEnd() },
             onPlaybackDrained = {
                 if (_state.value.orbState == LiveOrbState.SPEAKING) {
@@ -508,10 +515,9 @@ class GeminiLiveDuplexEngine(
             }
             userTranscriptBuf.clear()
             assistantTranscriptBuf.clear()
+            // Keep SPEAKING & speakerRms alive until AudioTrack finishes playing (`onPlaybackDrained`).
             _state.value = _state.value.copy(
                 turnsCompleted = _state.value.turnsCompleted + 1,
-                orbState = if (useDeepgram && !routedNative) _state.value.orbState else LiveOrbState.LISTENING,
-                speakerRms = 0f,
             )
         }
     }
@@ -569,7 +575,11 @@ class GeminiLiveDuplexEngine(
                     onPcmChunk = { pcm ->
                         if (!cancelFlag.get()) {
                             loudAudio.writePcm24k(pcm) { rms ->
-                                _state.value = _state.value.copy(speakerRms = rms)
+                                val boosted = (rms * 1.85f).coerceIn(0f, 1f)
+                                _state.value = _state.value.copy(
+                                    speakerRms = boosted,
+                                    orbState = if (boosted > 0.02f) LiveOrbState.SPEAKING else _state.value.orbState,
+                                )
                             }
                         }
                     },

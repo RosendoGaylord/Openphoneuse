@@ -18,11 +18,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 
 /**
- * Rich, luminous pure-Compose **Luimas Futuristic AI HUD** backdrop:
- * - Deep tinted theme base (`#081426` Cyan / `#1B1006` Amber / `#1E0810` Crimson)
- * - Soft ambient top, bottom & center radial glow so the background never looks flat black
- * - Crisp drifting 38dp micro-grid running seamlessly BEHIND the transparent 3D Aether Core
- * - 4 glowing corner HUD brackets neatly framing below the top bar and above the bottom dock
+ * Deep, calm, futuristic pure-Compose **Luimas HUD Backdrop**:
+ * - Dim OLED-friendly tinted base (`#050C18` Cyan / `#0F0904` Amber / `#14060C` Crimson)
+ * - Soft subtle ambient top & bottom glow (never glaring cyan)
+ * - **Static** 38dp wire grid (`alpha = 0.055`) — never drifts/scrolls
+ * - Tiny slow-traveling light pulses gliding quietly along the grid wires (circuit-board look)
+ * - 4 delicate corner HUD brackets neatly framing below the top bar and above the bottom dock
  */
 @Composable
 internal fun LuimasHudBackdrop(
@@ -30,83 +31,134 @@ internal fun LuimasHudBackdrop(
     accentColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val transition = rememberInfiniteTransition(label = "hudGrid")
-    val drift by transition.animateFloat(
+    val transition = rememberInfiniteTransition(label = "hudPulses")
+    val p1 by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 26_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "gridDrift",
+        animationSpec = infiniteRepeatable(tween(11_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "pulse1",
+    )
+    val p2 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(14_500, easing = LinearEasing), RepeatMode.Restart),
+        label = "pulse2",
+    )
+    val p3 by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(17_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "pulse3",
     )
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
 
-        // 1. Rich deep theme base
+        // 1. Deep dim theme base
         drawRect(color = bgColor)
 
-        // 2. Ambient top, bottom & subtle center radial glows
+        // 2. Subtle ambient top & bottom glows (soft & calm)
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(accentColor.copy(alpha = 0.24f), Color.Transparent),
+                colors = listOf(accentColor.copy(alpha = 0.13f), Color.Transparent),
                 center = Offset(w * 0.5f, 0f),
-                radius = maxOf(w, h) * 0.56f,
+                radius = maxOf(w, h) * 0.52f,
             ),
         )
         drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(accentColor.copy(alpha = 0.22f), Color.Transparent),
+                colors = listOf(accentColor.copy(alpha = 0.11f), Color.Transparent),
                 center = Offset(w * 0.5f, h),
-                radius = maxOf(w, h) * 0.54f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(accentColor.copy(alpha = 0.08f), Color.Transparent),
-                center = Offset(w * 0.5f, h * 0.56f),
-                radius = minOf(w, h) * 0.72f,
+                radius = maxOf(w, h) * 0.50f,
             ),
         )
 
-        // 3. Animated 38dp micro-grid
+        // 3. STATIC 38dp delicate wire grid (no drifting/scrolling)
         val step = 38.dp.toPx()
-        val ox = drift * step
-        val oy = drift * step
-        val gridColor = accentColor.copy(alpha = 0.095f)
+        val gridColor = accentColor.copy(alpha = 0.055f)
         val strokeW = 1.dp.toPx()
+        val cols = (w / step).toInt()
+        val rows = (h / step).toInt()
 
-        var x = -step + ox
-        while (x <= w + step) {
+        for (i in 0..cols) {
+            val x = i * step
             drawLine(color = gridColor, start = Offset(x, 0f), end = Offset(x, h), strokeWidth = strokeW)
-            x += step
         }
-        var y = -step + oy
-        while (y <= h + step) {
+        for (j in 0..rows) {
+            val y = j * step
             drawLine(color = gridColor, start = Offset(0f, y), end = Offset(w, y), strokeWidth = strokeW)
-            y += step
         }
 
-        // Gentle outer tint (keeps edges luminous, never crushes to pure black)
+        // 4. Slow tiny glowing light pulses gliding along the static grid wires
+        val tail = step * 2.1f
+        val beadR = 2.0.dp.toPx()
+        val pulseW = 1.4.dp.toPx()
+
+        fun drawHPulse(rowIdx: Int, progress: Float, reverse: Boolean) {
+            if (rowIdx !in 1 until rows) return
+            val y = rowIdx * step
+            val headX = if (reverse) (1f - progress) * (w + tail) - tail * 0.5f else progress * (w + tail) - tail * 0.5f
+            val tailX = if (reverse) headX + tail else headX - tail
+            drawLine(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color.Transparent, accentColor.copy(alpha = 0.55f)),
+                    start = Offset(tailX, y),
+                    end = Offset(headX, y),
+                ),
+                start = Offset(tailX, y),
+                end = Offset(headX, y),
+                strokeWidth = pulseW,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(color = accentColor.copy(alpha = 0.85f), radius = beadR, center = Offset(headX, y))
+            drawCircle(color = accentColor.copy(alpha = 0.22f), radius = beadR * 3.0f, center = Offset(headX, y))
+        }
+
+        fun drawVPulse(colIdx: Int, progress: Float, reverse: Boolean) {
+            if (colIdx !in 1 until cols) return
+            val x = colIdx * step
+            val headY = if (reverse) (1f - progress) * (h + tail) - tail * 0.5f else progress * (h + tail) - tail * 0.5f
+            val tailY = if (reverse) headY + tail else headY - tail
+            drawLine(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color.Transparent, accentColor.copy(alpha = 0.45f)),
+                    start = Offset(x, tailY),
+                    end = Offset(x, headY),
+                ),
+                start = Offset(x, tailY),
+                end = Offset(x, headY),
+                strokeWidth = pulseW,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(color = accentColor.copy(alpha = 0.78f), radius = beadR * 0.9f, center = Offset(x, headY))
+            drawCircle(color = accentColor.copy(alpha = 0.18f), radius = beadR * 2.6f, center = Offset(x, headY))
+        }
+
+        drawHPulse((rows * 0.22f).toInt(), p1, reverse = false)
+        drawHPulse((rows * 0.58f).toInt(), p2, reverse = true)
+        drawHPulse((rows * 0.78f).toInt(), (p3 + 0.35f) % 1f, reverse = false)
+        drawVPulse((cols * 0.24f).toInt(), (p2 + 0.20f) % 1f, reverse = false)
+        drawVPulse((cols * 0.76f).toInt(), (p1 + 0.55f) % 1f, reverse = true)
+
+        // Gentle outer tint so edges stay sleek & dim
         drawRect(
             brush = Brush.radialGradient(
                 0.0f to Color.Transparent,
-                0.62f to Color.Transparent,
-                1.0f to bgColor.copy(alpha = 0.35f),
+                0.55f to Color.Transparent,
+                1.0f to bgColor.copy(alpha = 0.48f),
                 center = Offset(w * 0.5f, h * 0.5f),
-                radius = maxOf(w, h) * 0.75f,
+                radius = maxOf(w, h) * 0.74f,
             ),
         )
 
-        // 4. Four glowing corner brackets framed cleanly between top bar and bottom dock
+        // 5. Four delicate corner brackets framed cleanly between top bar and bottom dock
         val sidePad = 14.dp.toPx()
         val topPad = 68.dp.toPx()
         val bottomPad = 86.dp.toPx()
         val len = 18.dp.toPx()
-        val bracketStroke = 1.5.dp.toPx()
-        val bracketColor = accentColor.copy(alpha = 0.62f)
+        val bracketStroke = 1.4.dp.toPx()
+        val bracketColor = accentColor.copy(alpha = 0.48f)
 
         // Top-left
         drawLine(bracketColor, Offset(sidePad, topPad), Offset(sidePad + len, topPad), bracketStroke, StrokeCap.Round)
