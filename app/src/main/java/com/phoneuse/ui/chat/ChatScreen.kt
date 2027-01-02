@@ -207,18 +207,27 @@ fun ChatScreen(
     LaunchedEffect(context) { com.phoneuse.livevoice.LiveVoicePrefs.syncCoreConfig(context) }
     val activeHomeVoice = home && !showBoard && (geminiLiveActive || voicePhase.isNotEmpty())
     val themedHome = home && !showBoard && c.dark
+    val useHomeVoiceStage = home && !showBoard && (
+        activeHomeVoice || (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy())
+    )
+    val homeBgColor = androidx.compose.ui.graphics.Color(coreConfig.stageBgColorLong)
     val homeAccent = androidx.compose.ui.graphics.Color(coreConfig.accentHex)
-    Column(
+    Box(
         modifier
             .fillMaxSize()
             .then(
-                if (activeHomeVoice || themedHome) {
-                    Modifier.background(androidx.compose.ui.graphics.Color(coreConfig.stageBgColorLong))
-                } else {
-                    Modifier.background(c.pageWash)
-                },
+                if (activeHomeVoice || themedHome) Modifier.background(homeBgColor)
+                else Modifier.background(c.pageWash),
             ),
     ) {
+    if (activeHomeVoice || themedHome) {
+        LuimasHudBackdrop(
+            bgColor = homeBgColor,
+            accentColor = homeAccent,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+    Column(Modifier.fillMaxSize()) {
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
@@ -226,15 +235,13 @@ fun ChatScreen(
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (activeHomeVoice) {
-                LiveVoiceBar(
+            if (useHomeVoiceStage) {
+                HomeVoiceStage(
                     current = current,
                     phase = voicePhase,
-                    available = true,
-                    large = true,
-                    fullStage = true,
-                    onOpenGeminiLive = onOpenGeminiLive,
-                    modifier = Modifier.fillMaxSize().padding(top = 6.dp, bottom = 6.dp),
+                    available = !running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy(),
+                    onShowDashboard = { showBoard = true },
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else if (home && !showBoard) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
@@ -361,7 +368,7 @@ fun ChatScreen(
             ) {
                 AttachSheet(attach)
             }
-            if (!activeHomeVoice && !progress && (voicePhase.isNotEmpty() || geminiLiveActive ||
+            if (!useHomeVoiceStage && !progress && (voicePhase.isNotEmpty() || geminiLiveActive ||
                     (!running && anyCard == null && pending.isEmpty() && !attachOpen && input.text.isBlank() && !attach.busy()))) {
                 LiveVoiceBar(
                     current, voicePhase,
@@ -396,6 +403,7 @@ fun ChatScreen(
                 hasAttachments = pending.isNotEmpty(),
             )
         }
+    }
     }
 }
 

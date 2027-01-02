@@ -25,10 +25,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -64,9 +66,10 @@ fun AetherOrbView(
     orbState: String,
     rms: Float,
     config: AetherCoreConfig = AetherCoreConfig(model = model.id, spectralPreset = model.defaultPreset),
-    bgHex: String = "0b0e19",
+    bgHex: String = "050912",
     compact: Boolean = true,
     expanded: Boolean = false,
+    blurDp: Float = 0f,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -76,14 +79,14 @@ fun AetherOrbView(
     var lastPushMs by remember { mutableLongStateOf(0L) }
     var lastModeSent by remember { mutableStateOf("") }
 
-    val cleanBgHex = remember(bgHex) { bgHex.removePrefix("#").take(6).ifBlank { "0b0e19" } }
-    // Load URL only when model / layout mode changes; sliders/presets push live via JS (zero flicker!).
-    val targetUrl = remember(model, compact, expanded) {
+    val cleanBgHex = remember(bgHex) { bgHex.removePrefix("#").take(6).ifBlank { "050912" } }
+    // Keep URL stable across smooth Home idle <-> expanded morphing so WebGL2 NEVER reloads!
+    val targetUrl = remember(model, compact) {
         val sp = String.format(Locale.US, "%.2f", config.rotationSpeed)
         val bl = String.format(Locale.US, "%.2f", config.bloomIntensity)
         val pt = String.format(Locale.US, "%.2f", config.particleIntensity)
         val se = String.format(Locale.US, "%.2f", config.micSensitivity)
-        "${model.assetPath}?embed=1&compact=${if (compact) 1 else 0}&expanded=${if (expanded) 1 else 0}" +
+        "${model.assetPath}?embed=1&compact=${if (compact) 1 else 0}&expanded=0" +
             "&bg=$cleanBgHex&preset=${config.spectralPreset}&speed=$sp&bloom=$bl&intensity=$pt&sensitivity=$se"
     }
 
@@ -153,6 +156,7 @@ fun AetherOrbView(
 
     Box(
         modifier = modifier
+            .then(if (blurDp > 0.5f) Modifier.blur(blurDp.dp) else Modifier)
             .clip(shape)
             .background(bgColor),
     ) {
