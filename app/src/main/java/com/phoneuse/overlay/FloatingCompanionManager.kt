@@ -9,10 +9,12 @@ import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import com.phoneuse.app.ReadAloud
+import com.phoneuse.livevoice.AetherCoreOverlayWebView
 import com.phoneuse.livevoice.HomeGeminiLiveSession
-import com.phoneuse.livevoice.LiveAgentMode
-import com.phoneuse.livevoice.LiveCompanionView
 import com.phoneuse.livevoice.LiveOrbState
 import com.phoneuse.livevoice.LiveVoicePrefs
 import com.phoneuse.service.PhoneUseAccessibilityService
@@ -21,30 +23,37 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.sin
 
 /**
- * System-wide draggable 3D Companion bubble (all 6 Blender companions from [LiveCompanionView]).
- * Renders over ANY app via `TYPE_ACCESSIBILITY_OVERLAY` (works on non-root OnePlus 12R without
- * requiring `SYSTEM_ALERT_WINDOW`).
+ * System-wide draggable **Aether Core energy orb** floating bubble (Ember / Prism WebGL2,
+ * replacing the legacy robot bubble!).
+ * Renders over ANY app via `TYPE_ACCESSIBILITY_OVERLAY` (non-root, no `SYSTEM_ALERT_WINDOW`).
  *
- * - Tap: opens Luimas (and starts/focuses in-place Gemini Live voice)
+ * - Tap: opens Luimas
  * - Drag: moves smoothly across the screen with automatic edge-snap
  * - Long-press: hides the floating bubble cleanly
+ * - Temporarily hides & pauses GPU while [com.phoneuse.holo.JarvisHoloOverlayManager] displays its crown core
  */
 object FloatingCompanionManager {
     private const val TAG = "FloatingCompanion"
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private var view: LiveCompanionView? = null
+    private var container: FrameLayout? = null
+    private var coreHost: AetherCoreOverlayWebView? = null
     private var wm: WindowManager? = null
     private var params: WindowManager.LayoutParams? = null
     private var stateJob: Job? = null
+    private var configJob: Job? = null
+    private var suppressed: Boolean = false
 
-    val isVisible: Boolean get() = view != null
+    val isVisible: Boolean get() = container != null
 
     fun setEnabled(context: Context, enabled: Boolean): Boolean {
         LiveVoicePrefs(context).floatingCompanionEnabled = enabled
@@ -54,22 +63,45 @@ object FloatingCompanionManager {
         }
     }
 
+    /** Temporarily hides/pauses the bubble while the Holo HUD displays its own centered crown core. */
+    fun setSuppressed(suppress: Boolean) {
+        main.post {
+            if (suppressed == suppress) return@post
+            suppressed = suppress
+            val c = container ?: return@post
+            if (suppress) {
+                c.visibility = View.GONE
+                coreHost?.pause()
+            } else {
+                c.visibility = View.VISIBLE
+                coreHost?.resume()
+            }
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     fun show(context: Context): Boolean {
         val svc = PhoneUseAccessibilityService.instance ?: run {
-            Log.w(TAG, "Cannot show floating companion: AccessibilityService not connected.")
+            Log.w(TAG, "Cannot show floating Aether orb: AccessibilityService not connected.")
             return false
         }
         main.post {
-            if (view?.isAttachedToWindow == true) {
-                view?.setCharacter(LiveVoicePrefs(svc).companionId)
+            LiveVoicePrefs.syncCoreConfig(svc)
+            val cfg = LiveVoicePrefs.coreConfigFlow.value
+            val model = AetherCoreOverlayWebView.overlayModel(cfg, LiveVoicePrefs(svc).companionId)
+            if (container?.isAttachedToWindow == true) {
+                coreHost?.updateModelAndConfig(model, cfg)
+                if (!suppressed) {
+                    container?.visibility = View.VISIBLE
+                    coreHost?.resume()
+                }
                 return@post
             }
             hideInternal()
             runCatching {
                 val windowManager = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 val density = svc.resources.displayMetrics.density
-                val sizePx = (78f * density).toInt()
+                val sizePx = (92f * density).toInt()
                 val metrics = windowManager.currentWindowMetrics.bounds
                 val lp = WindowManager.LayoutParams(
                     sizePx,
@@ -79,16 +111,16 @@ object FloatingCompanionManager {
                     PixelFormat.TRANSLUCENT,
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
-                    x = metrics.width() - sizePx - (12f * density).toInt()
+                    x = metrics.width() - sizePx - (6f * density).toInt()
                     y = (metrics.height() * 0.56f).toInt()
                 }
-                val companion = LiveCompanionView(svc).apply {
-                    minimalFloating = true
-                    setShowStatusJewel(true)
-                    setCharacter(LiveVoicePrefs(svc).companionId)
-                    setAnimationActive(true)
-                }
 
+                val root = FrameLayout(svc)
+                val core = AetherCoreOverlayWebView(svc, model, cfg)
+                root.addView(core.webView, FrameLayout.LayoutParams(sizePx, sizePx))
+
+                // Transparent touch layer on top of the non-interactive WebView
+                val touch = View(svc)
                 var downRawX = 0f
                 var downRawY = 0f
                 var startX = 0
@@ -102,8 +134,7 @@ object FloatingCompanionManager {
                         LiveVoicePrefs(svc).floatingCompanionEnabled = false
                     }
                 }
-
-                companion.setOnTouchListener { _, e ->
+                touch.setOnTouchListener { _, e ->
                     when (e.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             downRawX = e.rawX
@@ -126,54 +157,82 @@ object FloatingCompanionManager {
                                 val b = windowManager.currentWindowMetrics.bounds
                                 lp.x = (startX + dx).coerceIn(0, maxOf(0, b.width() - sizePx))
                                 lp.y = (startY + dy).coerceIn((32f * density).toInt(), maxOf(0, b.height() - sizePx - (32f * density).toInt()))
-                                companion.setDragLean((dx / (140f * density)).coerceIn(-1f, 1f))
-                                runCatching { windowManager.updateViewLayout(companion, lp) }
+                                runCatching { windowManager.updateViewLayout(root, lp) }
                             }
                             true
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             main.removeCallbacks(longPressRunnable)
-                            companion.setDragLean(0f)
                             if (!moved && !longPressed && e.actionMasked == MotionEvent.ACTION_UP) {
-                                companion.triggerTapBounce()
                                 val intent = Intent(svc, MainActivity::class.java).apply {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                                 }
                                 runCatching { svc.startActivity(intent) }
                             } else if (moved) {
-                                // Smooth snap to nearest horizontal edge
                                 val b = windowManager.currentWindowMetrics.bounds
                                 val mid = b.width() / 2
-                                val pad = (8f * density).toInt()
+                                val pad = (6f * density).toInt()
                                 lp.x = if (lp.x + sizePx / 2 < mid) pad else b.width() - sizePx - pad
-                                runCatching { windowManager.updateViewLayout(companion, lp) }
+                                runCatching { windowManager.updateViewLayout(root, lp) }
                             }
                             true
                         }
                         else -> false
                     }
                 }
+                root.addView(touch, FrameLayout.LayoutParams(sizePx, sizePx))
+                if (suppressed) {
+                    root.visibility = View.GONE
+                    core.pause()
+                }
 
-                windowManager.addView(companion, lp)
-                view = companion
+                windowManager.addView(root, lp)
+                container = root
+                coreHost = core
                 wm = windowManager
                 params = lp
-                startStateSync(companion)
+                startSync(svc, core)
             }.onFailure { e ->
-                Log.e(TAG, "Failed to attach floating companion: ${e.message}", e)
+                Log.e(TAG, "Failed to attach floating Aether orb: ${e.message}", e)
             }
         }
         return true
     }
 
-    private fun startStateSync(companion: LiveCompanionView) {
+    private fun startSync(svc: Context, core: AetherCoreOverlayWebView) {
+        configJob?.cancel()
+        configJob = scope.launch {
+            LiveVoicePrefs.coreConfigFlow.collectLatest { cfg ->
+                val model = AetherCoreOverlayWebView.overlayModel(cfg, LiveVoicePrefs(svc).companionId)
+                core.updateModelAndConfig(model, cfg)
+            }
+        }
         stateJob?.cancel()
         stateJob = scope.launch {
-            HomeGeminiLiveSession.state.collectLatest { st ->
-                val active = HomeGeminiLiveSession.isActiveState(st)
-                val orb = if (active) st.orbState else LiveOrbState.IDLE
-                companion.isLiveConnected = active
-                companion.updateState(LiveAgentMode.ACT, orb, st.micRms, st.speakerRms)
+            combine(HomeGeminiLiveSession.state, ReadAloud.speaking) { st, reading ->
+                st to reading
+            }.collectLatest { (st, reading) ->
+                if (suppressed) return@collectLatest
+                val liveActive = HomeGeminiLiveSession.isActiveState(st)
+                when {
+                    reading -> {
+                        var t = 0.0
+                        while (true) {
+                            val rms = (0.50 + 0.28 * sin(t)).toFloat().coerceIn(0.35f, 0.85f)
+                            core.setState("speaking", rms)
+                            t += 0.65
+                            delay(70L)
+                        }
+                    }
+                    liveActive && (st.orbState == LiveOrbState.SPEAKING || st.speakerRms > 0.025f) ->
+                        core.setState("speaking", maxOf(st.speakerRms, 0.36f))
+                    liveActive && st.orbState == LiveOrbState.THINKING ->
+                        core.setState("thinking", 0.3f)
+                    liveActive ->
+                        core.setState("listening", st.micRms)
+                    else ->
+                        core.setState("idle", 0f)
+                }
             }
         }
     }
@@ -185,14 +244,18 @@ object FloatingCompanionManager {
     private fun hideInternal() {
         stateJob?.cancel()
         stateJob = null
+        configJob?.cancel()
+        configJob = null
         val manager = wm
-        val v = view
-        view = null
+        val root = container
+        val core = coreHost
+        container = null
+        coreHost = null
         wm = null
         params = null
-        if (v != null) {
-            v.setAnimationActive(false)
-            runCatching { manager?.removeViewImmediate(v) }
+        core?.destroy()
+        if (root != null) {
+            runCatching { manager?.removeViewImmediate(root) }
         }
     }
 }

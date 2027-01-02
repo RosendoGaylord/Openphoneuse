@@ -434,7 +434,7 @@ fun SettingsScreen(
                 SwitchRow(
                     PuIcons.Screen,
                     "Floating 3D companion bubble",
-                    "Draggable 3D buddy floating over other apps (hold to hide)",
+                    "Floating Aether Core energy orb over other apps (hold to hide)",
                     floatingCompanion,
                 ) { enabled ->
                     floatingCompanion = enabled

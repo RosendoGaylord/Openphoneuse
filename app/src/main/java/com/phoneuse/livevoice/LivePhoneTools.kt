@@ -560,7 +560,10 @@ object LivePhoneTools {
         if (clean.isEmpty()) return err("Missing topic.")
         val brief = ParallelKnowledgeMatrix.lookup(clean)
         val hudShown = if (showHud && (brief.bullets.isNotEmpty() || brief.subtitle.isNotBlank())) {
-            JarvisHoloOverlayManager.showBrief(brief)
+            JarvisHoloOverlayManager.showBrief(
+                brief,
+                autoRead = !HomeGeminiLiveSession.isActiveState(HomeGeminiLiveSession.state.value),
+            )
         } else {
             false
         }
@@ -568,7 +571,8 @@ object LivePhoneTools {
             put("ok", brief.bullets.isNotEmpty() || brief.summary.isNotBlank())
             put("title", brief.title)
             put("subtitle", brief.subtitle)
-            put("summary", brief.summary.take(1_200))
+            put("bullet_count", brief.bullets.size)
+            put("summary", brief.summary.take(1_800))
             put("sources", brief.platforms.joinToString(", "))
             put("hud_shown", hudShown)
         }

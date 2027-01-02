@@ -70,6 +70,13 @@ class PhaseDCoreTest {
         assertFalse(html.contains("<script>x</script>"))
         assertTrue(html.contains("&lt;script&gt;x&lt;/script&gt;"))
         assertTrue(html.contains("A &amp; B"))
+        assertTrue(html.contains("toggleSpeak()"))
+
+        val eightBullets = (1..8).map { "Point $it" }
+        val fullHtml = HoloHudTemplate.buildBriefDocument("Einstein", "Physicist", eightBullets, "Wiki", spectralPreset = 0)
+        assertTrue(fullHtml.contains("Point 8"))
+        assertTrue(fullHtml.contains("rgba(15, 9, 4, 0.54)"))
+        assertTrue(fullHtml.contains("#FFBF2C"))
     }
 
     @Test
